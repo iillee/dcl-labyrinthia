@@ -1,0 +1,50 @@
+== tile32-cross.glb faces 132
+  arch axis=y centre=(-31.95, z -13.66) r=10.96 res=0.002 x-range[-20.94,-11.06] zrange[-5.92,-2.70] n=6
+  arch axis=y centre=(-0.05, z -13.66) r=10.96 res=0.002 x-range[-20.94,-11.06] zrange[-5.92,-2.70] n=6
+  arch axis=x centre=(0.02, z -13.76) r=11.09 res=0.000 y-range[-20.93,-11.07] zrange[-13.74,-5.92] n=6
+  arch axis=x centre=(-31.95, z -13.66) r=10.96 res=0.002 y-range[-20.94,-11.06] zrange[-5.92,-2.70] n=6
+  arch axis=x centre=(-32.02, z -13.76) r=11.09 res=0.000 y-range[-20.93,-11.07] zrange[-13.74,-5.92] n=6
+  arch axis=x centre=(-0.05, z -13.66) r=10.96 res=0.002 y-range[-20.94,-11.06] zrange[-5.92,-2.70] n=6
+  arch axis=y centre=(-32.02, z -13.76) r=11.09 res=0.000 x-range[-20.93,-11.07] zrange[-13.74,-5.92] n=6
+  arch axis=y centre=(0.02, z -13.76) r=11.09 res=0.000 x-range[-20.93,-11.07] zrange[-13.74,-5.92] n=6
+== tile32-fork.glb faces 100
+  arch axis=y centre=(-32.02, z -13.76) r=11.09 res=0.001 x-range[-20.93,-11.07] zrange[-13.75,-5.92] n=6
+  arch axis=y centre=(0.01, z -13.76) r=11.08 res=0.001 x-range[-20.93,-11.07] zrange[-13.75,-5.92] n=6
+  arch axis=x centre=(0.02, z -13.76) r=11.09 res=0.000 y-range[-20.93,-11.07] zrange[-13.74,-5.92] n=6
+  arch axis=y centre=(-0.05, z -13.66) r=10.97 res=0.002 x-range[-20.94,-11.06] zrange[-5.92,-2.70] n=6
+  arch axis=y centre=(-31.95, z -13.66) r=10.97 res=0.002 x-range[-20.94,-11.06] zrange[-5.92,-2.70] n=6
+  arch axis=x centre=(-0.05, z -13.66) r=10.96 res=0.002 y-range[-20.94,-11.06] zrange[-5.92,-2.70] n=6
+== tile32-ramp.glb faces 76
+  arch axis=y centre=(-0.05, z -13.66) r=10.97 res=0.002 x-range[-20.94,-11.06] zrange[-5.92,-2.70] n=6
+  arch axis=y centre=(-31.95, z -2.89) r=10.96 res=0.002 x-range[-20.94,-11.06] zrange[4.84,8.07] n=6
+  arch axis=y centre=(0.01, z -13.76) r=11.08 res=0.000 x-range[-20.93,-11.07] zrange[-13.75,-5.92] n=6
+  arch axis=y centre=(-32.01, z -2.99) r=11.08 res=0.000 x-range[-20.93,-11.07] zrange[-2.98,4.84] n=6
+== tile32-straight.glb faces 68
+  arch axis=y centre=(-0.05, z -13.66) r=10.97 res=0.002 x-range[-20.94,-11.06] zrange[-5.92,-2.70] n=6
+  arch axis=y centre=(-31.95, z -13.66) r=10.97 res=0.002 x-range[-20.94,-11.06] zrange[-5.92,-2.70] n=6
+  arch axis=y centre=(0.01, z -13.76) r=11.08 res=0.000 x-range[-20.93,-11.07] zrange[-13.75,-5.92] n=6
+  arch axis=y centre=(-32.01, z -13.76) r=11.08 res=0.000 x-range[-20.93,-11.07] zrange[-13.75,-5.92] n=6
+== tile32-transition-a-mirror.glb faces 100
+  arch axis=y centre=(0.01, z -13.76) r=11.08 res=0.000 x-range[-20.93,-11.07] zrange[-13.75,-5.92] n=6
+  arch axis=y centre=(-32.01, z -13.76) r=11.08 res=0.000 x-range[-20.93,-11.07] zrange[-13.75,-5.92] n=6
+  arch axis=x centre=(-16.13, z -13.96) r=11.30 res=0.041 y-range[-36.93,-27.02] zrange[-5.92,-2.65] n=7
+  arch axis=y centre=(-0.05, z -13.66) r=10.96 res=0.002 x-range[-20.94,-11.06] zrange[-5.92,-2.70] n=6
+  arch axis=x centre=(-15.54, z -13.48) r=10.54 res=0.010 y-range[-36.95,-27.05] zrange[-13.67,-5.92] n=6
+  arch axis=y centre=(-32.07, z -13.81) r=11.15 res=0.052 x-range[-20.93,-11.02] zrange[-5.92,-2.65] n=7
+== tile32-transition-a.glb faces 100
+  arch axis=y centre=(0.01, z -13.76) r=11.08 res=0.000 x-range[-20.93,-11.07] zrange[-13.75,-5.92] n=6
+  arch axis=y centre=(-32.01, z -13.76) r=11.08 res=0.000 x-range[-20.93,-11.07] zrange[-13.75,-5.92] n=6
+  arch axis=x centre=(-15.87, z -13.96) r=11.30 res=0.041 y-range[-36.93,-27.02] zrange[-5.92,-2.65] n=7
+  arch axis=y centre=(-0.05, z -13.66) r=10.96 res=0.002 x-range[-20.94,-11.06] zrange[-5.92,-2.70] n=6
+  arch axis=x centre=(-16.46, z -13.48) r=10.54 res=0.010 y-range[-36.95,-27.05] zrange[-13.67,-5.92] n=6
+  arch axis=y centre=(-32.07, z -13.81) r=11.15 res=0.052 x-range[-20.98,-11.07] zrange[-5.92,-2.65] n=7
+== tile32-transition-b.glb faces 76
+  arch axis=y centre=(-32.01, z -13.76) r=11.08 res=0.000 x-range[-20.93,-11.07] zrange[-13.75,-5.92] n=6
+  arch axis=y centre=(0.01, z -13.76) r=11.08 res=0.000 x-range[-20.93,-11.07] zrange[-13.75,-5.92] n=6
+  arch axis=y centre=(-31.80, z -13.63) r=10.85 res=0.036 x-range[-20.93,-11.07] zrange[-5.92,-2.76] n=7
+  arch axis=y centre=(-0.05, z -13.66) r=10.96 res=0.002 x-range[-20.94,-11.06] zrange[-5.92,-2.70] n=6
+== tile32-turn.glb faces 70
+  arch axis=y centre=(-32.02, z -13.76) r=11.09 res=0.001 x-range[-20.93,-11.07] zrange[-13.75,-5.92] n=6
+  arch axis=x centre=(-31.95, z -13.66) r=10.96 res=0.002 y-range[-20.94,-11.06] zrange[-5.92,-2.70] n=6
+  arch axis=x centre=(-32.02, z -13.76) r=11.09 res=0.001 y-range[-20.93,-11.07] zrange[-13.75,-5.92] n=6
+  arch axis=y centre=(-31.95, z -13.66) r=10.97 res=0.002 x-range[-20.94,-11.06] zrange[-5.92,-2.70] n=6

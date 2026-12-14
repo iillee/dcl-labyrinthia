@@ -1,0 +1,16 @@
+tile32-cross.glb: 132 tris, 2 with density off by >2x; ranges UV u[-4.0,4.0] v[-3.0,40.9]
+   (0.0, 0.4, [4.900000095367432, -5.099999904632568, -0.20000000298023224])
+   (0.0, 0.0, [4.900000095367432, -15.899999618530273, -0.20000000298023224])
+   (0.0, 0.4, [4.900000095367432, -5.099999904632568, -0.20000000298023224])
+   (0.0, 0.0, [4.900000095367432, -15.899999618530273, -0.20000000298023224])
+tile32-fork.glb: 100 tris, 2 with density off by >2x; ranges UV u[-4.0,4.0] v[-3.0,40.9]
+   (0.0, 0.0, [4.900000095367432, -15.899999618530273, -0.20000000298023224])
+   (0.0, 0.4, [4.900000095367432, -5.099999904632568, -0.20000000298023224])
+   (0.0, 0.0, [4.900000095367432, -15.899999618530273, -0.20000000298023224])
+   (0.0, 0.4, [4.900000095367432, -5.099999904632568, -0.20000000298023224])
+tile32-ramp.glb: 76 tris, 0 with density off by >2x; ranges UV u[-4.0,4.0] v[-3.0,40.9]
+tile32-straight.glb: 68 tris, 0 with density off by >2x; ranges UV u[-4.0,4.0] v[-3.0,40.9]
+tile32-transition-a-mirror.glb: 100 tris, 0 with density off by >2x; ranges UV u[-4.0,5.2] v[-4.2,40.9]
+tile32-transition-a.glb: 100 tris, 0 with density off by >2x; ranges UV u[-4.0,5.2] v[-4.2,40.9]
+tile32-transition-b.glb: 76 tris, 0 with density off by >2x; ranges UV u[-4.0,2.8] v[-3.0,40.9]
+tile32-turn.glb: 70 tris, 0 with density off by >2x; ranges UV u[-4.0,4.0] v[-3.0,40.9]

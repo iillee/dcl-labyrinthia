@@ -1,0 +1,26 @@
+# Agent notes — Labyrinthia
+
+SDK7 scene for the World `labyrinthia.dcl.eth` (SDK 7.32.1 auth-server build). Purpose: test the Pixelwars level generator and large-scale scene options. No paint, bots, lobby, rounds or sea. Luke's Pixelwars scene (`dcl-pixelwars`) is the origin of `src/level/generator.ts`, `tiles.ts`, `rng.ts`; do not edit that folder from here.
+
+## Structure
+
+- `src/config.ts` — **all** tweakable knobs (seed, gridSize, parcels, altitude, generator gates). Pure constants, no engine imports.
+- `src/level/level.ts` — derives the generator's constants from config (kept so `generator.ts` stays close to Pixelwars).
+- `src/level/generator.ts` — seeded generator (net of tiles over 3 levels). Pure TypeScript, no engine. Patched from Pixelwars: reads config, lobby layout removed, an empty grid is never accepted, no throw when a grid size has no frozen fallback.
+- `src/level/tiles.ts`, `rng.ts` — tile catalog and mulberry32.
+- `src/level/render.ts` — tiles → GLB entities, collider arming, teardown, spawn point + hidden hold floor.
+- `src/level/session.ts` — synced seed → time-sliced generation job → build → teleport to spawn; fall rescue; E key.
+- `src/level/components.ts` — `SeedHolder` (CRDT-synced seed).
+- `src/ui.tsx` — debug panel and buttons.
+- `src/index.ts` — entry. The build forces `authoritativeMultiplayer` so this bundle also runs on the server; the server branch only relays the seed. Client modules are dynamic imports.
+- `scripts/write-scene.ts` — regenerates `scene.json` from config. `scripts/gen-test.ts` — headless generation check.
+- `assets/models/tile-*_mass01.glb` — the six tile models (ramp file renamed without the comma).
+
+## Rules
+
+- Keep `npx tsc --noEmit` passing. Build with `npm run build`.
+- After changing `gridSize`, `parcels` or `altitude` in config run `npm run write-scene`; scene.json parcels and spawn are generated, not hand-edited.
+- Textures stay ≤ 1024×1024 (Decentraland will not show larger).
+- Do not deploy or push unless the owner asks.
+- Generator grid support: 5–7 as shipped; 8 only with `gen.requireTeleporterPair` and `gen.requireFairness` off; 4 and 9+ fail the verticality / apron gates. Check with `npm run gen-test` before trusting a new size.
+- Y limits: scene height budget grows with parcel count; the default altitude 30 puts L+1 near 52 m.

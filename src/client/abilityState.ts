@@ -1,0 +1,31 @@
+/**
+ * abilityState.ts — HUD state + triggers for the Dash and Burst slots. Pure TS (no runtime-only imports), so ui.tsx can import
+ * it statically; the gameplay (client/dash.ts, loaded dynamically because it uses ~system/RestrictedActions) registers itself here.
+ */
+import { CONFIG } from '../config'
+
+export type Hud = { show: boolean; enabled: boolean; ready: boolean; cooldown: number; cooldownFrac: number; recovering?: boolean }
+
+export const dashState = { cooldownLeft: 0, cooldownTotal: CONFIG.abilities.dash.cooldownS, recovering: false, ready: false }
+let dashHandler: (() => void) | null = null
+export function registerDash(h: () => void): void { dashHandler = h; dashState.ready = true }
+
+export function getDashHud(): Hud {
+  const enabled = CONFIG.abilities.dash.enabled && dashHandler !== null
+  const cd = Math.max(0, dashState.cooldownLeft)
+  return { show: CONFIG.abilities.dash.enabled, enabled, ready: enabled && cd <= 0 && !dashState.recovering, cooldown: cd, cooldownFrac: cd / (dashState.cooldownTotal || 1), recovering: dashState.recovering }
+}
+export function triggerDash(): void { if (dashHandler) dashHandler() }
+
+/** Burst: UI only. No handler is ever registered (the paint / team effect does not exist here), so the slot stays disabled
+ *  and pressing it does nothing. To wire an effect later: call registerBurst(fn) and set CONFIG.abilities.burst.enabled. */
+export const burstState = { cooldownLeft: 0, cooldownTotal: CONFIG.abilities.burst.cooldownS }
+let burstHandler: (() => void) | null = null
+export function registerBurst(h: () => void): void { burstHandler = h }
+export function getBurstHud(): Hud {
+  const enabled = CONFIG.abilities.burst.enabled && burstHandler !== null
+  const cd = Math.max(0, burstState.cooldownLeft)
+  return { show: true, enabled, ready: enabled && cd <= 0, cooldown: cd, cooldownFrac: cd / (burstState.cooldownTotal || 1) }
+}
+/** Slot press. Inert unless a handler is registered; never bound to a key. */
+export function requestBurst(): void { if (CONFIG.abilities.burst.enabled && burstHandler) burstHandler() }

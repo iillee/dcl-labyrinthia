@@ -1,0 +1,9 @@
+ref cross rot=(1.570796251296997, -0.0, 0.0) loc=(-8.0, -8.0, 0.0)
+cross <- Group_7.obj  world min=[-32.0, -32.0, -99.75] max=[0.0, 0.0, 0.25] -> C:\Users\luke\AppData\Roaming\creator-hub\Scenes\dcl-labyrinthia\assets\models\tiles32\tile32-cross.glb 17796 bytes
+straight <- Group_8.obj  world min=[-21.0, -32.0, -99.75] max=[-11.0, 0.0, 0.25] -> C:\Users\luke\AppData\Roaming\creator-hub\Scenes\dcl-labyrinthia\assets\models\tiles32\tile32-straight.glb 9792 bytes
+ramp <- Group_9.obj  world min=[-21.0, -32.0, -99.75] max=[-11.0, 0.0, 11.017] -> C:\Users\luke\AppData\Roaming\creator-hub\Scenes\dcl-labyrinthia\assets\models\tiles32\tile32-ramp.glb 10656 bytes
+fork <- Group_6.obj  world min=[-21.0, -32.0, -99.75] max=[0.0, 0.0, 0.25] -> C:\Users\luke\AppData\Roaming\creator-hub\Scenes\dcl-labyrinthia\assets\models\tiles32\tile32-fork.glb 14016 bytes
+turn <- Group_5.obj  world min=[-32.0, -32.0, -99.75] max=[-11.0, -11.0, 0.25] -> C:\Users\luke\AppData\Roaming\creator-hub\Scenes\dcl-labyrinthia\assets\models\tiles32\tile32-turn.glb 10128 bytes
+transition-a <- Group_4.obj  world min=[-27.0, -37.0, -99.75] max=[-11.0, 0.0, 0.25] -> C:\Users\luke\AppData\Roaming\creator-hub\Scenes\dcl-labyrinthia\assets\models\tiles32\tile32-transition-a.glb 13388 bytes
+transition-b <- Group_3.obj  world min=[-21.0, -32.0, -99.75] max=[-11.0, 0.0, 0.25] -> C:\Users\luke\AppData\Roaming\creator-hub\Scenes\dcl-labyrinthia\assets\models\tiles32\tile32-transition-b.glb 10916 bytes
+transition-a-mirror <- Group_4.obj  world min=[-21.0, -37.0, -99.75] max=[-5.0, 0.0, 0.25] -> C:\Users\luke\AppData\Roaming\creator-hub\Scenes\dcl-labyrinthia\assets\models\tiles32\tile32-transition-a-mirror.glb 13408 bytes

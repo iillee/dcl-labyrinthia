@@ -1,0 +1,8 @@
+tile32-cross.glb ok tris=132 objs=['body', 'outline', 'tile_collider']
+tile32-fork.glb ok tris=100 objs=['body', 'outline', 'tile_collider']
+tile32-ramp.glb ok tris=76 objs=['body', 'outline', 'tile_collider']
+tile32-straight.glb ok tris=68 objs=['body', 'outline', 'tile_collider']
+tile32-transition-a-mirror.glb ok tris=100 objs=['body', 'outline', 'tile_collider']
+tile32-transition-a.glb ok tris=100 objs=['body', 'outline', 'tile_collider']
+tile32-transition-b.glb ok tris=76 objs=['body', 'outline', 'tile_collider']
+tile32-turn.glb ok tris=70 objs=['body', 'outline', 'tile_collider']

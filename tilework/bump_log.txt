@@ -1,0 +1,6 @@
+C:\Users\luke\AppData\Roaming\creator-hub\Scenes\dcl-labyrinthia\assets\textures\masonry_bump_faint.png: strength 0.35  mean tilt 0.50 deg  max tilt 3.40 deg  bytes 32411
+C:\Users\luke\AppData\Roaming\creator-hub\Scenes\dcl-labyrinthia\assets\textures\masonry_bump_light.png: strength 0.70  mean tilt 1.00 deg  max tilt 6.78 deg  bytes 33561
+C:\Users\luke\AppData\Roaming\creator-hub\Scenes\dcl-labyrinthia\assets\textures\masonry_bump_medium.png: strength 1.20  mean tilt 1.71 deg  max tilt 11.52 deg  bytes 39108
+faint seam: left-right diff 0.0005, top-bottom diff 0.0011
+light seam: left-right diff 0.0015, top-bottom diff 0.0030
+medium seam: left-right diff 0.0026, top-bottom diff 0.0053

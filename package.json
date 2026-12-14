@@ -1,0 +1,35 @@
+{
+  "name": "labyrinthia",
+  "version": "1.0.0",
+  "description": "Level-generation and large-scene test bed for Decentraland SDK7 (World: labyrinthia.dcl.eth)",
+  "scripts": {
+    "start": "sdk-commands start",
+    "build": "sdk-commands build",
+    "deploy": "sdk-commands deploy",
+    "write-scene": "tsx scripts/write-scene.ts",
+    "build-lilypads": "tsx scripts/build-lilypad-chunks.ts",
+    "build-water": "tsx scripts/build-water-waves.ts",
+    "gen-test": "tsx scripts/gen-test.ts",
+    "shift-test": "tsx scripts/shift-test.ts 1 200",
+    "typecheck": "tsc --noEmit",
+    "smoke": "node scripts/run-bundle.cjs client",
+    "upgrade-sdk": "npm install --save-dev @dcl/sdk@auth-server",
+    "upgrade-sdk:next": "npm install --save-dev @dcl/sdk@next",
+    "server-logs": "sdk-commands scene-insights tail"
+  },
+  "devDependencies": {
+    "@dcl/js-runtime": "7.32.1-41691874543.commit-3063788",
+    "@dcl/sdk": "7.32.1-41691874543.commit-3063788",
+    "tsx": "^4.19.0"
+  },
+  "engines": {
+    "node": ">=16.0.0",
+    "npm": ">=6.0.0"
+  },
+  "prettier": {
+    "semi": false,
+    "singleQuote": true,
+    "printWidth": 120,
+    "trailingComma": "none"
+  }
+}

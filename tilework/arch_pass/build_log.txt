@@ -1,0 +1,8 @@
+base tris body/outline/collider (68, 68, 68)
+column courses 32 down to -100.0
+detail body tris 3688 faces 2356
+detail hull tris 3688
+after join tris body/outline/collider 3756 3756 68
+added tris: body 3688 outline 3688 total 7376
+body bounds x -22.34000015258789 -9.65999984741211
+exported C:\Users\luke\AppData\Roaming\creator-hub\Scenes\dcl-labyrinthia\assets\models\tiles32_arch\tile32-straight.glb 546432 ['body', 'outline', 'tile_collider']

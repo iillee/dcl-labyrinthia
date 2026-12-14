@@ -1,0 +1,19 @@
+model C:\Users\luke\AppData\Roaming\creator-hub\Scenes\dcl-labyrinthia\tilework\tiles_02_src.skp units? 4
+Group name='' def='Group#3' layer='Layer0' hidden=false min=[-5.0, 176.0, -99.75] max=[5.0, 208.0, 0.25] size=[10.0, 32.0, 100.0] origin=[-5.0, 176.0, -99.75] mat=-
+    faces=24 subs=0 mats=["M00_Soft_Cloud"]
+Group name='' def='Group#4' layer='Layer0' hidden=false min=[-11.0, 123.0, -99.75] max=[5.0, 160.0, 0.25] size=[16.0, 37.0, 100.0] origin=[-11.0, 123.0, -99.75] mat=-
+    faces=29 subs=0 mats=["M00_Soft_Cloud"]
+Group name='' def='Group#5' layer='Layer0' hidden=false min=[-16.0, 80.0, -99.75] max=[5.0, 101.0, 0.25] size=[21.0, 21.0, 100.0] origin=[-16.0, 80.0, -99.75] mat=-
+    faces=22 subs=0 mats=["M00_Soft_Cloud"]
+Group name='' def='Group#6' layer='Layer0' hidden=false min=[-5.0, 32.0, -99.75] max=[16.0, 64.0, 0.25] size=[21.0, 32.0, 100.0] origin=[-5.0, 32.0, -99.75] mat=-
+    faces=31 subs=0 mats=["M00_Soft_Cloud"]
+Group name='' def='Group#7' layer='Layer0' hidden=false min=[-16.0, -16.0, -99.75] max=[16.0, 16.0, 0.25] size=[32.0, 32.0, 100.0] origin=[-16.0, -16.0, -99.75] mat=-
+    faces=42 subs=0 mats=["M00_Soft_Cloud"]
+Group name='' def='Group#8' layer='Layer0' hidden=false min=[-5.0, -64.0, -99.75] max=[5.0, -32.0, 0.25] size=[10.0, 32.0, 100.0] origin=[-5.0, -64.0, -99.75] mat=-
+    faces=20 subs=0 mats=["M00_Soft_Cloud"]
+Group name='' def='Group#9' layer='Layer0' hidden=false min=[-5.0, -112.0, -99.75] max=[5.0, -80.0, 11.017] size=[10.0, 32.0, 110.767] origin=[-5.0, -112.0, -99.75] mat=-
+    faces=22 subs=0 mats=["M00_Soft_Cloud"]
+loose faces: 0
+materials: M00_Soft_Cloud
+tags: Layer0:true
+exporters: true

@@ -1,0 +1,9 @@
+texture C:\Users\luke\AppData\Roaming\creator-hub\Scenes\dcl-labyrinthia\assets\textures\masonry.png mean 0.833 min 0.547 max 1.000
+cross: 257176 bytes, 264 tris, nodes ['outline', 'body'], materials [('Outline', [0, 0, 0, 1], False), ('Masonry_cross', [0.800000011920929, 0.800000011920929, 0.8199999928474426, 1], True)]
+straight: 247080 bytes, 136 tris, nodes ['outline', 'body'], materials [('Outline', [0, 0, 0, 1], False), ('Masonry_straight', [0.800000011920929, 0.800000011920929, 0.8199999928474426, 1], True)]
+ramp: 248348 bytes, 152 tris, nodes ['outline', 'body'], materials [('Outline', [0, 0, 0, 1], False), ('Masonry_ramp', [0.800000011920929, 0.800000011920929, 0.8199999928474426, 1], True)]
+fork: 252468 bytes, 200 tris, nodes ['outline', 'body'], materials [('Outline', [0, 0, 0, 1], False), ('Masonry_fork', [0.800000011920929, 0.800000011920929, 0.8199999928474426, 1], True)]
+turn: 247580 bytes, 140 tris, nodes ['outline', 'body'], materials [('Outline', [0, 0, 0, 1], False), ('Masonry_turn', [0.800000011920929, 0.800000011920929, 0.8199999928474426, 1], True)]
+transition-a: 251516 bytes, 200 tris, nodes ['outline', 'body'], materials [('Outline', [0, 0, 0, 1], False), ('Masonry_transition-a', [0.800000011920929, 0.800000011920929, 0.8199999928474426, 1], True)]
+transition-b: 248340 bytes, 152 tris, nodes ['outline', 'body'], materials [('Outline', [0, 0, 0, 1], False), ('Masonry_transition-b', [0.800000011920929, 0.800000011920929, 0.8199999928474426, 1], True)]
+transition-a-mirror: 251528 bytes, 200 tris, nodes ['outline', 'body'], materials [('Outline', [0, 0, 0, 1], False), ('Masonry_transition-a-mirror', [0.800000011920929, 0.800000011920929, 0.8199999928474426, 1], True)]

@@ -1,0 +1,21 @@
+tiles_01_cross type=MESH parent=None mods=[] hide_render=False hide_viewport=False
+   mesh local x[-8.024,8.024] y[-99.773,0.273] z[-8.024,8.024] polys=86 slots=['FrontColor.003', 'Outline']
+tiles_01_fork type=MESH parent=None mods=[] hide_render=False hide_viewport=False
+   mesh local x[-5.028,8.024] y[-99.773,0.273] z[-8.024,8.024] polys=62 slots=['FrontColor.005']
+tiles_01_fork_outline type=MESH parent=None mods=[] hide_render=False hide_viewport=False
+   mesh local x[-5.069,8.061] y[-99.808,0.308] z[-8.061,8.061] polys=124 slots=['FrontColor.025', 'Outline']
+tiles_01_ramp type=MESH parent=None mods=[('SOLIDIFY', 'Solidify', -0.10000000149011612, True, 1, True)] hide_render=False hide_viewport=False
+   mesh local x[-5.000,5.000] y[-99.750,5.634] z[-8.000,8.000] polys=22 slots=['FrontColor.008', 'Outline']
+   ramp highest world pt (-13.0, -16.0, 5.634)
+tiles_01_striaght type=MESH parent=None mods=[] hide_render=False hide_viewport=False
+   mesh local x[-5.028,5.028] y[-99.773,0.273] z[-8.024,8.024] polys=40 slots=['FrontColor.002', 'Outline']
+tiles_01_turn type=MESH parent=None mods=[] hide_render=False hide_viewport=False
+   mesh local x[-8.024,5.028] y[-99.790,0.273] z[-5.028,8.024] polys=60 slots=['FrontColor.006', 'Outline']
+mat FrontColor.002 use_nodes=True base=(1.0, 1.0, 1.0, 1.0) diffuse=(1.0, 1.0, 1.0, 1.0) backface=False blend=DITHERED nodes=['BSDF_PRINCIPLED', 'OUTPUT_MATERIAL']
+mat FrontColor.003 use_nodes=True base=(1.0, 1.0, 1.0, 1.0) diffuse=(1.0, 1.0, 1.0, 1.0) backface=False blend=DITHERED nodes=['BSDF_PRINCIPLED', 'OUTPUT_MATERIAL']
+mat FrontColor.005 use_nodes=True base=(1.0, 1.0, 1.0, 1.0) diffuse=(1.0, 1.0, 1.0, 1.0) backface=False blend=DITHERED nodes=['BSDF_PRINCIPLED', 'OUTPUT_MATERIAL']
+mat FrontColor.006 use_nodes=True base=(1.0, 1.0, 1.0, 1.0) diffuse=(1.0, 1.0, 1.0, 1.0) backface=False blend=DITHERED nodes=['BSDF_PRINCIPLED', 'OUTPUT_MATERIAL']
+mat FrontColor.008 use_nodes=True base=(1.0, 1.0, 1.0, 1.0) diffuse=(1.0, 1.0, 1.0, 1.0) backface=False blend=DITHERED nodes=['BSDF_PRINCIPLED', 'OUTPUT_MATERIAL']
+mat FrontColor.025 use_nodes=True base=(1.0, 1.0, 1.0, 1.0) diffuse=(1.0, 1.0, 1.0, 1.0) backface=False blend=DITHERED nodes=['BSDF_PRINCIPLED', 'OUTPUT_MATERIAL']
+mat Outline use_nodes=True base=(0.0, 0.0, 0.0, 1.0) diffuse=(0.8, 0.8, 0.8, 1.0) backface=True blend=DITHERED nodes=['BSDF_PRINCIPLED', 'OUTPUT_MATERIAL']
+collections=[('base', ['tiles_01_cross', 'tiles_01_fork', 'tiles_01_ramp', 'tiles_01_striaght', 'tiles_01_turn', 'tiles_01_fork_outline'])]

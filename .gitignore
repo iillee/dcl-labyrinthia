@@ -1,0 +1,36 @@
+package-lock.json
+*.js
+node_modules
+bin/
+dist/
+.DS_Store
+**/.DS_Store
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.editor
+# Blender / SketchUp autosaves & backups
+*.blend1
+*.blend2
+*.skb
+server.log
+
+# Local env vars (secrets — never commit)
+.env
+.env*
+
+# Full match recordings linked into the kit. The short cuts live in promote/videos.
+promote/footage/
+
+# tilework: keep scripts (.py/.ts/.rb), logs/notes and small .blend/.skp sources;
+# leave out backups, generated outputs, renders and the old-repo backup bundle.
+tilework/**/*_backup*/
+tilework/**/*_out*/
+tilework/repo_backup/
+tilework/**/*.png
+tilework/**/*.jpg
+tilework/**/*.jpeg
+
+# Unused baked lilypad chunk GLBs from an earlier attempt
+assets/models/LilyPad_01/chunks/

@@ -1,0 +1,142 @@
+body bounds x[-20.94,-11.06] y[-31.94,-0.06] z[-159.69,10.96]
+body.001 bounds x[-20.94,-11.06] y[0.06,31.94] z[-159.69,0.19]
+body.002 bounds x[-20.94,-11.06] y[-63.94,-32.06] z[-148.93,10.96]
+outline bounds x[-21.00,-11.00] y[-32.00,-0.00] z[-159.75,11.02]
+outline.001 bounds x[-21.00,-11.00] y[0.00,32.00] z[-159.75,0.25]
+outline.002 bounds x[-21.00,-11.00] y[-64.00,-32.00] z[-148.98,11.02]
+objects: ['body', 'body.001', 'body.002', 'outline', 'outline.001', 'outline.002']
+== LOW END (ramp foot at y=0), x=-16 (centre line); native units, x2 in world
+  y= -3.00  top=0.635  outline
+  y= -2.90  top=0.596  outline
+  y= -2.80  top=0.558  outline
+  y= -2.70  top=0.519  outline
+  y= -2.60  top=0.481  outline
+  y= -2.50  top=0.442  outline
+  y= -2.40  top=0.404  outline
+  y= -2.30  top=0.365  outline
+  y= -2.20  top=0.327  outline
+  y= -2.10  top=0.288  outline
+  y= -2.00  top=0.250  outline
+  y= -1.90  top=0.250  outline
+  y= -1.80  top=0.250  outline
+  y= -1.70  top=0.250  outline
+  y= -1.60  top=0.250  outline
+  y= -1.50  top=0.250  outline
+  y= -1.40  top=0.250  outline
+  y= -1.30  top=0.250  outline
+  y= -1.20  top=0.250  outline
+  y= -1.10  top=0.250  outline
+  y= -1.00  top=0.250  outline
+  y= -0.90  top=0.250  outline
+  y= -0.80  top=0.250  outline
+  y= -0.70  top=0.250  outline
+  y= -0.60  top=0.250  outline
+  y= -0.50  top=0.250  outline
+  y= -0.40  top=0.250  outline
+  y= -0.30  top=0.250  outline
+  y= -0.20  top=0.250  outline
+  y= -0.10  top=0.250  outline
+  y=  0.00  no hit
+  y=  0.10  top=0.250  outline.001
+  y=  0.20  top=0.250  outline.001
+  y=  0.30  top=0.250  outline.001
+  y=  0.40  top=0.250  outline.001
+  y=  0.50  top=0.250  outline.001
+  y=  0.60  top=0.250  outline.001
+  y=  0.70  top=0.250  outline.001
+  y=  0.80  top=0.250  outline.001
+  y=  0.90  top=0.250  outline.001
+  y=  1.00  top=0.250  outline.001
+  y=  1.10  top=0.250  outline.001
+  y=  1.20  top=0.250  outline.001
+  y=  1.30  top=0.250  outline.001
+  y=  1.40  top=0.250  outline.001
+  y=  1.50  top=0.250  outline.001
+  y=  1.60  top=0.250  outline.001
+  y=  1.70  top=0.250  outline.001
+  y=  1.80  top=0.250  outline.001
+  y=  1.90  top=0.250  outline.001
+  y=  2.00  top=0.250  outline.001
+  y=  2.10  top=0.250  outline.001
+  y=  2.20  top=0.250  outline.001
+  y=  2.30  top=0.250  outline.001
+  y=  2.40  top=0.250  outline.001
+  y=  2.50  top=0.250  outline.001
+  y=  2.60  top=0.250  outline.001
+  y=  2.70  top=0.250  outline.001
+  y=  2.80  top=0.250  outline.001
+  y=  2.90  top=0.250  outline.001
+  y=  3.00  top=0.250  outline.001
+== HIGH END (ramp top at y=-32), x=-16 (centre line); native units, x2 in world
+  y=-35.00  top=11.017  outline.002
+  y=-34.90  top=11.017  outline.002
+  y=-34.80  top=11.017  outline.002
+  y=-34.70  top=11.017  outline.002
+  y=-34.60  top=11.017  outline.002
+  y=-34.50  top=11.017  outline.002
+  y=-34.40  top=11.017  outline.002
+  y=-34.30  top=11.017  outline.002
+  y=-34.20  top=11.017  outline.002
+  y=-34.10  top=11.017  outline.002
+  y=-34.00  top=11.017  outline.002
+  y=-33.90  top=11.017  outline.002
+  y=-33.80  top=11.017  outline.002
+  y=-33.70  top=11.017  outline.002
+  y=-33.60  top=11.017  outline.002
+  y=-33.50  top=11.017  outline.002
+  y=-33.40  top=11.017  outline.002
+  y=-33.30  top=11.017  outline.002
+  y=-33.20  top=11.017  outline.002
+  y=-33.10  top=11.017  outline.002
+  y=-33.00  top=11.017  outline.002
+  y=-32.90  top=11.017  outline.002
+  y=-32.80  top=11.017  outline.002
+  y=-32.70  top=11.017  outline.002
+  y=-32.60  top=11.017  outline.002
+  y=-32.50  top=11.017  outline.002
+  y=-32.40  top=11.017  outline.002
+  y=-32.30  top=11.017  outline.002
+  y=-32.20  top=11.017  outline.002
+  y=-32.10  top=11.017  outline.002
+  y=-32.00  top=11.017  outline
+  y=-31.90  top=11.017  outline
+  y=-31.80  top=11.017  outline
+  y=-31.70  top=11.017  outline
+  y=-31.60  top=11.017  outline
+  y=-31.50  top=11.017  outline
+  y=-31.40  top=11.017  outline
+  y=-31.30  top=11.017  outline
+  y=-31.20  top=11.017  outline
+  y=-31.10  top=11.017  outline
+  y=-31.00  top=11.017  outline
+  y=-30.90  top=11.017  outline
+  y=-30.80  top=11.017  outline
+  y=-30.70  top=11.017  outline
+  y=-30.60  top=11.017  outline
+  y=-30.50  top=11.017  outline
+  y=-30.40  top=11.017  outline
+  y=-30.30  top=11.017  outline
+  y=-30.20  top=11.017  outline
+  y=-30.10  top=11.017  outline
+  y=-30.00  top=11.017  outline
+  y=-29.90  top=10.979  outline
+  y=-29.80  top=10.940  outline
+  y=-29.70  top=10.902  outline
+  y=-29.60  top=10.863  outline
+  y=-29.50  top=10.825  outline
+  y=-29.40  top=10.786  outline
+  y=-29.30  top=10.748  outline
+  y=-29.20  top=10.709  outline
+  y=-29.10  top=10.671  outline
+  y=-29.00  top=10.632  outline
+== horizontal rays along +y/-y at heights above the walking surface near the foot
+  h=0.05 dir=-1 first hit: []
+  h=0.05 dir=1 first hit: []
+  h=0.10 dir=-1 first hit: []
+  h=0.10 dir=1 first hit: []
+  h=0.15 dir=-1 first hit: []
+  h=0.15 dir=1 first hit: []
+  h=0.20 dir=-1 first hit: []
+  h=0.20 dir=1 first hit: []
+  h=0.30 dir=-1 first hit: []
+  h=0.30 dir=1 first hit: []

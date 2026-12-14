@@ -1,0 +1,8 @@
+tile32-cross.glb min=[-32.0, -32.0, -99.75] max=[0.0, 0.0, 0.25] mats=['FrontColor_cross', 'Outline']
+tile32-fork.glb min=[24.0, -32.0, -99.75] max=[45.0, 0.0, 0.25] mats=['FrontColor_fork', 'Outline.001']
+tile32-ramp.glb min=[69.0, -32.0, -99.75] max=[79.0, 0.0, 11.017] mats=['FrontColor_ramp', 'Outline.002']
+tile32-straight.glb min=[114.0, -32.0, -99.75] max=[124.0, 0.0, 0.25] mats=['FrontColor_straight', 'Outline.003']
+tile32-transition-a.glb min=[153.0, -37.0, -99.75] max=[169.0, 0.0, 0.25] mats=['FrontColor_transition-a', 'Outline.004']
+tile32-transition-b.glb min=[204.0, -32.0, -99.75] max=[214.0, 0.0, 0.25] mats=['FrontColor_transition-b', 'Outline.005']
+tile32-turn.glb min=[238.0, -32.0, -99.75] max=[259.0, -11.0, 0.25] mats=['FrontColor_turn', 'Outline.006']
+rendered C:\Users\luke\AppData\Roaming\creator-hub\Scenes\dcl-labyrinthia\docs\tiles32-preview.png
