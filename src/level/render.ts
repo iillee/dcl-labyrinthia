@@ -26,10 +26,26 @@ const TEARDOWN_PER_FRAME = 25
 const STAGGER = 0.03
 
 const TILE_MASK = ColliderLayer.CL_PHYSICS | ColliderLayer.CL_POINTER
-type TileLoad = { ent: Entity; src: string; wait: number; tries: number; wrote: boolean; full: number }
+/** fallback: base model for a variant tile, used if the variant GLB is missing (it also carries the tile's collider). */
+type TileLoad = { ent: Entity; src: string; wait: number; tries: number; wrote: boolean; full: number; fallback?: string; seals?: number; age?: number }
 const tileLoads: TileLoad[] = []
 let pumping = false
 let retryGap = 0
+/** Tiles of the previous level, kept solid until every tile of the new level has its collider (Dec 17 reload fix). */
+let retiring: Entity[] = []
+let retirePending = false
+/** Seconds since buildLevel; -1 = nothing to watch. */
+let watchClock = -1
+let watchLogged = false
+let playerPad: Entity | null = null
+let playerPadPlaced = false
+const SAFETY_THICK = 1.0
+const PAD_SETTLE_S = 0.5
+const PAD_MAX_S = 8
+/** Reload pad is never left behind longer than this, even if some tile never reports its collider. */
+const PLAYER_PAD_MAX_S = 10
+let levelBuiltOnce = false
+let sinceBuild = 0
 
 /** Where the player stands: centre of the RED base cell (grid 0,0), 1.5 m above the L0 deck origin. */
 export function spawnPoint(): { x: number; y: number; z: number } {
@@ -42,6 +58,38 @@ export function installHoldFloor(): void {
   const e = engine.addEntity()
   Transform.create(e, { position: Vector3.create(s.x, BASE_Y + 0.0, s.z), scale: Vector3.create(6, 0.8, 6) })
   MeshCollider.setBox(e)
+  // Preview reload: the avatar stays where it stood (often high up on Layer 1 / 2), and every tile is gone until the
+  // level is generated and its GLBs have loaded. Hold it on a pad just under its feet until the new colliders are in.
+  engine.addSystem(playerPadSystem, 0, 'reload-player-pad')
+}
+
+function playerPadSystem(): void {
+  if (playerPadPlaced) return
+  const t = Transform.getOrNull(engine.PlayerEntity)
+  if (!t) return
+  playerPadPlaced = true
+  if (levelBuiltOnce && watchClock < 0) return   // level already solid: no pad needed
+  const feet = t.position.y
+  // Only needed when the avatar is above the old base hold floor (scene.json spawn is near it).
+  if (feet < BASE_Y + 3) return
+  playerPad = engine.addEntity()
+  Transform.create(playerPad, {
+    position: Vector3.create(t.position.x, feet - 0.05 - SAFETY_THICK / 2, t.position.z),
+    scale: Vector3.create(4, SAFETY_THICK, 4),
+  })
+  MeshCollider.setBox(playerPad, ColliderLayer.CL_PHYSICS)
+  console.log('[Colliders] reload pad under the player at y ' + feet.toFixed(2))
+}
+
+function removePlayerPad(): void {
+  if (playerPad !== null) { engine.removeEntity(playerPad); playerPad = null }
+}
+
+/** Tiles of the current level whose physics collider has not been written yet. */
+function pendingColliders(): number {
+  let n = spawnQueue.length
+  for (const t of tileLoads) if (!t.wrote) n++
+  return n
 }
 
 export function tileCount(): number {
@@ -49,8 +97,15 @@ export function tileCount(): number {
 }
 
 export function buildLevel(tiles: Placed[]): void {
-  for (const e of spawned) teardownQueue.push(e)
+  // Keep the previous level's tiles (and their colliders) until the new tiles' colliders are written.
+  if (retirePending) for (const e of retiring) teardownQueue.push(e)
+  retiring = spawned
+  retirePending = retiring.length > 0
   spawned = []
+  levelBuiltOnce = true
+  sinceBuild = 0
+  watchClock = 0
+  watchLogged = false
   spawnQueue = []
   spawnClock = 0
   spawnTileEntity = null
@@ -72,7 +127,10 @@ export function isSpawnFloorReady(): boolean {
   if (e === null) return false
   const g = GltfContainer.getOrNull(e)
   if (!g || (((g.visibleMeshesCollisionMask ?? 0) | (g.invisibleMeshesCollisionMask ?? 0)) & ColliderLayer.CL_PHYSICS) === 0) return false
-  return GltfContainerLoadingState.getOrNull(e)?.currentState === LoadingState.FINISHED
+  if (GltfContainerLoadingState.getOrNull(e)?.currentState !== LoadingState.FINISHED) return false
+  // The Layer 1 spawn tile (spawn.ts) is not known here, and baseSpawnTile is the old low base tile:
+  // wait until every tile of the new level has its collider written, so the real spawn tile is solid too.
+  return spawnQueue.length === 0 && pendingColliders() === 0
 }
 
 const PRESETS: Record<string, [number, number, number]> = { terracotta: [0.86, 0.45, 0.3], pink: [1.0, 0.66, 0.62], grey: [0.82, 0.82, 0.84], orange: [1.0, 0.8, 0.6] }
@@ -101,7 +159,7 @@ export function tileMaterial(tier: number, model: string): PBMaterial {
 /** 'modeled' / 'modeled-lite': swap the tiles32 GLB for its tiles32_arch twin (lite: column blocks only down to the ground). */
 const LITE_DEPTHS = [20, 45, 70, 100]
 function modeledSrc(model: string, y: number): string {
-  if (CONFIG.tileSet === 'tiles32' && CONFIG.masonry === 'plain') return model.replace('/tiles32/', '/tiles32_tall/')
+  if (CONFIG.tileSet === 'tiles32' && CONFIG.masonry === 'plain') return model.replace('/tiles32/', '/tiles32_shortcol/')   // short tile_collider (stays above y = 0); tiles32_tall originals untouched
   if (CONFIG.tileSet === 'tiles32' && CONFIG.masonry === 'hybrid') return model.replace('/tiles32/', '/tiles32_hybrid/')
   if (CONFIG.tileSet !== 'tiles32' || (CONFIG.masonry !== 'modeled' && CONFIG.masonry !== 'modeled-lite')) return model
   const base = model.replace('/tiles32/', '/tiles32_arch/').replace(/\.glb$/, '')
@@ -109,6 +167,12 @@ function modeledSrc(model: string, y: number): string {
   const need = y / TILE_SCALE + 0.5   // native units from the deck down to world y = 0
   const d = LITE_DEPTHS.find(v => v >= need) ?? 100
   return base + '-lite-d' + d + '.glb'
+}
+
+/** The dressing pass's variant, only if CONFIG.dress.catalogue lists it (the list is the promise that the GLB exists). */
+function catalogued(p: Placed): string | undefined {
+  const list: readonly string[] | undefined = (CONFIG.dress.catalogue as Partial<Record<string, readonly string[]>>)[p.type]
+  return p.variant && list?.includes(p.variant) ? p.variant : undefined
 }
 
 function spawnTile(p: Placed, full: boolean): Entity {
@@ -121,9 +185,11 @@ function spawnTile(p: Placed, full: boolean): Entity {
     rotation: Quaternion.fromEulerDegrees(0, p.r * 90, 0),
     scale: Vector3.create(scale, scale, scale),
   })
-  const src = modeledSrc(p.model ?? TILES[p.type].model, p.y)
+  const variant = !p.kind && !p.model && p.type !== 'end' ? (CONFIG.tileVariants[p.type] ?? catalogued(p)) : undefined
+  const baseSrc = modeledSrc(p.model ?? TILES[p.type].model, p.y)
+  const src = variant ? `assets/models/tiles32_variants/tile32-${p.type}-${variant}.glb` : baseSrc
   GltfContainer.create(e, { src, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
-  tileLoads.push({ ent: e, src, wait: 0, tries: 0, wrote: false, full: fullScale })
+  tileLoads.push({ ent: e, src, wait: 0, tries: 0, wrote: false, full: fullScale, fallback: variant ? baseSrc : undefined })
   if (!pumping) { pumping = true; engine.addSystem(pumpColliders, 1, 'tile-colliders') }
   if (!full) {
     Tween.create(e, {
@@ -159,7 +225,7 @@ function pumpColliders(dt: number): void {
     if (!GltfContainer.getOrNull(item.ent)) continue
     const state = GltfContainerLoadingState.getOrNull(item.ent)?.currentState
     const scale = Transform.getOrNull(item.ent)?.scale.y ?? 0
-    if (state === LoadingState.FINISHED && scale >= item.full * 0.99) {
+    if (!item.wrote && state === LoadingState.FINISHED && scale >= item.full * 0.99) {
       const mesh = GltfContainer.getMutable(item.ent)
       // tiles32 GLBs carry a flush invisible 'tile_collider' solid (the outline hull with outward normals);
       // the visible inverted outline hull must not collide (it snagged the avatar at ramp kinks at 2x scale)
@@ -167,11 +233,32 @@ function pumpColliders(dt: number): void {
       mesh.visibleMeshesCollisionMask = ownCollider ? 0 : TILE_MASK
       mesh.invisibleMeshesCollisionMask = ownCollider ? TILE_MASK : 0
       item.wrote = true
+      // Write again next frame (as Pixelwars does): the first write can land before the renderer placed the mesh.
+      item.seals = 1
+      keep.push(item)
+      continue
+    }
+    if (item.wrote && state === LoadingState.FINISHED) {
+      const mesh = GltfContainer.getMutable(item.ent)
+      const ownCollider = CONFIG.tileSet === 'tiles32'
+      mesh.visibleMeshesCollisionMask = ownCollider ? 0 : TILE_MASK
+      mesh.invisibleMeshesCollisionMask = ownCollider ? TILE_MASK : 0
+      item.seals = (item.seals ?? 1) - 1
+      if (item.seals > 0) keep.push(item)
       continue
     }
     const failed = state === LoadingState.NOT_FOUND || state === LoadingState.FINISHED_WITH_ERROR
     const never = state === undefined || state === LoadingState.UNKNOWN
     item.wait += dt
+    if (state === LoadingState.NOT_FOUND && item.fallback) {
+      console.log(`[Tiles] variant missing, using base model: ${item.src}`)
+      item.src = item.fallback
+      item.fallback = undefined
+      item.wait = 0
+      GltfContainer.createOrReplace(item.ent, { src: item.src, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
+      keep.push(item)
+      continue
+    }
     if (item.tries < 3 && !retried && retryGap <= 0 && ((failed && item.wait >= 1) || (never && item.wait >= 6))) {
       retried = true
       retryGap = 0.75
@@ -181,7 +268,24 @@ function pumpColliders(dt: number): void {
       GltfContainer.deleteFrom(item.ent)
       GltfContainer.create(item.ent, { src: item.src, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
     }
-    if (item.tries < 3) keep.push(item)
+    item.age = (item.age ?? 0) + dt
+    if (!item.wrote && item.age >= 4 && state !== LoadingState.LOADING) {
+      // Never leave a tile with mask 0 forever (e.g. loading state never reported after a preview reload).
+      const mesh = GltfContainer.getMutable(item.ent)
+      const ownCollider = CONFIG.tileSet === 'tiles32'
+      mesh.visibleMeshesCollisionMask = ownCollider ? 0 : TILE_MASK
+      mesh.invisibleMeshesCollisionMask = ownCollider ? TILE_MASK : 0
+      item.wrote = true
+      console.log('[Colliders] fallback mask write src=' + item.src + ' state=' + (state ?? 'none'))
+      keep.push(item)
+      continue
+    }
+    if (item.tries >= 3 && item.age >= 6 && (failed || never)) {
+      // retry again later instead of dropping the tile with no collider
+      item.tries = 0
+      item.wait = 0
+    }
+    keep.push(item)
   }
   tileLoads.length = 0
   for (const i of keep) tileLoads.push(i)
@@ -203,6 +307,30 @@ engine.addSystem((dt: number) => {
       engine.removeEntity(e)
     }
   }
+})
+
+// Collider watch: once every new tile has its collider written (plus a short settle), drop the
+// reload pad under the player and the previous level's tiles.
+engine.addSystem((dt: number) => {
+  sinceBuild += dt
+  if (playerPad !== null && sinceBuild > PLAYER_PAD_MAX_S) removePlayerPad()
+  if (watchClock < 0) return
+  watchClock += dt
+  const pending = pendingColliders()
+  if (pending > 0 && watchClock < PAD_MAX_S) return
+  if (pending === 0 && watchClock < PAD_SETTLE_S) return
+  if (!watchLogged) {
+    watchLogged = true
+    console.log('[Colliders] new level colliders ' + (pending === 0 ? 'ready' : 'still pending: ' + pending) + ' after ' + watchClock.toFixed(2) + ' s')
+  }
+  if (pending > 0) return   // keep the pads and the old tiles while anything is still without a collider
+  removePlayerPad()
+  if (retirePending) {
+    for (const e of retiring) teardownQueue.push(e)
+    retiring = []
+    retirePending = false
+  }
+  watchClock = -1
 })
 
 

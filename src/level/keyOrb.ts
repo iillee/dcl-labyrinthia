@@ -1,0 +1,2492 @@
+/**
+ * keyOrb.ts — the key, first step (Luke, Dec 17): one blue glowing orb that spawns on a random tile above the water line.
+ *
+ * Placement follows the Pixelwars anvil approach (Pixelwars shared/anvilSim.ts pickSpots): build the list of valid tile centres,
+ * shuffle it, take one. Valid here = a flat walkway tile (no ramps, no transition tiles) whose deck top is above the current
+ * water level (src/level/waterLevel.ts), not inside / next to a pink zone, and not the Layer 1 spawn tile or its neighbours.
+ * Unlike Pixelwars (server picks with Math.random and broadcasts), the shuffle is seeded from the level seed, so every player
+ * sees the same spot. Rests on the deck (bottom flush: centre = deck top + radius) with a physics sphere collider. Pure pick (pickKeySpot) + scene drawing (placeKeyOrb / clearKeyOrb).
+ *
+ * Pickup (Luke, Dec 17, "like Link holding a bomb"): CONFIG.key.pickup. E / primary action on the orb within maxDistance:
+ *   1. collider off, movement locked (same lock as roll.ts), movePlayerTo a spot standDist behind the orb, facing it;
+ *   2. full-body key_pickup_emote.glb (crouch, two-hand grab, lift, overhead) while the orb follows PICKUP_PATH (the hands);
+ *   3. at pickupS the orb is parented under an AvatarAttach AAPT_POSITION anchor -> static offset (holdY), Flagtag's carry
+ *      pattern (flagSystem.ts), and key_hold_emote.glb loops with the upper-body mask (Flagtag avatarEmotes.ts), so the legs
+ *      walk / run normally under the raised arms. Local player only, no sync. Emotes built by scripts/emotes/make_key_emotes.py.
+ *
+ * F key (Dec 17): F = InputAction.IA_SECONDARY picks the orb up when in range and drops it again while held (put-down clip =
+ * pickup reversed, scripts/emotes/make_putdown_emote.py). No pointer / hover tooltip. The on-screen F prompt is
+ * src/client/keyPrompt.tsx (Pixelwars hotbar chip style), shown through getKeyPrompt().
+ *
+ * Proximity pickup (Luke, Dec 17, "i dont like hold F to pick up ball"): walking within CONFIG.key.pickup.proximity.radius of a
+ * resting orb starts the pickup automatically. F only drops. After a drop the orb stays disarmed until the player steps
+ * rearmDistance away from it (no instant re-grab).
+ */
+import { engine, Entity, Transform, MeshRenderer, MeshCollider, ColliderLayer, Material, MaterialTransparencyMode, Billboard, BillboardMode, AudioSource,
+  InputAction, InputModifier, AvatarAttach, AvatarAnchorPointType, AvatarMask, inputSystem, PointerEventType,
+  raycastSystem, RaycastQueryType, GltfContainer, AvatarLocomotionSettings } from '@dcl/sdk/ecs'
+import { stopEmote, triggerEmote, triggerSceneEmote } from '~system/RestrictedActions'
+import { dashState, rollState } from '../client/abilityState'
+import { offerInteract } from '../client/interact'
+import { isOverviewActive } from '../client/overviewCamera'
+import { Color3, Color4, Quaternion, Vector3 } from '@dcl/sdk/math'
+import { CONFIG } from '../config'
+import { Placed, CELL, MAZE_ORIGIN, TILE_SCALE, STEP, MIN_Y, SCENE_SIZE } from './generator'
+import { highDirAt, openingsAt, rotDir, S, OPP, Dir } from './tiles'
+import { findLevelVoids, topDeckLevel, LevelVoid } from './levelVoids'
+import { findVoids } from './voids'
+import { isFeaturedPinkZone, featuredPinkZone, setLayer2Yellow, setLayer3Green } from './voidMarkers'
+import { walkAdjacency } from './peak'
+import { getBaseWaterLevel } from '../client/water'
+import { swimState } from '../client/swim'
+import { pickLayer1Spawn } from './spawn'
+import { layerWaterLevel } from './waterLevel'
+import { startFall, stepFall, FallState } from '../systems/gravity'
+import { getWaterLevel, setWaterDrained, setWaterDrainStage, orbWaterSplash } from '../client/water'
+
+export type KeyCfg = typeof CONFIG.key
+
+export interface KeySpot {
+  tile: Placed
+  /** Tile index in the level tile list. */
+  index: number
+  /** Orb centre (world m). */
+  x: number; y: number; z: number
+  /** Deck top surface of the tile (world m). */
+  deck: number
+  water: number
+  candidates: number
+}
+
+const HALF = CELL / 2
+const DECK_TOP = 0.25 * TILE_SCALE
+/** The visible deck ('body') top is below the collider / outline top (DECK_TOP): tiles32_tall body 0.192 vs collider 0.25 native.
+ *  Rest the orb on the visible surface so it does not look like it floats (Luke, Dec 17). */
+const VISIBLE_TOP = 0.192 * TILE_SCALE
+const centreOf = (p: Placed) => ({
+  x: (p.x + 0.5) * CELL + MAZE_ORIGIN + (p.lat ? HALF : 0),
+  z: (p.z + 0.5) * CELL + MAZE_ORIGIN + (p.lat ? HALF : 0),
+})
+const isFlat = (p: Placed) => !(p.type === 'ramp' && !p.kind) && !p.kind
+
+/** Small seeded RNG (mulberry32), local so the generator's own RNG state is never touched. */
+function rng(seed: number): () => number {
+  let s = seed | 0
+  return () => {
+    s = (s + 0x6D2B79F5) | 0
+    let t = s
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+/** All pink-zone footprints (every pink-zone level), as boxes. */
+function pinkBoxes(tiles: Placed[], seed: number): Array<{ x: number; z: number; sx: number; sz: number }> {
+  if (!CONFIG.voids.enabled) return []
+  try {
+    return CONFIG.voids.perLevel ? findLevelVoids(tiles, seed).picks.map(v => ({ x: v.center.x, z: v.center.z, sx: v.size.x, sz: v.size.z })) : []
+  } catch { return [] }
+}
+
+// --- Pink-zone bowls (Luke, Dec 17: "the ball sink to the bottom of this tile") ---------------------------
+// The pink-zone tile (assets/models/pinkzone/pinkzone-tile.glb) is a closed bowl: collider flat at 0.25 native from radius 6
+// to the edge (11 native), bowl down to -0.50 at the centre (measured from the GLB). Placed centred on the void, origin at the
+// deck origin, scale TILE_SCALE * pinkTileScale (voidMarkers.ts). The drop ray accepts the bowl floor only over these tiles.
+type PinkBowl = { x: number; z: number; top: number }
+let pinkBowls: PinkBowl[] = []
+/** The one magenta-bowl tile (the featured pink zone). Core loop: the orb resting in it drains the water. */
+let magentaBowl: PinkBowl | null = null
+/** The Layer 2 yellow bowl while Layer 2 is active (null = inactive: that pink zone is a flat tile). */
+let yellowBowl: PinkBowl | null = null
+/** The Layer 3 green bowl while Layer 3 is active (null = inactive: that pink zone is a flat tile). */
+let greenBowl: PinkBowl | null = null
+/** Water height used by the orb: the live level, which follows the core-loop drain (falls back to the spawn-time height). */
+function waterNow(): number { return getWaterLevel() }
+/** Collider height relative to the tile top (native), by radius from the centre (native, 0..6 step 0.5). */
+const BOWL_PROFILE = [-0.75, -0.74, -0.73, -0.7, -0.67, -0.621, -0.569, -0.5, -0.426, -0.334, -0.238, -0.12, 0.0]
+const BOWL_HALF_NATIVE = 11
+function pinkScale(): number { return TILE_SCALE * CONFIG.voids.pinkTileScale }
+
+function loadPinkBowls(tiles: Placed[], seed: number): void {
+  pinkBowls = []
+  magentaBowl = null
+  yellowBowl = null
+  greenBowl = null
+  const cfg = CONFIG.voids
+  if (!cfg.enabled || !cfg.useTile) return
+  try {
+    const picks = cfg.perLevel ? findLevelVoids(tiles, seed).picks : findVoids(tiles, seed)
+    // Only the pink zones that actually get the pink-zone tile are bowls; with CONFIG.pinkzone.onlyFirst the others are
+    // filled flat (pinkzone-tile-flat.glb) and count as flat deck.
+    pinkBowls = picks.filter(v => isFeaturedPinkZone(picks, v)).map(v => ({ x: v.center.x, z: v.center.z, top: v.walkTopY }))
+    // With onlyFirst off every pink zone is a bowl; then the trigger is the highest one.
+    const f = featuredPinkZone(picks)
+    magentaBowl = f ? { x: f.center.x, z: f.center.z, top: f.walkTopY }
+      : pinkBowls.length ? pinkBowls.reduce((a, b) => (b.top > a.top ? b : a), pinkBowls[0]) : null
+  } catch (err) { console.log('[Key] pink zones unavailable:', err) }
+}
+
+/** The pink-zone tile under (x, z), or null. */
+function pinkBowlAt(x: number, z: number): PinkBowl | null {
+  const half = BOWL_HALF_NATIVE * pinkScale()
+  if (yellowBowl !== null && Math.abs(x - yellowBowl.x) <= half && Math.abs(z - yellowBowl.z) <= half) return yellowBowl
+  if (greenBowl !== null && Math.abs(x - greenBowl.x) <= half && Math.abs(z - greenBowl.z) <= half) return greenBowl
+  for (const b of pinkBowls) if (Math.abs(x - b.x) <= half && Math.abs(z - b.z) <= half) return b
+  return null
+}
+
+/** Collider-surface height of the pink-zone tile at (x, z). */
+function bowlSurfaceY(b: PinkBowl, x: number, z: number): number {
+  const sc = pinkScale()
+  const r = Math.hypot(x - b.x, z - b.z) / sc
+  if (r >= 6) return b.top
+  const f = r / 0.5, i = Math.floor(f), u = f - i
+  const rel = BOWL_PROFILE[i] + (BOWL_PROFILE[Math.min(i + 1, BOWL_PROFILE.length - 1)] - BOWL_PROFILE[i]) * u
+  return b.top + rel * sc
+}
+
+/** Unit upward surface normal of a concave pink/yellow/green bowl at (x, z) via finite differences. */
+function bowlNormal(b: PinkBowl, x: number, z: number): { nx: number; ny: number; nz: number } {
+  const eps = 0.25
+  const dydx = (bowlSurfaceY(b, x + eps, z) - bowlSurfaceY(b, x - eps, z)) / (2 * eps)
+  const dydz = (bowlSurfaceY(b, x, z + eps) - bowlSurfaceY(b, x, z - eps)) / (2 * eps)
+  const len = Math.hypot(-dydx, 1, -dydz) || 1
+  return { nx: -dydx / len, ny: 1 / len, nz: -dydz / len }
+}
+
+export function pickKeySpot(tiles: Placed[], seed: number, cfg: KeyCfg = CONFIG.key, waterY = layerWaterLevel(tiles).y): KeySpot | null {
+  const spawn = (() => { try { return pickLayer1Spawn(tiles, seed)?.tile } catch { return undefined } })()
+  const sc = spawn ? centreOf(spawn) : null
+  const pinks = pinkBoxes(tiles, seed)
+  const ok = (p: Placed) => {
+    if (!isFlat(p)) return false
+    const deck = p.y + DECK_TOP
+    if (deck <= waterY + cfg.minAboveWater) return false
+    const c = centreOf(p)
+    // Pink zone: the tile centre within half the pink tile plus a tile's half-cell is "in or next to" it.
+    if (pinks.some(b => Math.abs(c.x - b.x) < b.sx / 2 + HALF && Math.abs(c.z - b.z) < b.sz / 2 + HALF)) return false
+    if (sc && Math.hypot(c.x - sc.x, c.z - sc.z) < cfg.spawnClear) return false
+    return true
+  }
+  let cands = tiles.map((p, i) => ({ p, i })).filter(c => ok(c.p))
+  // Fallback if the spawn clearance removed everything: drop it.
+  if (!cands.length) cands = tiles.map((p, i) => ({ p, i })).filter(c => isFlat(c.p) && c.p.y + DECK_TOP > waterY + cfg.minAboveWater)
+  if (!cands.length) return null
+  const rand = rng((seed * 2654435761) ^ 0x4b455931)
+  const k = Math.floor(rand() * cands.length)
+  const { p, i } = cands[k]
+  const c = centreOf(p), deck = p.y + DECK_TOP
+  return { tile: p, index: i, x: c.x, y: deck - (DECK_TOP - VISIBLE_TOP) + cfg.diameter / 2 + cfg.hover, z: c.z, deck, water: waterY, candidates: cands.length }
+}
+
+// --- Scene -----------------------------------------------------------
+/** Per-orb state (Layer 1 magenta orb, Layer 2 yellow orb, Layer 3 green orb). The pickup / carry / drop code works on the current unit U:
+ *  the orb being picked up, carried or dropped, otherwise the magenta orb. */
+interface OrbUnit {
+  id: OrbId
+  orb: Entity | null
+  outlineEnt: Entity | null
+  beaconRoot: Entity | null
+  beaconInner: Entity | null
+  beaconOuter: Entity | null
+  clock: number
+  beaconShown: boolean
+  beaconH: number
+  spot: KeySpot | null
+  homeSpot: KeySpot | null
+  restPos: { x: number; y: number; z: number } | null
+  lastValidSpot: KeySpot | null
+  /** Resting in its own bowl (beacon hidden). */
+  seated: boolean
+  color: () => number[]
+  beaconColor: () => number[]
+  /** Dropped and not yet re-armed for proximity pickup (player has not stepped rearmDistance away since the drop). */
+  pickupDisarmed?: boolean
+}
+type OrbId = 'magenta' | 'yellow' | 'green'
+function makeUnit(id: OrbId): OrbUnit {
+  const l2 = () => CONFIG.key.layer2
+  const l3 = () => CONFIG.key.layer3
+  return {
+    id, orb: null, outlineEnt: null, beaconRoot: null, beaconInner: null, beaconOuter: null, clock: 0, beaconShown: false, beaconH: 1,
+    spot: null, homeSpot: null, restPos: null, lastValidSpot: null, seated: false,
+    color: id === 'green' ? () => l3().color : id === 'yellow' ? () => l2().color : () => CONFIG.key.color,
+    beaconColor: id === 'green' ? () => l3().beaconColor : id === 'yellow' ? () => l2().beaconColor : () => CONFIG.key.beacon.color,
+  }
+}
+const magentaU = makeUnit('magenta')
+const yellowU = makeUnit('yellow')
+const greenU = makeUnit('green')
+/** Every orb, Layer 1 first. */
+const ALL_UNITS = () => [magentaU, yellowU, greenU]
+let U: OrbUnit = magentaU
+let systemOn = false
+
+const GRADIENT_TEX = 'assets/images/key-beacon-gradient.png'
+const ALPHA_TEX = 'assets/images/key-beacon-alpha.png'
+
+function beaconMat(inner: boolean, fade = 1, u: OrbUnit = U) {
+  const b = CONFIG.key.beacon
+  const c = u.beaconColor()
+  const a = (inner ? b.innerAlpha : b.outerAlpha) * fade
+  return {
+    texture: Material.Texture.Common({ src: GRADIENT_TEX }),
+    alphaTexture: Material.Texture.Common({ src: ALPHA_TEX }),
+    albedoColor: Color4.create(c[0], c[1], c[2], a),
+    emissiveColor: Color3.create(c[0], c[1], c[2]),
+    emissiveIntensity: (inner ? b.innerEmissive : b.outerEmissive) * fade,
+    roughness: 1,
+    metallic: 0,
+    specularIntensity: 0,
+    transparencyMode: MaterialTransparencyMode.MTM_AUTO, // as Flagtag's beacon (beaconSystem.ts): not forced alpha blend
+    castShadows: false,
+  }
+}
+
+/** Same as the Pixelwars star beacon (starOrb.ts makeBeacon): a Y-billboard plane, no collider. Parented to a root at the
+ *  deck so the sizes are in metres (the orb entity is scaled by its diameter). */
+function makeBeacon(inner: boolean, u: OrbUnit = U): Entity {
+  const b = CONFIG.key.beacon
+  const ent = engine.addEntity()
+  Transform.create(ent, {
+    parent: u.beaconRoot!,
+    position: { x: 0, y: b.baseY + u.beaconH / 2, z: 0 },
+    scale: { x: inner ? b.innerWidth : b.outerWidth, y: u.beaconH, z: 1 },
+  })
+  MeshRenderer.setPlane(ent)
+  Billboard.create(ent, { billboardMode: BillboardMode.BM_Y })
+  Material.setPbrMaterial(ent, beaconMat(inner, 0, u))
+  return ent
+}
+
+function beaconFade(t: number): number {
+  const d = CONFIG.key.beacon.fadeIn
+  if (t >= d) return 1
+  if (t <= 0 || d <= 0) return d <= 0 ? 1 : 0
+  const u = 1 - t / d
+  return 1 - u * u * u
+}
+
+/** Beacon pulse + fade-in (Pixelwars starOrb.ts), optional subtle orb spin. */
+function keySystem(dt: number): void {
+  const cfg = CONFIG.key
+  updateWaterSplashHolds(dt) // respawn orbs whose water splash delay is over
+  updateCarryJump() // before the early return, so the halved jumps are always restored
+  updateCarryGlideDrop(dt)
+  updateKeyCharge()
+  // Idle: the current unit goes back to the magenta orb, so U is only the yellow / green orb while it is picked / carried / dropped / thrown.
+  if (!picking && !held && !dropping && !throwing && U !== magentaU) U = magentaU
+  updateBowlDrain()
+  updateLayer2(dt)
+  updateLayer3(dt)
+  if (magentaU.orb === null || !cfg.enabled) return
+  keyInput()
+  if (picking) pickupStep(dt)
+  if (dropping) dropStep(dt)
+  if (throwing) throwStep(dt)
+  const busy = held || picking || dropping || throwing
+  if (busy && U.beaconShown && U.beaconRoot !== null) {
+    const pl = Transform.getOrNull(engine.PlayerEntity)
+    if (pl) { const r = Transform.getMutable(U.beaconRoot).position; r.x = pl.position.x; r.z = pl.position.z }
+  }
+  for (const u of ALL_UNITS()) animateBeacon(u, dt, busy && u === U)
+}
+
+/** Beacon pulse + fade-in (Pixelwars starOrb.ts), optional subtle orb spin, for one orb. */
+function animateBeacon(u: OrbUnit, dt: number, busy: boolean): void {
+  const cfg = CONFIG.key
+  if (u.orb === null || !orbVisible(u)) return
+  u.clock += dt
+  if (cfg.spinDegPerSec !== 0 && !busy) Transform.getMutable(u.orb).rotation = Quaternion.fromEulerDegrees(0, (u.clock * cfg.spinDegPerSec) % 360, 0)
+  if (!u.beaconShown || u.beaconInner === null || u.beaconOuter === null) return
+  const b = cfg.beacon
+  const pulse = 1 + b.pulseRange * Math.sin(u.clock * b.pulseSpeed)
+  Transform.getMutable(u.beaconInner).scale = { x: b.innerWidth * pulse, y: u.beaconH, z: 1 }
+  Transform.getMutable(u.beaconOuter).scale = { x: b.outerWidth * (2 - pulse), y: u.beaconH, z: 1 }
+  if (u.clock <= b.fadeIn + dt) {
+    const fade = beaconFade(u.clock)
+    Material.setPbrMaterial(u.beaconInner, beaconMat(true, fade, u))
+    Material.setPbrMaterial(u.beaconOuter, beaconMat(false, fade, u))
+  }
+}
+
+/** An orb entity exists and is not hidden (scale 0). */
+function orbVisible(u: OrbUnit): boolean {
+  if (u.orb === null) return false
+  const t = Transform.getOrNull(u.orb)
+  return !!t && t.scale.x !== 0
+}
+
+const b0Top = (cfg: KeyCfg) => cfg.beacon.topY
+
+/** Show a resting orb's beacon again at its spot (after it leaves its bowl). */
+function showBeacon(u: OrbUnit): void {
+  const cfg = CONFIG.key
+  if (!cfg.beacon.enabled || u.beaconRoot === null || u.spot === null || !orbVisible(u)) return
+  const s = u.spot
+  u.beaconH = Math.max(1, b0Top(cfg) - s.deck - cfg.beacon.baseY)
+  Transform.getMutable(u.beaconRoot).position = { x: s.x, y: s.deck, z: s.z }
+  for (const e of [u.beaconInner, u.beaconOuter]) if (e !== null) {
+    const bt = Transform.getMutable(e)
+    bt.position.y = cfg.beacon.baseY + u.beaconH / 2
+    bt.scale = { x: e === u.beaconInner ? cfg.beacon.innerWidth : cfg.beacon.outerWidth, y: u.beaconH, z: 1 }
+  }
+  u.beaconShown = true
+  u.clock = 0
+}
+
+function hideBeacon(u: OrbUnit = U): void {
+  if (u.beaconInner !== null) Transform.getMutable(u.beaconInner).scale = { x: 0, y: 0, z: 0 }
+  if (u.beaconOuter !== null) Transform.getMutable(u.beaconOuter).scale = { x: 0, y: 0, z: 0 }
+  u.beaconShown = false
+}
+
+// --- Pickup ------------------------------------------------------------
+/** Orb centre per frame of key_pickup_emote.glb (30 fps): [forward of the feet, up from the feet], metres. Sampled from the
+ *  rig by scripts/emotes/sample_ball_path.py (midpoint of the hands after the grip at frame 15), so the orb rides the hands. */
+const PICKUP_PATH: number[][] = [[0.68,0.3],[0.68,0.3],[0.68,0.3],[0.68,0.3],[0.68,0.3],[0.68,0.3],[0.68,0.3],[0.68,0.3],[0.68,0.3],[0.68,0.3],[0.68,0.3],[0.68,0.3],[0.68,0.307],[0.68,0.313],[0.68,0.32],[0.678,0.347],[0.67,0.391],[0.638,0.467],[0.59,0.573],[0.536,0.69],[0.485,0.808],[0.434,0.939],[0.36,1.12],[0.292,1.356],[0.23,1.594],[0.157,1.818],[0.076,2.026],[0.019,2.194],[0,2.28],[0,2.277],[0,2.268],[0,2.254],[0,2.245],[0,2.245],[0,2.245],[0,2.245],[0,2.245]]
+const PATH_FPS = 30
+/** Pickup clip time when the hands reach the orb (grip at frame 15). */
+const GRIP_S = 15 / 30
+/** PICKUP_PATH was sampled for the 0.6 m ball (resting centre 0.3 above the deck). Shift it up by the radius change so the
+ *  BOTTOM stays where it was: on the deck at rest and in the palms while carried. */
+const PATH_RADIUS = 0.3
+function radiusLift(): number { return CONFIG.key.diameter / 2 - PATH_RADIUS }
+
+let spot: KeySpot | null = null
+let picking = false
+let held = false
+let pickT = 0
+let emoteSent = false
+let standX = 0, standZ = 0, fwdX = 0, fwdZ = 1
+/** Jump-to-hands pickup: world position the orb starts the jump from. */
+let jumpFrom = { x: 0, y: 0, z: 0 }
+let anchor: Entity | null = null
+let offset: Entity | null = null
+let lockOwned = false
+let dropping = false
+let dropT = 0
+let dropFrom = { x: 0, y: 0, z: 0 }
+let dropTo = { x: 0, y: 0, z: 0 }
+let dropDeck = 0
+let levelTiles: Placed[] = []
+let nearOrb = false
+
+function setLock(on: boolean): void {
+  try {
+    if (on) {
+      // Same lock as roll.ts (not disableAll, which could also block the emote).
+      InputModifier.createOrReplace(engine.PlayerEntity, {
+        mode: InputModifier.Mode.Standard({ disableWalk: true, disableJog: true, disableRun: true, disableJump: true, disableDoubleJump: true, disableGliding: true })
+      })
+      lockOwned = true
+    } else if (lockOwned) {
+      lockOwned = false
+      if (!dashState.recovering && InputModifier.has(engine.PlayerEntity)) InputModifier.deleteFrom(engine.PlayerEntity)
+    }
+  } catch (err) { console.log('[Key] input modifier failed:', err) }
+}
+
+const stamp = () => (Date.now() / 1000 % 1000).toFixed(3)
+
+function playEmote(src: string, loop: boolean, upper: boolean): void {
+  console.log('[Key] t=' + stamp() + ' trigger emote ' + src + (loop ? ' (loop' : ' (once') + (upper ? ', upper body)' : ', full body)'))
+  try {
+    triggerSceneEmote(upper ? { src, loop, mask: AvatarMask.AM_UPPER_BODY } : { src, loop })
+      .then(res => console.log('[Key] t=' + stamp() + ' emote ' + src + ' -> ' + JSON.stringify(res)))
+      .catch(err => console.log('[Key] emote failed ' + src, err))
+  } catch (err) { console.log('[Key] emote threw ' + src, err) }
+}
+
+function pathAt(t: number): number[] {
+  const f = Math.max(0, t) * PATH_FPS
+  const i = Math.min(PICKUP_PATH.length - 1, Math.floor(f))
+  const j = Math.min(PICKUP_PATH.length - 1, i + 1)
+  const u = Math.min(1, f - i), a = PICKUP_PATH[i], b = PICKUP_PATH[j]
+  return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u + radiusLift()]
+}
+
+/** Orb collider on the physics layer (solid) or none. No pointer collider: pickup is the F key, so no hover tooltip. */
+function setSolid(on: boolean): void {
+  if (U.orb === null) return
+  if (on && CONFIG.key.collider) MeshCollider.setSphere(U.orb, ColliderLayer.CL_PHYSICS)
+  else if (MeshCollider.getOrNull(U.orb)) MeshCollider.deleteFrom(U.orb)
+}
+
+function startPickup(): void {
+  const pk = CONFIG.key.pickup
+  if (U.orb === null || U.spot === null || held || picking || dropping) return
+  const pl = Transform.getOrNull(engine.PlayerEntity)
+  if (!pl) return
+  // Picking up a rolling orb cleanly stops its roll simulation.
+  if (throwing) {
+    throwing = false
+    thrown = null
+    throwFloor = null
+    throwId++
+  }
+  // Fast jump-to-hands pickup (Luke, Dec 17, "what if it jumps to your hands up?"): no step to the orb (movePlayerTo), no
+  // movement lock, no bend-down clip. The player keeps walking / running; the hold loop (hands overhead) starts at once and
+  // the orb arcs up from where it rests into the raised hands over jumpS, following the moving player.
+  setSolid(false) // collider off: the player walks through where the sphere was
+  if (!pk.beaconWhileHeld) hideBeacon()
+  const t = Transform.getMutable(U.orb)
+  t.parent = engine.RootEntity
+  jumpFrom = { x: t.position.x, y: t.position.y, z: t.position.z }
+  picking = true; emoteSent = false; pickupSndPlayed = false
+  pickT = 0
+  console.log('[Key] pickup (jump to hands): ' + U.id + ' orb from (' + jumpFrom.x.toFixed(2) + ', ' + jumpFrom.y.toFixed(2) + ', ' + jumpFrom.z.toFixed(2) + ')')
+}
+
+/**
+ * World position of the held orb centre above the feet: feet + heldCenterY, plus the anchor's horizontal offset turned by
+ * the avatar facing. The head / hand bone world transform is not readable, so this is the carry offset estimate (the same
+ * one the drop uses for its release point); attachHeld() then snaps the orb onto the real anchor.
+ */
+function carryTarget(pl: { position: { x: number; y: number; z: number }; rotation: Quaternion }): { x: number; y: number; z: number } {
+  const pk = CONFIG.key.pickup
+  let lx = 0, lz = 0
+  if (pk.holdAnchor === 'hand') { lx = pk.holdOffset[0]; lz = pk.holdOffset[2] }
+  else if (pk.holdAnchor === 'position') { lz = pk.holdFwd }
+  const fw = Vector3.rotate(Vector3.Forward(), pl.rotation)
+  const fl = Math.hypot(fw.x, fw.z) || 1
+  const fx = fw.x / fl, fz = fw.z / fl
+  const rx = fz, rz = -fx // avatar right = forward rotated -90 deg about Y
+  return { x: pl.position.x + rx * lx + fx * lz, y: pl.position.y + heldHeight(), z: pl.position.z + rz * lx + fz * lz }
+}
+
+function pickupStep(dt: number): void {
+  const pk = CONFIG.key.pickup
+  if (U.orb === null || U.spot === null) return
+  const pl = Transform.getOrNull(engine.PlayerEntity)
+  if (!pl) return
+  pickT += dt
+  if (!emoteSent) { emoteSent = true; playEmote(pk.holdSrc, true, true) } // hands straight up, legs free
+  if (!pickupSndPlayed) { pickupSndPlayed = true; playKeySound('pickup') } // achievement chime as the orb jumps
+  const dur = Math.max(0.05, pk.jumpS)
+  const u = Math.min(1, pickT / dur)
+  const tgt = carryTarget(pl)
+  // Horizontal: ease-out towards the moving target, so the orb catches up with a running player and lands in the hands.
+  const eh = 1 - Math.pow(1 - u, 3)
+  const x = jumpFrom.x + (tgt.x - jumpFrom.x) * eh
+  const z = jumpFrom.z + (tgt.z - jumpFrom.z) * eh
+  // Vertical: ease-out rise to the hands plus a parabolic arc (0 at both ends), peaking a little above the hands ("pop").
+  const ev = 1 - Math.pow(1 - u, 2)
+  const y = jumpFrom.y + (tgt.y - jumpFrom.y) * ev + 4 * pk.jumpArc * u * (1 - u)
+  Transform.getMutable(U.orb).position = { x, y, z }
+  if (u >= 1) attachHeld()
+}
+
+function attachHeld(): void {
+  const pk = CONFIG.key.pickup
+  if (U.orb === null) return
+  if (anchor === null) {
+    anchor = engine.addEntity()
+    offset = engine.addEntity()
+  }
+  // Flagtag carry pattern: Anchor (AvatarAttach) -> static Offset (set once, never written again) -> visual (the orb).
+  Transform.createOrReplace(anchor, {})
+  if (AvatarAttach.has(anchor)) AvatarAttach.deleteFrom(anchor)
+  applyHold(true)
+  picking = false; held = true
+  if (!emoteSent) playEmote(pk.holdSrc, true, true) // already looping since the jump started
+  emoteSent = false
+  setLock(false)
+  console.log('[Key] holding the key overhead (anchor ' + pk.holdAnchor + ', held centre ' + heldHeight().toFixed(2) + ' above feet)')
+}
+
+/**
+ * While carrying the orb (Luke, Dec 17, changed his mind): double jump and glide stay available, but jump and double jump
+ * are half height. AvatarLocomotionSettings on the player (SDK 7.35.3: jumpHeight, runJumpHeight, doubleJumpHeight; defaults
+ * 1 / 1.5 / 2 m). swim.ts owns the same component while swimming (it sets its own jump and deletes the component on leaving
+ * the water), so in water nothing is changed here, and the halved values are re-applied whenever the component is missing
+ * or was replaced. On release only the jump fields are restored / removed.
+ */
+const JUMP_DEFAULTS = { jumpHeight: 1, runJumpHeight: 1.5, doubleJumpHeight: 2 }
+const CARRY_JUMP_FACTOR = 0.5
+let carryJumpOn = false
+function updateCarryJump(): void {
+  const want = (picking || held) && !swimState.swimming
+  const pe = engine.PlayerEntity
+  try {
+    const cur = AvatarLocomotionSettings.getOrNull(pe)
+    if (want) {
+      const half = {
+        jumpHeight: JUMP_DEFAULTS.jumpHeight * CARRY_JUMP_FACTOR,
+        runJumpHeight: JUMP_DEFAULTS.runJumpHeight * CARRY_JUMP_FACTOR,
+        doubleJumpHeight: JUMP_DEFAULTS.doubleJumpHeight * CARRY_JUMP_FACTOR,
+      }
+      if (cur && cur.jumpHeight === half.jumpHeight && cur.doubleJumpHeight === half.doubleJumpHeight) { carryJumpOn = true; return }
+      AvatarLocomotionSettings.createOrReplace(pe, { ...(cur ?? {}), ...half })
+      if (!carryJumpOn) console.log('[Key] carrying: jump / double jump halved')
+      carryJumpOn = true
+    } else if (carryJumpOn) {
+      carryJumpOn = false
+      if (!cur || swimState.swimming) return // swim.ts manages it in water
+      const rest = { ...cur, ...JUMP_DEFAULTS }
+      const others = Object.entries(rest).some(([k, v]) => v !== undefined && !(k in JUMP_DEFAULTS))
+      if (others) AvatarLocomotionSettings.createOrReplace(pe, rest)
+      else AvatarLocomotionSettings.deleteFrom(pe)
+      console.log('[Key] carry ended: jump heights back to default')
+    }
+  } catch (err) { console.log('[Key] carry jump settings failed:', err) }
+}
+
+/**
+ * Glide while carrying (Luke, Dec 17): starting a glide auto-drops the orb like F. The SDK has no gliding state, so it is
+ * detected from the motion: gliding caps the descent at glidingFallingSpeed (default 1 m/s), while a normal fall keeps
+ * speeding up (~9.8 m/s per second). Glide = airborne, jump held, and the downward speed staying near 1 m/s for 0.2 s after
+ * having fallen faster (or after the double jump). Heuristic: see report.
+ */
+let lastFeetY = NaN
+let airborneFor = 0
+let glideSlowFor = 0
+let fellFast = false
+let prevFeetY = NaN
+function updateCarryGlideDrop(dt: number): void {
+  const pl = Transform.getOrNull(engine.PlayerEntity)
+  if (!pl || dt <= 0) return
+  const y = pl.position.y
+  if (Number.isNaN(prevFeetY)) { prevFeetY = y; return }
+  const vy = (y - prevFeetY) / dt
+  prevFeetY = y
+  playerVyNow = vy
+  if (!(held || picking) || swimState.swimming) { airborneFor = 0; glideSlowFor = 0; fellFast = false; return }
+  const grounded = Math.abs(vy) < 0.15
+  if (grounded) { airborneFor = 0; glideSlowFor = 0; fellFast = false; return }
+  airborneFor += dt
+  if (vy < -2.2) fellFast = true
+  const jumpHeld = inputSystem.isPressed(InputAction.IA_JUMP)
+  if (jumpHeld && airborneFor > 0.25 && vy < -0.5 && vy > -1.6 && (fellFast || airborneFor > 0.6)) glideSlowFor += dt
+  else glideSlowFor = 0
+  if (glideSlowFor >= 0.2) {
+    airborneFor = 0; glideSlowFor = 0; fellFast = false
+    console.log('[Key] glide started while carrying' + (picking ? ' (mid jump-to-hands pickup)' : '') + ': auto drop (vy ' + vy.toFixed(2) + ')')
+    cancelKeyCharge()
+    if (picking) { picking = false; held = true } // mid-jump: finish into the carry state, then drop from the hands
+    startDrop(false, true)
+  }
+}
+
+/** Drop any pickup / hold state (new level, orb cleared). */
+function releaseKey(): void {
+  cancelKeyCharge()
+  clearBurnoutStagger()
+  if (!picking && !held && !dropping && !throwing) return
+  const wasBusy = held || dropping || throwing
+  picking = false; held = false; dropping = false; throwing = false
+  cancelWaterSplashHolds()
+  fall = null; thrown = null; throwFloor = null; throwId++
+  for (const u of ALL_UNITS()) u.pickupDisarmed = false // new level / cleared orb: nothing dropped to step away from
+  if (anchor !== null && AvatarAttach.has(anchor)) AvatarAttach.deleteFrom(anchor)
+  // Never leave the orb where it was carried / mid-fall: put it back on its spot in world space.
+  if (U.orb !== null && wasBusy && U.spot !== null) placeAtSpot(U.spot)
+  else if (U.orb !== null) Transform.getMutable(U.orb).parent = engine.RootEntity
+  stopKeyEmote('release')
+  setLock(false)
+}
+
+
+function stopKeyEmote(why: string): void {
+  console.log('[Key] t=' + stamp() + ' stopEmote (' + why + ')')
+  try { stopEmote({}).then(res => console.log('[Key] t=' + stamp() + ' stopEmote done -> ' + JSON.stringify(res))).catch(err => console.log('[Key] stopEmote failed', err)) } catch (err) { console.log('[Key] stopEmote threw', err) }
+}
+
+// --- Sounds (Flagtag flag pickup2.wav / drop.mp3, same AudioSource restart pattern) ---
+let pickupSnd: Entity | null = null
+let dropSnd: Entity | null = null
+let pickupSndPlayed = false
+function playKeySound(which: 'pickup' | 'drop'): void {
+  const snd = CONFIG.key.pickup.sounds
+  if (!snd.enabled) return
+  const src = which === 'pickup' ? snd.pickupSrc : snd.dropSrc
+  const vol = which === 'pickup' ? snd.pickupVolume : snd.dropVolume
+  let e = which === 'pickup' ? pickupSnd : dropSnd
+  if (e === null) {
+    e = engine.addEntity()
+    Transform.create(e, { parent: engine.CameraEntity })
+    if (which === 'pickup') pickupSnd = e; else dropSnd = e
+  }
+  AudioSource.createOrReplace(e, { audioClipUrl: src, playing: true, loop: false, volume: vol, global: true, currentTime: 0 })
+}
+
+// --- Flagtag charge / release sounds for the hold-F throw (Luke, Dec 17) ---
+let chargeSnd: Entity | null = null
+let releaseSnd: Entity | null = null
+/** Flagtag playChargeSound(): charge.mp3 once from the start of the charge (no loop, volume 0.25, pitch 0.6). */
+function playChargeSound(): void {
+  const snd = CONFIG.key.throw.sounds
+  if (!snd.enabled) return
+  if (chargeSnd === null) { chargeSnd = engine.addEntity(); Transform.create(chargeSnd, { parent: engine.CameraEntity }) }
+  AudioSource.createOrReplace(chargeSnd, { audioClipUrl: snd.chargeSrc, playing: true, loop: false, volume: snd.chargeVolume, global: true, pitch: snd.chargePitch, currentTime: 0 })
+}
+/** Flagtag stopChargeSound(): on release, tap, cancel (glide / drown / overview / reset) or burnout. */
+function stopChargeSound(): void {
+  const snd = CONFIG.key.throw.sounds
+  if (chargeSnd === null || !AudioSource.has(chargeSnd)) return
+  AudioSource.createOrReplace(chargeSnd, { audioClipUrl: snd.chargeSrc, playing: false, loop: false, volume: 0, global: true, pitch: snd.chargePitch })
+}
+/** Throw "clogck" (Luke, Dec 17, replaces Flagtag release.mp3): orb-throw-clogck.wav on every charged throw release,
+ *  volume 0.5, pitch releasePitchMin (light) -> releasePitchMax (full charge). */
+function playReleaseSound(chargeFrac: number): void {
+  const snd = CONFIG.key.throw.sounds
+  if (!snd.enabled) return
+  const f = Math.max(0, Math.min(1, chargeFrac))
+  const pitch = snd.releasePitchMin + f * (snd.releasePitchMax - snd.releasePitchMin)
+  if (releaseSnd === null) { releaseSnd = engine.addEntity(); Transform.create(releaseSnd, { parent: engine.CameraEntity }) }
+  AudioSource.createOrReplace(releaseSnd, { audioClipUrl: snd.releaseSrc, playing: true, loop: false, volume: snd.releaseVolume, global: true, pitch, currentTime: 0 })
+}
+
+// --- F key: pick up / drop -------------------------------------------------
+/** Tile under (x, z) whose surface is nearest to refY, or null if there is no tile there. */
+function tileUnder(x: number, z: number, refY: number): Placed | null {
+  let best: Placed | null = null
+  let bestD: number | null = null
+  for (const p of levelTiles) {
+    const c = centreOf(p)
+    if (Math.abs(x - c.x) > HALF || Math.abs(z - c.z) > HALF) continue
+    const d = surfaceTop(p, x, z)
+    if (bestD === null || Math.abs(d - refY) < Math.abs(bestD - refY)) { bestD = d; best = p }
+  }
+  return best
+}
+
+/**
+ * Collider-surface height of tile p at (x, z). Flat: deck top. Ramp: like the Pixelwars anvil (anvilSim.ts tileSurfaceY ->
+ * mazeGraph rampSurfaceY), the continuous slope: tiles32_tall ramp collider is flat for the first 2/32 of the tile, rises
+ * linearly over the next 28/32 by STEP, flat again at the top (measured from the GLB). Transition tiles: deck top.
+ */
+function surfaceTop(p: Placed, x: number, z: number): number {
+  const base = p.y + DECK_TOP
+  if (p.type !== 'ramp' || p.kind) return base
+  const hi = highDirAt(p.type, p.r)
+  if (hi === null) return base
+  const c = centreOf(p)
+  // distance from the LOW edge along the slope, 0..CELL
+  const d = hi === 0 ? z - (c.z - HALF) : hi === 2 ? (c.z + HALF) - z : hi === 1 ? x - (c.x - HALF) : (c.x + HALF) - x
+  const t = Math.max(0, Math.min(1, (d - CELL * 2 / 32) / (CELL * 28 / 32)))
+  return base + t * STEP
+}
+
+function keyInput(): void {
+  const pk = CONFIG.key.pickup
+  const cfg = CONFIG.key
+  nearOrb = false
+  if (!pk.enabled || !cfg.enabled || magentaU.orb === null) return
+  const pl = Transform.getOrNull(engine.PlayerEntity)
+  if (!pl) return
+  // Proximity pickup (Luke, Dec 17): no F / prompt to pick up any more; walking over a resting orb starts the pickup.
+  updateDropRearm(pl)
+  if (!held && !picking && !dropping && (!throwing || thrown?.mode === 'rolling')) updateProximityPickup(pl)
+  // F is handled by the general interaction button (src/client/interact.ts). Tap F = drop, hold F = charge & throw.
+  if (held) offerInteract(CONFIG.key.pickup.prompt.dropText, beginKeyCharge, 0, releaseKeyCharge)
+  debugCycleInput()
+}
+
+/** Player vertical speed from the last frame (updateCarryGlideDrop), m/s. Used to skip proximity pickup in the air. */
+let playerVyNow = 0
+/** Airborne heuristic: feet moving vertically faster than this (walking / running up the steepest ramp is ~3 m/s). */
+const PROX_AIRBORNE_VY = 3.5
+
+/**
+ * Proximity pickup for all three orbs. Re-arms a dropped orb once the player is rearmDistance away (checked every frame,
+ * even while carrying / busy). Starts startPickup(nearest) when the player is within radius + vertical tolerance of a
+ * visible, armed resting orb, on foot: not swimming, not dashing, not rolling, not airborne. Allowed in the overview camera (it used to be blocked there).
+ */
+/** Re-arm a dropped orb once the player is rearmDistance away from it (every frame, also while carrying / busy). */
+function updateDropRearm(pl: { position: { x: number; y: number; z: number } }): void {
+  if (dropping) return // wait until a non-roll drop has landed
+  const px = CONFIG.key.pickup.proximity
+  for (const u of ALL_UNITS()) {
+    if (!u.pickupDisarmed || u.spot === null) continue
+    const isMovingU = u === U && throwing && thrown !== null
+    const ux = isMovingU ? thrown!.x : u.spot.x
+    const uz = isMovingU ? thrown!.z : u.spot.z
+    if (Math.hypot(pl.position.x - ux, pl.position.z - uz) >= px.rearmDistance) {
+      u.pickupDisarmed = false
+      console.log('[Key] ' + u.id + ' orb: proximity pickup re-armed (player stepped away)')
+    }
+  }
+}
+
+function updateProximityPickup(pl: { position: { x: number; y: number; z: number } }): void {
+  const px = CONFIG.key.pickup.proximity
+  if (swimState.swimming || dashState.recovering || rollState.active) return // overview allowed: proximity uses the avatar position (Luke, Dec 17)
+  if (Math.abs(playerVyNow) > PROX_AIRBORNE_VY) return
+  let best: OrbUnit | null = null, bestD = Infinity
+  for (const u of ALL_UNITS()) {
+    if (u.spot === null || !orbVisible(u) || u.pickupDisarmed) continue
+    const isMovingU = u === U && throwing && thrown !== null
+    if (isMovingU && thrown!.mode !== 'rolling') continue // never snatch a fast airborne throw out of the air
+    const ux = isMovingU ? thrown!.x : u.spot.x
+    const uz = isMovingU ? thrown!.z : u.spot.z
+    const uDeck = isMovingU ? thrown!.deckY : u.spot.deck
+    const dh = Math.hypot(pl.position.x - ux, pl.position.z - uz)
+    const dv = Math.abs(pl.position.y - uDeck)
+    if (dh <= px.radius && dv <= px.verticalTolerance && dh < bestD) { best = u; bestD = dh }
+  }
+  if (best === null) return
+  U = best
+  nearOrb = true
+  console.log('[Key] proximity pickup: ' + best.id + ' orb at ' + bestD.toFixed(2) + ' m')
+  startPickup()
+}
+
+/** Prompt for the UI: 'drop' while holding, null otherwise (pickup is automatic by proximity, so never 'pickup'). */
+export function getKeyPrompt(): 'pickup' | 'drop' | null {
+  if (held) return 'drop'
+  return null
+}
+
+/** Click on the F button: same as pressing F (drop only). */
+export function pressKeyAction(): void {
+  if (held) startDrop(false, false, true) // tap drop: at the feet (Luke, Dec 17)
+}
+
+/** Detach from the avatar and put the orb in world space (parent = scene root, so its Transform is world coordinates). */
+function detachToWorld(pos: { x: number; y: number; z: number }): void {
+  if (U.orb === null) return
+  if (anchor !== null && AvatarAttach.has(anchor)) AvatarAttach.deleteFrom(anchor)
+  const t = Transform.getMutable(U.orb)
+  t.parent = engine.RootEntity
+  t.position = { x: pos.x, y: pos.y, z: pos.z }
+}
+
+// --- Splash when an orb enters the water (Luke, Dec 17) ---------------------------------------------------------
+/** Seconds the water respawn waits after the splash so the splash reads before the orb pops back to its last spot. */
+const WATER_SPLASH_DELAY_S = 0.4
+type WaterHold = { unit: OrbUnit; kind: 'throw' | 'drop'; left: number }
+let waterHolds: WaterHold[] = []
+
+function orbDiameterScale(): { x: number; y: number; z: number } {
+  const d = CONFIG.key.diameter
+  return { x: d, y: d, z: d }
+}
+
+/** Orb reached the water: splash (sound + particles) once, hide the orb, and respawn it WATER_SPLASH_DELAY_S later. */
+function beginWaterSplash(kind: 'throw' | 'drop', x: number, z: number, speed: number): void {
+  if (waterHolds.some(h => h.unit === U)) return
+  const water = waterNow()
+  orbWaterSplash(x, z, speed)
+  if (U.orb !== null) {
+    // Sink it out of sight under the surface while the splash plays (scale 0 = hidden, see orbVisible).
+    const t = Transform.getMutable(U.orb)
+    t.position = { x, y: water - 2, z }
+    t.scale = { x: 0, y: 0, z: 0 }
+  }
+  setSolid(false)
+  // throwing / dropping stays true, so this orb cannot be picked up, carried or dropped again meanwhile.
+  waterHolds.push({ unit: U, kind, left: WATER_SPLASH_DELAY_S })
+  console.log('[Key] ' + U.id + ' orb splashed into water at (' + x.toFixed(2) + ', ' + z.toFixed(2) + ') speed ' + speed.toFixed(1) + ' m/s')
+}
+
+/** Count down pending splash respawns (runs every frame from keySystem, whichever orb is current). */
+function updateWaterSplashHolds(dt: number): void {
+  if (waterHolds.length === 0) return
+  const due: WaterHold[] = []
+  for (const h of waterHolds) {
+    h.left -= dt
+    if (h.left <= 0) due.push(h)
+  }
+  if (due.length === 0) return
+  waterHolds = waterHolds.filter(h => h.left > 0)
+  for (const h of due) {
+    const prev = U
+    U = h.unit
+    if (U.orb !== null) Transform.getMutable(U.orb).scale = orbDiameterScale()
+    if (h.kind === 'throw') {
+      if (throwing) finishThrowWater()
+    } else if (dropping) {
+      finishDrop()
+    }
+    U = prev
+  }
+}
+
+/** Level reset / clear during the splash delay: forget the pending respawn and show the orb again. */
+function cancelWaterSplashHolds(): void {
+  for (const h of waterHolds) if (h.unit.orb !== null) Transform.getMutable(h.unit.orb).scale = orbDiameterScale()
+  waterHolds = []
+}
+
+let fall: FallState | null = null
+/** Where the orb goes if the drop lands in water / off the walkways: its last valid resting spot. */
+let lastValidSpot: KeySpot | null = null
+let fallToWater = false
+let dropRestY = 0
+let groundProbe: Entity | null = null
+let probeId = 0
+/** Drop from well above the floor (glide auto-drop): land on the floor under the orb, however far below. */
+let highDrop = false
+/** Floor expected from tile / bowl data (collider height), or null if none. */
+let expectedFloorY: number | null = null
+/** High drop: the ground probe of this drop has answered (floor found or not). */
+let probeAnswered = false
+/** High drop waiting at the water surface for a late probe answer (s). */
+let probeWait = 0
+const PROBE_WAIT_MAX_S = 0.5
+
+/**
+ * Downward physics ray from the release point (same call as roll.ts ground probe). Corrects the landing height to the real
+ * surface (ramps, transitions) and gives the slope normal so the sphere rests on it. Tile data stays as the fallback.
+ */
+function probeGround(x: number, y: number, z: number, feet: number): void {
+  const id = ++probeId
+  if (groundProbe === null) {
+    groundProbe = engine.addEntity()
+    Transform.create(groundProbe, {})
+  }
+  Transform.getMutable(groundProbe).position = { x, y: y + 0.5, z }
+  try {
+    raycastSystem.registerGlobalDirectionRaycast(
+      { entity: groundProbe, opts: { direction: Vector3.Down(), maxDistance: 330, queryType: RaycastQueryType.RQT_QUERY_ALL, collisionMask: ColliderLayer.CL_PHYSICS } },
+      (res) => {
+        if (id !== probeId || !dropping || fall === null) return
+        probeAnswered = true
+        // Floor hits (normal pointing up) below the orb. The highest one is the real floor under the orb, from any height.
+        // A hit on the player's own body (feet - 0.3 .. feet + 2.0) is ignored when the player is in the air, i.e. more than
+        // 0.6 m above the expected floor (or above the water if there is no floor). From a glide, landing on the player's
+        // feet left the orb hanging in the air. Standing on the floor, the feet are on it, so nothing changes.
+        const exp = expectedFloorY ?? (U.spot !== null ? waterNow() : -1e9)
+        const playerInAir = feet - exp > 0.6
+        let bestY: number | null = null
+        let ny = 1
+        for (const h of res.hits) {
+          if (!h.position) continue
+          const n = h.normalHit ? h.normalHit.y : 1
+          if (n < 0.5) continue
+          const hy = h.position.y
+          if (hy > y - 0.3) continue
+          if (playerInAir && hy >= feet - 0.3 && hy <= feet + 2.0) continue
+          if (bestY === null || hy > bestY) { bestY = hy; ny = Math.min(1, n) }
+        }
+        if (bestY === null) {
+          // High drop (glide) over the open part of a tile cell / water / void: no real floor under the orb. The tile data
+          // treats the whole cell as deck, so trusting it left the orb hanging at deck height in the air. Fall to the water.
+          if (highDrop && pinkBowlAt(x, z) === null) toWaterHighDrop('no floor hit')
+          else console.log('[Key] ground probe: no floor hit, using tile data')
+          return
+        }
+        if (bestY <= (U.spot !== null ? waterNow() : -1e9)) {
+          if (highDrop && pinkBowlAt(x, z) === null) toWaterHighDrop('only floor under water')
+          else console.log('[Key] ground probe: floor under water, keeping ' + (fallToWater ? 'water respawn' : 'tile data'))
+          return
+        }
+        // Normal drops: keep the old reach check (floor near the feet). High drops (glide auto-drop): any floor below the orb.
+        const bowl = pinkBowlAt(x, z)
+        if (!highDrop) {
+          const reach = bowl !== null ? Math.max(CONFIG.key.pickup.dropDeckReach, feet - (bowl.top - 0.75 * pinkScale()) + 0.4) : CONFIG.key.pickup.dropDeckReach
+          if (Math.abs(bestY - feet) > reach || (bowl !== null && bestY < bowl.top - 0.75 * pinkScale() - 0.3)) {
+            console.log('[Key] ground probe: floor y ' + bestY.toFixed(2) + ' far from feet ' + feet.toFixed(2) + ', ignored')
+            return
+          }
+        } else if (bowl !== null && bestY < bowl.top - 0.75 * pinkScale() - 0.3) {
+          return
+        }
+        if (fallToWater) {
+          fallToWater = false
+          console.log('[Key] ground probe: floor found under a drop tile data called water')
+        }
+        const rest = bestY - (DECK_TOP - VISIBLE_TOP) + (CONFIG.key.diameter / 2 + CONFIG.key.hover) / ny
+        dropDeck = bestY
+        dropRestY = rest
+        fall.targetY = rest
+        if (fall.y < rest) { fall.y = rest; fall.landed = true }
+        console.log('[Key] ground probe: surface y ' + bestY.toFixed(2) + ' normal.y ' + ny.toFixed(3) + ' -> rest centre ' + rest.toFixed(2))
+      }
+    )
+  } catch (err) { console.log('[Key] ground probe failed:', err) }
+}
+
+/** High drop with no real floor under the orb: fall on to the water surface, then respawn at the last valid spot. */
+function toWaterHighDrop(why: string): void {
+  if (fall === null) return
+  fallToWater = true
+  dropDeck = waterNow()
+  fall.targetY = Math.min(dropFrom.y, waterNow())
+  fall.landed = fall.y <= fall.targetY
+  console.log('[Key] ground probe: ' + why + ' under a high drop, falls to water then respawns')
+}
+
+function startDrop(silent = false, fromGlide = false, atFeet = false): void {
+  const pk = CONFIG.key.pickup
+  const cfg = CONFIG.key
+  if (U.orb === null || U.spot === null || !held) return
+  const pl = Transform.getOrNull(engine.PlayerEntity)
+  if (!pl) return
+  probeAnswered = false; probeWait = 0
+  const fw = Vector3.rotate(Vector3.Forward(), pl.rotation) // as roll.ts
+  fwdX = fw.x; fwdZ = fw.z
+  const fl = Math.hypot(fwdX, fwdZ) || 1
+  fwdX /= fl; fwdZ /= fl
+  standX = pl.position.x; standZ = pl.position.z
+  const feet = pl.position.y
+  // Release point from the player transform + held height (the head-anchor world position is not readable), a little forward
+  // so it does not hit the head.
+  const fwd = pk.dropForward
+  dropFrom = { x: standX + fwdX * fwd, y: feet + heldHeight(), z: standZ + fwdZ * fwd }
+  U.lastValidSpot = { ...U.spot }
+  // Landing: the walkway deck under the release point, if it is near the player's feet and above water.
+  const tile = tileUnder(dropFrom.x, dropFrom.z, feet)
+  const deck = tile === null ? null : surfaceTop(tile, dropFrom.x, dropFrom.z)
+  // On a ramp slope the sphere touches the slope below its centre line: centre sits radius / cos(slope) above the surface.
+  const slopeCos = tile !== null && tile.type === 'ramp' && !tile.kind && deck !== null && deck > tile.y + DECK_TOP + 1e-3 && deck < tile.y + DECK_TOP + STEP - 1e-3
+    ? (CELL * 28 / 32) / Math.hypot(CELL * 28 / 32, STEP) : 1
+  fallToWater = deck === null || Math.abs(deck - feet) > pk.dropDeckReach || deck <= waterNow()
+  // Glide auto-drop, or any drop from well above the floor: the floor under the orb can be far below the feet. Land on it
+  // (tile data now, corrected by the probe) instead of treating it as water / void.
+  highDrop = fromGlide || (deck !== null && feet - deck > pk.dropDeckReach)
+  expectedFloorY = deck
+  if (highDrop && deck !== null && deck > waterNow()) fallToWater = false
+  dropRestY = 0
+  // Pink-zone bowl: the tile data sees the flat deck of the surrounding cell, so land on the bowl shape instead.
+  const bowl = pinkBowlAt(dropFrom.x, dropFrom.z)
+  const bowlY = bowl !== null ? bowlSurfaceY(bowl, dropFrom.x, dropFrom.z) : null
+  if (bowl !== null && bowlY !== null) expectedFloorY = bowlY
+  if (bowl !== null && bowlY !== null && bowlY > waterNow() && (highDrop ? bowlY < dropFrom.y : Math.abs(bowlY - feet) <= pk.dropDeckReach + 0.75 * pinkScale() + 0.4)) {
+    fallToWater = false
+    dropDeck = bowlY
+    dropRestY = bowlY - (DECK_TOP - VISIBLE_TOP) + cfg.diameter / 2 + cfg.hover
+    dropTo = { x: dropFrom.x, y: dropRestY, z: dropFrom.z }
+    fall = startFall(dropFrom.x, dropFrom.y, dropFrom.z, dropRestY)
+    probeGround(dropFrom.x, dropFrom.y, dropFrom.z, feet)
+    console.log('[Key] drop over a pink-zone tile: bowl surface y ' + bowlY.toFixed(2) + ' (top ' + bowl.top.toFixed(2) + ')')
+  } else if (!fallToWater && deck !== null && highDrop) {
+    // High drop (glide): the tile data sees the whole cell as deck, but the walkway covers only part of it, and the probe
+    // answers a frame or more later. Start towards the water; the probe raises the target to the real floor if it hits one.
+    dropDeck = waterNow()
+    fallToWater = true
+    fall = startFall(dropFrom.x, dropFrom.y, dropFrom.z, Math.min(dropFrom.y, waterNow()))
+    probeGround(dropFrom.x, dropFrom.y, dropFrom.z, feet)
+  } else if (!fallToWater && deck !== null) {
+    dropDeck = deck
+    dropRestY = deck - (DECK_TOP - VISIBLE_TOP) + (cfg.diameter / 2 + cfg.hover) / slopeCos
+    dropTo = { x: dropFrom.x, y: dropRestY, z: dropFrom.z }
+    fall = startFall(dropFrom.x, dropFrom.y, dropFrom.z, dropRestY)
+    probeGround(dropFrom.x, dropFrom.y, dropFrom.z, feet)
+  } else {
+    // No walkable deck below (water / void): fall to the water surface, then respawn at the last valid spot.
+    dropDeck = waterNow()
+    fall = startFall(dropFrom.x, dropFrom.y, dropFrom.z, Math.min(dropFrom.y, waterNow()))
+    probeGround(dropFrom.x, dropFrom.y, dropFrom.z, feet)
+  }
+  detachToWorld(dropFrom)
+  held = false; dropping = true
+  U.pickupDisarmed = true // proximity pickup waits until the player steps away from this orb
+  // Tap-drop on the ground (Luke, Dec 17, "the ball just dropping at your feet immedietly"): the orb is already resting on
+  // the deck / ramp / bowl right under the player's feet, with no forward offset and no fall. If the player is well above
+  // the floor (jumping) or over water / void, the normal falling drop above is kept.
+  if (atFeet && !fromGlide) {
+    const fx = standX, fz = standZ
+    const fTile = tileUnder(fx, fz, feet)
+    const fDeck = fTile === null ? null : surfaceTop(fTile, fx, fz)
+    const fBowl = pinkBowlAt(fx, fz)
+    const fBowlY = fBowl !== null ? bowlSurfaceY(fBowl, fx, fz) : null
+    let restY: number | null = null
+    let restDeck = 0
+    if (fBowl !== null && fBowlY !== null && fBowlY > waterNow() && Math.abs(fBowlY - feet) <= pk.dropDeckReach + 0.75 * pinkScale() + 0.4) {
+      restY = fBowlY - (DECK_TOP - VISIBLE_TOP) + cfg.diameter / 2 + cfg.hover
+      restDeck = fBowlY
+    } else if (fDeck !== null && fDeck > waterNow() && Math.abs(fDeck - feet) <= pk.dropDeckReach) {
+      const fSlope = fTile !== null && fTile.type === 'ramp' && !fTile.kind && fDeck > fTile.y + DECK_TOP + 1e-3 && fDeck < fTile.y + DECK_TOP + STEP - 1e-3
+        ? (CELL * 28 / 32) / Math.hypot(CELL * 28 / 32, STEP) : 1
+      restY = fDeck - (DECK_TOP - VISIBLE_TOP) + (cfg.diameter / 2 + cfg.hover) / fSlope
+      restDeck = fDeck
+    }
+    if (restY !== null) {
+      // Check if the spot under the player's feet is sloped (ramp or bowl slope) -> roll downhill immediately.
+      let slopeN: { nx: number; ny: number; nz: number } | null = null
+      if (CONFIG.key.roll.enabled) {
+        if (fBowl !== null && fBowlY !== null && Math.hypot(fx - fBowl.x, fz - fBowl.z) > 0.5 * pinkScale()) {
+          const bn = bowlNormal(fBowl, fx, fz)
+          if (bn.ny <= CONFIG.key.roll.flatNormalY) slopeN = bn
+        } else if (fTile !== null && fTile.type === 'ramp' && !fTile.kind && fDeck !== null && fDeck > fTile.y + DECK_TOP + 1e-3 && fDeck < fTile.y + DECK_TOP + STEP - 1e-3) {
+          const hi = highDirAt(fTile.type, fTile.r)
+          if (hi !== null) {
+            const run = CELL * 28 / 32
+            const slopeLen = Math.hypot(run, STEP)
+            const downX = hi === 1 ? -1 : hi === 3 ? 1 : 0
+            const downZ = hi === 0 ? -1 : hi === 2 ? 1 : 0
+            slopeN = { nx: downX * (STEP / slopeLen), ny: run / slopeLen, nz: downZ * (STEP / slopeLen) }
+          }
+        }
+      }
+      if (slopeN !== null) {
+        dropping = false
+        fall = null
+        probeId++
+        startRollFromGround(fx, restY, fz, restDeck, slopeN, feet, silent)
+        return
+      }
+      detachToWorld({ x: fx, y: restY, z: fz })
+      dropping = false
+      fall = null
+      probeId++ // ignore any probe from this drop
+      U.restPos = { x: fx, y: restY, z: fz }
+      placeAtSpot({ ...U.spot, x: fx, y: restY, z: fz, deck: restDeck, restY } as KeySpot)
+      if (!silent) playKeySound('drop')
+      if (!pk.beaconWhileHeld) hideBeacon()
+      stopKeyEmote('drop: end hold loop')
+      setLock(false)
+      console.log('[Key] tap drop: placed at the feet (' + fx.toFixed(2) + ', ' + restY.toFixed(2) + ', ' + fz.toFixed(2) + ')' + (U.seated ? ' [SEATED IN BOWL]' : ''))
+      return
+    }
+  }
+  // Midair / glide / burnout fumble drop: hand off to unified ball bounce & roll physics when enabled.
+  if (CONFIG.key.roll.enabled && !silent) {
+    dropping = false
+    fall = null
+    probeId++
+    const nudge = (!fromGlide && !atFeet) ? 1.8 : 0.4 // burnout fumble gets a small forward nudge; glide/jump drops fall cleanly
+    startBallAirborne(dropFrom, fwdX * nudge, 0, fwdZ * nudge, feet, false)
+    return
+  }
+  if (!silent) playKeySound('drop') // on F, not on landing (Luke, Dec 17); no sound for the drown auto-drop
+  if (!pk.beaconWhileHeld) hideBeacon()
+  stopKeyEmote('drop: end hold loop') // arms come down, no put-down clip
+  setLock(false)
+  console.log('[Key] drop: released at (' + dropFrom.x.toFixed(2) + ', ' + dropFrom.y.toFixed(2) + ', ' + dropFrom.z.toFixed(2) + ') feet '
+    + feet.toFixed(2) + (highDrop && fallToWater ? ' -> high drop, falls until the ground probe finds a floor or the water'
+      : fallToWater ? ' -> no deck below, falls to water then respawns' : ' -> deck ' + dropDeck.toFixed(2)))
+}
+
+const ease = (u: number) => u * u * (3 - 2 * u)
+
+function dropStep(dt: number): void {
+  if (waterHolds.some(h => h.unit === U)) return // splashed: waiting for the delayed water respawn
+  if (U.orb === null || U.spot === null || fall === null) return
+  // No 6 s cap for a long fall from a glide: it keeps falling until it reaches the floor / water target.
+  const fallSpeed = fall.velocity // stepFall zeroes it on landing, so keep the impact speed for the splash
+  const landed = stepFall(fall, dt, CONFIG.key.pickup.gravity, highDrop ? 120 : 6)
+  Transform.getMutable(U.orb).position = { x: fall.x, y: fall.y, z: fall.z }
+  if (landed && highDrop && fallToWater && !probeAnswered && probeWait < PROBE_WAIT_MAX_S) {
+    // Reached the water before the probe answered: wait a moment for it (it may still find a floor) instead of respawning.
+    probeWait += dt
+    return
+  }
+  if (landed && fallToWater && fall.y <= waterNow() + 0.05) {
+    beginWaterSplash('drop', fall.x, fall.z, fallSpeed)
+    return
+  }
+  if (landed) finishDrop()
+}
+
+function placeAtSpot(s: KeySpot): void {
+  const cfg = CONFIG.key
+  if (U.orb === null) return
+  U.spot = { ...s }
+  const t = Transform.getMutable(U.orb)
+  t.parent = engine.RootEntity
+  t.position = { x: s.x, y: (s as KeySpot & { restY?: number }).restY ?? (s.deck - (DECK_TOP - VISIBLE_TOP) + cfg.diameter / 2 + cfg.hover), z: s.z }
+  setSolid(true)
+  if (cfg.beacon.enabled && U.beaconRoot !== null) {
+    U.beaconH = Math.max(1, b0Top(cfg) - s.deck - cfg.beacon.baseY)
+    Transform.getMutable(U.beaconRoot).position = { x: s.x, y: s.deck, z: s.z }
+    for (const e of [U.beaconInner, U.beaconOuter]) if (e !== null) {
+      const bt = Transform.getMutable(e)
+      bt.position.y = cfg.beacon.baseY + U.beaconH / 2
+      bt.scale = { x: e === U.beaconInner ? cfg.beacon.innerWidth : cfg.beacon.outerWidth, y: U.beaconH, z: 1 }
+    }
+    U.beaconShown = true
+    U.clock = 0
+  }
+  // Seated in its own bowl: no beacon (Luke, Dec 17).
+  U.seated = restingInOwnBowl(U)
+  if (U.seated) hideBeacon(U)
+}
+
+function finishDrop(): void {
+  const cfg = CONFIG.key
+  if (U.orb === null || U.spot === null || fall === null) return
+  dropping = false
+  if (fallToWater) {
+    // Flagtag: an item that ends up in the water respawns. Here it goes back to its last valid deck spot.
+    let back = U.lastValidSpot ?? U.spot
+    // The last valid spot may be a lower deck that the rising water has covered since: use the spawn spot instead.
+    if (back.deck <= getWaterLevel() + 0.05 && U.homeSpot !== null) back = U.homeSpot
+    fall = null
+    placeAtSpot(back)
+    U.restPos = null
+    console.log('[Key] dropped into water / off the walkway: respawned at last valid spot (' + back.x.toFixed(2) + ', ' + back.z.toFixed(2) + ')')
+    return
+  }
+  dropTo = { x: fall.x, y: dropRestY, z: fall.z }
+  fall = null
+  U.restPos = { x: dropTo.x, y: dropTo.y, z: dropTo.z }
+  probeId++ // ignore a late probe
+  placeAtSpot({ ...spot, x: dropTo.x, y: dropTo.y, z: dropTo.z, deck: dropDeck, restY: dropRestY } as KeySpot)
+  console.log('[Key] dropped: landed at (' + dropTo.x.toFixed(2) + ', ' + dropTo.y.toFixed(2) + ', ' + dropTo.z.toFixed(2) + ')')
+}
+
+// --- Hold-F charge-to-throw with burnout + unified ball bounce & roll physics (Luke, Dec 17) ---
+interface ThrowState {
+  mode: 'airborne' | 'rolling'
+  x: number; y: number; z: number
+  vx: number; vy: number; vz: number
+  nx: number; ny: number; nz: number
+  deckY: number
+  elapsed: number
+  playerFeetY: number
+  sleepFor: number
+  missFrames: number
+}
+interface ThrowFloorHit {
+  x: number; y: number; z: number
+  nx: number; ny: number; nz: number
+}
+
+let charging = false
+let chargeStartMs = 0
+let chargeSlowOwned = false
+let burnoutFlashUntil = 0
+let burnoutStaggerUntil = 0
+let burnoutLockOwned = false
+
+let throwing = false
+let thrown: ThrowState | null = null
+let throwFloor: ThrowFloorHit | null = null
+let throwId = 0
+let throwDownProbe: Entity | null = null
+let throwFwdProbe: Entity | null = null
+
+/** Current throw charge fraction 0..1 (0 if not charging). */
+export function getKeyChargeFraction(): number {
+  if (!charging || chargeStartMs === 0) return 0
+  const elapsed = (Date.now() - chargeStartMs) / 1000
+  return Math.max(0, Math.min(1, elapsed / CONFIG.key.throw.chargeTimeSec))
+}
+
+/** True while holding F to charge an orb throw. */
+export function isKeyCharging(): boolean { return charging }
+
+/** True during the Flagtag-style red burnout flash after holding past max charge. */
+export function isKeyBurnoutFlash(): boolean { return Date.now() < burnoutFlashUntil }
+
+/** Current charge/burnout phase for UI rendering. */
+export function getKeyChargePhase(): 'none' | 'charging' | 'peak' | 'burnout' {
+  if (isKeyBurnoutFlash()) return 'burnout'
+  if (!charging) return 'none'
+  return getKeyChargeFraction() >= CONFIG.key.throw.peakFraction ? 'peak' : 'charging'
+}
+
+function setChargeSlow(on: boolean): void {
+  try {
+    if (on) {
+      if (burnoutLockOwned || dashState.recovering) return
+      InputModifier.createOrReplace(engine.PlayerEntity, {
+        mode: InputModifier.Mode.Standard({ disableRun: true, disableJump: true, disableGliding: true }),
+      })
+      chargeSlowOwned = true
+    } else if (chargeSlowOwned) {
+      chargeSlowOwned = false
+      if (!lockOwned && !burnoutLockOwned && !dashState.recovering && InputModifier.has(engine.PlayerEntity)) {
+        InputModifier.deleteFrom(engine.PlayerEntity)
+      }
+    }
+  } catch (err) { console.log('[Key] charge slow modifier failed:', err) }
+}
+
+function clearBurnoutStagger(): void {
+  burnoutStaggerUntil = 0
+  if (!burnoutLockOwned) return
+  burnoutLockOwned = false
+  try {
+    if (!lockOwned && !chargeSlowOwned && !dashState.recovering && InputModifier.has(engine.PlayerEntity)) {
+      InputModifier.deleteFrom(engine.PlayerEntity)
+    }
+  } catch (err) { console.log('[Key] clear burnout stagger failed:', err) }
+}
+
+function cancelKeyCharge(): void {
+  if (!charging) return
+  stopChargeSound()
+  charging = false
+  chargeStartMs = 0
+  setChargeSlow(false)
+}
+
+function beginKeyCharge(): void {
+  const tc = CONFIG.key.throw
+  if (!tc.enabled) { startDrop(); return }
+  if (!held || charging || Date.now() < burnoutStaggerUntil) return
+  if (swimState.swimming || isOverviewActive()) { startDrop(); return }
+  charging = true
+  chargeStartMs = Date.now()
+  setChargeSlow(true)
+  playChargeSound()
+}
+
+function releaseKeyCharge(): void {
+  if (!charging) return
+  const tc = CONFIG.key.throw
+  const elapsedSec = (Date.now() - chargeStartMs) / 1000
+  charging = false
+  chargeStartMs = 0
+  setChargeSlow(false)
+  stopChargeSound()
+  if (!held) return
+  if (elapsedSec < tc.tapThresholdSec) {
+    startDrop(false, false, true) // tap drop: at the feet (Luke, Dec 17)
+    return
+  }
+  const span = Math.max(0.01, tc.chargeTimeSec - tc.tapThresholdSec)
+  const frac = Math.max(0, Math.min(1, (elapsedSec - tc.tapThresholdSec) / span))
+  startThrow(frac)
+}
+
+function updateKeyCharge(): void {
+  const now = Date.now()
+  if (burnoutLockOwned && now >= burnoutStaggerUntil) clearBurnoutStagger()
+  if (!charging) return
+  if (!held || swimState.swimming || isOverviewActive()) {
+    cancelKeyCharge()
+    return
+  }
+  const tc = CONFIG.key.throw
+  const elapsed = (now - chargeStartMs) / 1000
+  if (elapsed >= tc.chargeTimeSec) {
+    // Burnout (Flagtag blue boomerang): held past max charge -> red flash, fumble drop, getHit emote, brief stagger.
+    stopChargeSound() // Flagtag: no burnout sound, the charge sound just stops
+    charging = false
+    chargeStartMs = 0
+    setChargeSlow(false)
+    burnoutFlashUntil = now + tc.burnoutFlashMs
+    burnoutStaggerUntil = now + tc.burnoutStaggerSec * 1000
+    console.log('[Key] BURNOUT — held F past ' + tc.chargeTimeSec.toFixed(2) + ' s, fumbling orb + brief stagger')
+    startDrop(false, false)
+    try { triggerEmote({ predefinedEmote: 'getHit' }).catch(() => {}) } catch {}
+    try {
+      InputModifier.createOrReplace(engine.PlayerEntity, {
+        mode: InputModifier.Mode.Standard({ disableWalk: true, disableJog: true, disableRun: true, disableJump: true, disableDoubleJump: true, disableGliding: true }),
+      })
+      burnoutLockOwned = true
+    } catch (err) { console.log('[Key] burnout stagger modifier failed:', err) }
+  }
+}
+
+/** Visually roll the orb quaternion according to horizontal displacement (dx, dz). */
+function applyRollSpin(dx: number, dz: number): void {
+  if (U.orb === null) return
+  const dist = Math.hypot(dx, dz)
+  if (dist < 1e-5) return
+  const r = Math.max(0.05, CONFIG.key.diameter / 2)
+  // Axis = normalize(cross((0,1,0), (dx, 0, dz))) = (dz/dist, 0, -dx/dist).
+  const ax = dz / dist
+  const az = -dx / dist
+  const half = (dist / r) * 0.5
+  const s = Math.sin(half)
+  const c = Math.cos(half)
+  const qDelta = Quaternion.create(ax * s, 0, az * s, c)
+  const t = Transform.getMutable(U.orb)
+  t.rotation = Quaternion.multiply(qDelta, t.rotation)
+}
+
+/** Enter unified airborne bounce/roll physics from any release point (midair drop, glide drop, burnout fumble). */
+function startBallAirborne(from: { x: number; y: number; z: number }, vx: number, vy: number, vz: number, feet: number, silent: boolean): void {
+  const pk = CONFIG.key.pickup
+  if (U.orb === null || U.spot === null) return
+  thrown = {
+    mode: 'airborne',
+    x: from.x, y: from.y, z: from.z,
+    vx, vy, vz,
+    nx: 0, ny: 1, nz: 0,
+    deckY: feet,
+    elapsed: 0, playerFeetY: feet,
+    sleepFor: 0, missFrames: 0,
+  }
+  throwFloor = null
+  const id = ++throwId
+  detachToWorld(from)
+  held = false
+  throwing = true
+  U.pickupDisarmed = true
+  if (!silent) playKeySound('drop')
+  if (!pk.beaconWhileHeld) hideBeacon()
+  stopKeyEmote('drop: end hold loop')
+  setLock(false)
+  probeThrowDown(id, from.x, from.y, from.z, feet, 0)
+  console.log('[Key] ball drop into physics (' + U.id + ') from (' + from.x.toFixed(2) + ', ' + from.y.toFixed(2) + ', ' + from.z.toFixed(2) + ')')
+}
+
+/** Enter rolling physics immediately on a sloped ramp or bowl (e.g. tap-drop at feet on a slope). */
+function startRollFromGround(x: number, restY: number, z: number, deckY: number, n: { nx: number; ny: number; nz: number }, feet: number, silent: boolean): void {
+  const pk = CONFIG.key.pickup
+  if (U.orb === null || U.spot === null) return
+  thrown = {
+    mode: 'rolling',
+    x, y: restY, z,
+    vx: 0, vy: 0, vz: 0,
+    nx: n.nx, ny: n.ny, nz: n.nz,
+    deckY,
+    elapsed: 0.1, playerFeetY: feet,
+    sleepFor: 0, missFrames: 0,
+  }
+  throwFloor = { x, y: deckY, z, nx: n.nx, ny: n.ny, nz: n.nz }
+  const id = ++throwId
+  detachToWorld({ x, y: restY, z })
+  held = false
+  throwing = true
+  U.pickupDisarmed = true
+  U.spot = { ...U.spot, x, y: restY, z, deck: deckY }
+  U.restPos = { x, y: restY, z }
+  if (!silent) playKeySound('drop')
+  if (!pk.beaconWhileHeld) hideBeacon()
+  stopKeyEmote('drop: end hold loop')
+  setLock(false)
+  probeThrowDown(id, x, restY, z, feet, 0.1)
+  console.log('[Key] tap drop on slope: rolling from feet (' + x.toFixed(2) + ', ' + restY.toFixed(2) + ', ' + z.toFixed(2) + ') normal.y ' + n.ny.toFixed(3))
+}
+
+function startThrow(chargeFrac: number): void {
+  const pk = CONFIG.key.pickup
+  const tc = CONFIG.key.throw
+  if (U.orb === null || U.spot === null || !held) return
+  const pl = Transform.getOrNull(engine.PlayerEntity)
+  if (!pl) return
+  const fw = Vector3.rotate(Vector3.Forward(), pl.rotation)
+  let dx = fw.x, dz = fw.z
+  const dl = Math.hypot(dx, dz) || 1
+  dx /= dl; dz /= dl
+  const feet = pl.position.y
+  const from = { x: pl.position.x + dx * pk.dropForward, y: feet + heldHeight(), z: pl.position.z + dz * pk.dropForward }
+  U.lastValidSpot = { ...U.spot }
+  const speed = tc.minSpeed + chargeFrac * (tc.maxSpeed - tc.minSpeed)
+  const upSpeed = tc.minUpSpeed + chargeFrac * (tc.maxUpSpeed - tc.minUpSpeed)
+  thrown = {
+    mode: 'airborne',
+    x: from.x, y: from.y, z: from.z,
+    vx: dx * speed, vy: upSpeed, vz: dz * speed,
+    nx: 0, ny: 1, nz: 0,
+    deckY: feet,
+    elapsed: 0, playerFeetY: feet,
+    sleepFor: 0, missFrames: 0,
+  }
+  throwFloor = null
+  const id = ++throwId
+  detachToWorld(from)
+  held = false
+  throwing = true
+  U.pickupDisarmed = true // re-arms once player is rearmDistance away
+  playReleaseSound(chargeFrac) // "clogck" on every charged throw (Luke, Dec 17)
+  if (!pk.beaconWhileHeld) hideBeacon()
+  stopKeyEmote('throw: end hold loop')
+  setLock(false)
+  probeThrowDown(id, from.x, from.y, from.z, feet, 0)
+  console.log('[Key] throw (' + U.id + '): charge ' + Math.round(chargeFrac * 100) + '% -> speed ' + speed.toFixed(1) + ' m/s, loft ' + upSpeed.toFixed(1) + ' m/s')
+}
+
+function probeThrowDown(id: number, x: number, y: number, z: number, playerFeetY: number, elapsed: number): void {
+  if (throwDownProbe === null) {
+    throwDownProbe = engine.addEntity()
+    Transform.create(throwDownProbe, {})
+  }
+  Transform.getMutable(throwDownProbe).position = { x, y: y + 0.5, z }
+  try {
+    raycastSystem.registerGlobalDirectionRaycast(
+      { entity: throwDownProbe, opts: { direction: Vector3.Down(), maxDistance: 330, queryType: RaycastQueryType.RQT_QUERY_ALL, collisionMask: ColliderLayer.CL_PHYSICS } },
+      (res) => {
+        if (id !== throwId || !throwing || thrown === null) return
+        let bestY: number | null = null
+        let bnx = 0, bny = 1, bnz = 0
+        for (const h of res.hits) {
+          if (!h.position) continue
+          const nx = h.normalHit ? h.normalHit.x : 0
+          const ny = h.normalHit ? h.normalHit.y : 1
+          const nz = h.normalHit ? h.normalHit.z : 0
+          if (ny < 0.5) continue
+          const hy = h.position.y
+          if (hy > y + 0.25) continue
+          // Ignore the player's own collider right after launch.
+          if (elapsed < 0.25 && hy >= playerFeetY - 0.3 && hy <= playerFeetY + 2.2) continue
+          if (bestY === null || hy > bestY) {
+            bestY = hy
+            const nl = Math.hypot(nx, ny, nz) || 1
+            bnx = nx / nl; bny = Math.min(1, ny / nl); bnz = nz / nl
+          }
+        }
+        throwFloor = bestY !== null ? { x, y: bestY, z, nx: bnx, ny: bny, nz: bnz } : null
+      }
+    )
+  } catch (err) { console.log('[Key] throw down probe failed:', err) }
+}
+
+function probeThrowForward(id: number, t: ThrowState): void {
+  const isRolling = t.mode === 'rolling'
+  const vx = t.vx, vy = isRolling ? 0 : t.vy, vz = t.vz
+  const speed = Math.hypot(vx, vy, vz)
+  if (speed < 0.35) return
+  if (throwFwdProbe === null) {
+    throwFwdProbe = engine.addEntity()
+    Transform.create(throwFwdProbe, {})
+  }
+  const r = CONFIG.key.diameter / 2
+  const dir = Vector3.create(vx / speed, vy / speed, vz / speed)
+  const dist = Math.max(r + 0.35, speed * 0.09 + r + 0.1)
+  Transform.getMutable(throwFwdProbe).position = { x: t.x, y: t.y, z: t.z }
+  try {
+    raycastSystem.registerGlobalDirectionRaycast(
+      { entity: throwFwdProbe, opts: { direction: dir, maxDistance: dist, queryType: RaycastQueryType.RQT_HIT_FIRST, collisionMask: ColliderLayer.CL_PHYSICS } },
+      (res) => {
+        if (id !== throwId || !throwing || thrown === null || res.hits.length === 0) return
+        const h = res.hits[0]
+        if (!h.position) return
+        const ny = h.normalHit ? h.normalHit.y : 0
+        const rc = CONFIG.key.roll
+        if (ny < 0.55) {
+          // Steep wall / pier / parapet curb hit: ricochet horizontally across the wall normal.
+          const nxRaw = h.normalHit ? h.normalHit.x : -dir.x
+          const nzRaw = h.normalHit ? h.normalHit.z : -dir.z
+          const nl = Math.hypot(nxRaw, nzRaw) || 1
+          const nx = nxRaw / nl, nz = nzRaw / nl
+          const vDotN = thrown.vx * nx + thrown.vz * nz
+          if (vDotN < 0) {
+            if (rc.enabled) {
+              thrown.vx = (thrown.vx - 2 * vDotN * nx) * rc.wallRestitution
+              thrown.vz = (thrown.vz - 2 * vDotN * nz) * rc.wallRestitution
+            } else {
+              thrown.vx = 0; thrown.vz = 0; thrown.vy = Math.min(thrown.vy, 0)
+            }
+          }
+          thrown.x = h.position.x + nx * (r + 0.06)
+          thrown.z = h.position.z + nz * (r + 0.06)
+          thrown.sleepFor = 0
+          Transform.getMutable(U.orb!).position = { x: thrown.x, y: thrown.y, z: thrown.z }
+        }
+      }
+    )
+  } catch (err) { console.log('[Key] throw forward probe failed:', err) }
+}
+
+/** Handle airborne impact on a walkable surface (deck, ramp, or bowl): bounce or transition smoothly into rolling. */
+function handleSurfaceImpact(hitY: number, nx: number, ny: number, nz: number): void {
+  if (thrown === null) return
+  const cfg = CONFIG.key
+  const rc = cfg.roll
+  const restY = hitY - (DECK_TOP - VISIBLE_TOP) + (cfg.diameter / 2 + cfg.hover) / Math.max(0.5, ny)
+  if (!rc.enabled) {
+    finishThrowLand(thrown.x, restY, thrown.z, hitY)
+    return
+  }
+  const vDotN = thrown.vx * nx + thrown.vy * ny + thrown.vz * nz
+  thrown.y = restY
+  thrown.deckY = hitY
+  thrown.nx = nx; thrown.ny = ny; thrown.nz = nz
+  if (-vDotN >= rc.minBounceSpeed) {
+    // Bounce: reflect normal component with restitution and retain tangential momentum with slight damping.
+    const vtx = thrown.vx - vDotN * nx
+    const vty = thrown.vy - vDotN * ny
+    const vtz = thrown.vz - vDotN * nz
+    thrown.vx = vtx * rc.bounceHorizDamp - (vDotN * rc.bounceRestitution) * nx
+    thrown.vy = vty * rc.bounceHorizDamp - (vDotN * rc.bounceRestitution) * ny
+    thrown.vz = vtz * rc.bounceHorizDamp - (vDotN * rc.bounceRestitution) * nz
+    thrown.y = restY + 0.02
+    thrown.mode = 'airborne'
+  } else {
+    // Low vertical speed: project velocity onto surface tangent and transition cleanly into rolling.
+    thrown.vx -= vDotN * nx
+    thrown.vy = 0
+    thrown.vz -= vDotN * nz
+    thrown.mode = 'rolling'
+    thrown.sleepFor = 0
+    thrown.missFrames = 0
+  }
+  Transform.getMutable(U.orb!).position = { x: thrown.x, y: thrown.y, z: thrown.z }
+}
+
+function throwStep(dt: number): void {
+  if (waterHolds.some(h => h.unit === U)) return // splashed: waiting for the delayed water respawn
+  if (U.orb === null || U.spot === null || thrown === null) { throwing = false; thrown = null; return }
+  const cfg = CONFIG.key
+  const tc = cfg.throw
+  const rc = cfg.roll
+  const r = cfg.diameter / 2
+  const stepDt = Math.min(dt, 0.05)
+  const water = waterNow()
+  thrown.elapsed += stepDt
+
+  if (thrown.mode === 'airborne') {
+    const prevX = thrown.x, prevY = thrown.y, prevZ = thrown.z
+    thrown.vy -= tc.gravity * stepDt
+    thrown.x += thrown.vx * stepDt
+    thrown.y += thrown.vy * stepDt
+    thrown.z += thrown.vz * stepDt
+    Transform.getMutable(U.orb).position = { x: thrown.x, y: thrown.y, z: thrown.z }
+    applyRollSpin(thrown.x - prevX, thrown.z - prevZ)
+
+    // 1. Pink-zone bowl analytical surface (instant & exact).
+    const bowl = pinkBowlAt(thrown.x, thrown.z)
+    if (bowl !== null) {
+      const bowlY = bowlSurfaceY(bowl, thrown.x, thrown.z)
+      if (bowlY > water) {
+        const bn = bowlNormal(bowl, thrown.x, thrown.z)
+        const bowlRestY = bowlY - (DECK_TOP - VISIBLE_TOP) + (r + cfg.hover) / Math.max(0.5, bn.ny)
+        if (thrown.vy <= 0 && thrown.y <= bowlRestY + 0.15 && prevY >= bowlRestY - 1.5) {
+          handleSurfaceImpact(bowlY, bn.nx, bn.ny, bn.nz)
+          return
+        }
+      }
+    }
+
+    // 2. Real physics floor from the continuous downward probe (decks, ramps, bridges).
+    if (throwFloor !== null && throwFloor.y > water && Math.hypot(thrown.x - throwFloor.x, thrown.z - throwFloor.z) <= 2.5) {
+      const restY = throwFloor.y - (DECK_TOP - VISIBLE_TOP) + (r + cfg.hover) / Math.max(0.5, throwFloor.ny)
+      if (thrown.vy <= 0 && thrown.y <= restY + 0.05 && prevY >= restY - 2.0) {
+        handleSurfaceImpact(throwFloor.y, throwFloor.nx, throwFloor.ny, throwFloor.nz)
+        return
+      }
+    }
+  } else {
+    // --- Rolling on deck, ramp, or concave bowl ---
+    const prevX = thrown.x, prevZ = thrown.z
+    const bowl = pinkBowlAt(thrown.x, thrown.z)
+    let onBowl = false
+    if (bowl !== null) {
+      const bowlY = bowlSurfaceY(bowl, thrown.x, thrown.z)
+      if (bowlY > water && Math.abs(bowlY - thrown.deckY) <= rc.stepDownTol + 0.6) {
+        const bn = bowlNormal(bowl, thrown.x, thrown.z)
+        thrown.deckY = bowlY
+        thrown.nx = bn.nx; thrown.ny = bn.ny; thrown.nz = bn.nz
+        thrown.missFrames = 0
+        onBowl = true
+      }
+    }
+    if (!onBowl) {
+      if (throwFloor !== null && throwFloor.y > water && Math.hypot(thrown.x - throwFloor.x, thrown.z - throwFloor.z) <= 2.5) {
+        // The downward probe answers a frame (or more) late, so its hit was sampled where the orb was, not where it is now.
+        // Rolling downhill, that older sample is uphill and higher; copying it straight into deckY pulled the orb back up
+        // every frame (the hopping Luke saw on ramps). Carry the hit forward along its own surface plane to the current
+        // (x, z) before comparing it with the orb's deck height.
+        const floorAtOrb = throwFloor.y - (throwFloor.nx * (thrown.x - throwFloor.x) + throwFloor.nz * (thrown.z - throwFloor.z)) / Math.max(0.5, throwFloor.ny)
+        // A continuous slope drops by speed * tan(slope) * dt per frame, so scale the ledge tolerance with the distance moved.
+        const movedH = Math.hypot(thrown.vx, thrown.vz) * Math.min(dt, 0.05)
+        const ledgeTol = rc.stepDownTol + movedH * 1.6
+        if (thrown.deckY - floorAtOrb > ledgeTol) {
+          // Rolled off a ledge: detach smoothly into airborne fall keeping horizontal velocity.
+          thrown.mode = 'airborne'
+          thrown.vy = Math.min(thrown.vy, 0)
+        } else if (floorAtOrb - thrown.deckY <= 1.0) {
+          thrown.deckY = floorAtOrb
+          thrown.nx = throwFloor.nx; thrown.ny = throwFloor.ny; thrown.nz = throwFloor.nz
+          thrown.missFrames = 0
+        }
+      } else {
+        thrown.missFrames++
+        if (thrown.missFrames >= 2) {
+          // No walkable floor under the orb: rolled off a ledge into open air / water.
+          thrown.mode = 'airborne'
+          thrown.vy = Math.min(thrown.vy, 0)
+        }
+      }
+    }
+
+    if (thrown.mode === 'rolling') {
+      // Project gravity along the surface tangent: g_tangent = (g*ny*nx, 0, g*ny*nz).
+      const gSlope = tc.gravity * rc.slopeGravityMult
+      thrown.vx += gSlope * thrown.ny * thrown.nx * stepDt
+      thrown.vz += gSlope * thrown.ny * thrown.nz * stepDt
+
+      // Rolling friction (stronger on flat decks, lighter on slopes so ramps roll briskly) + linear drag.
+      const isFlat = thrown.ny > rc.flatNormalY
+      const hSpeed = Math.hypot(thrown.vx, thrown.vz)
+      const fric = isFlat ? rc.flatFriction : rc.flatFriction * 0.35
+      if (hSpeed > 1e-5) {
+        const nextSpeed = Math.max(0, hSpeed - fric * stepDt)
+        const scale = (nextSpeed / hSpeed) * Math.max(0, 1 - rc.rollDrag * stepDt)
+        thrown.vx *= scale
+        thrown.vz *= scale
+      }
+
+      // Extra damping inside a bowl interior so the orb funnels smoothly into the center without endless orbiting.
+      const inBowlInterior = onBowl && bowl !== null && Math.hypot(thrown.x - bowl.x, thrown.z - bowl.z) <= BOWL_RIM_NATIVE * pinkScale()
+      if (inBowlInterior) {
+        const bDamp = Math.max(0, 1 - rc.bowlDamp * stepDt)
+        thrown.vx *= bDamp
+        thrown.vz *= bDamp
+      }
+
+      thrown.x += thrown.vx * stepDt
+      thrown.z += thrown.vz * stepDt
+      if (onBowl && bowl !== null) {
+        thrown.deckY = bowlSurfaceY(bowl, thrown.x, thrown.z)
+      } else if (thrown.ny < 0.999) {
+        thrown.deckY += -(thrown.nx * (thrown.x - prevX) + thrown.nz * (thrown.z - prevZ)) / Math.max(0.5, thrown.ny)
+      }
+      thrown.y = thrown.deckY - (DECK_TOP - VISIBLE_TOP) + (r + cfg.hover) / Math.max(0.5, thrown.ny)
+      thrown.vy = 0
+
+      Transform.getMutable(U.orb).position = { x: thrown.x, y: thrown.y, z: thrown.z }
+      applyRollSpin(thrown.x - prevX, thrown.z - prevZ)
+
+      // Keep live spot updated while rolling so proximity pickup & re-arm follow the moving orb.
+      U.spot = { ...U.spot, x: thrown.x, y: thrown.y, z: thrown.z, deck: thrown.deckY }
+      U.restPos = { x: thrown.x, y: thrown.y, z: thrown.z }
+
+      // Sleep / settle threshold (zero per-frame raycasts once resting).
+      const speedAfter = Math.hypot(thrown.vx, thrown.vz)
+      const nearBowlBottom = onBowl && bowl !== null && Math.hypot(thrown.x - bowl.x, thrown.z - bowl.z) <= 1.2 * pinkScale()
+      if ((isFlat || nearBowlBottom) && speedAfter < rc.sleepSpeed) {
+        thrown.sleepFor += stepDt
+        if (thrown.sleepFor >= 0.15) {
+          finishThrowLand(thrown.x, thrown.y, thrown.z, thrown.deckY)
+          return
+        }
+      } else {
+        thrown.sleepFor = 0
+      }
+    }
+  }
+
+  // Water / out-of-bounds / safety timeout check.
+  const outOfBounds = thrown.x < -4 || thrown.x > SCENE_SIZE + 4 || thrown.z < -4 || thrown.z > SCENE_SIZE + 4 || thrown.y < -2
+  if (thrown.y <= water + r * 0.5 || outOfBounds) {
+    // Splash only when it actually reached the water (not when it flew out of the scene bounds).
+    if (thrown.y <= water + r * 0.5) {
+      beginWaterSplash('throw', thrown.x, thrown.z, Math.hypot(thrown.vx, thrown.vy, thrown.vz))
+      return
+    }
+    finishThrowWater()
+    return
+  }
+  if (thrown.elapsed >= rc.maxSimSec) {
+    if (thrown.mode === 'rolling' && thrown.deckY > water) finishThrowLand(thrown.x, thrown.y, thrown.z, thrown.deckY)
+    else if (thrown.y <= water + r * 0.5) beginWaterSplash('throw', thrown.x, thrown.z, Math.hypot(thrown.vx, thrown.vy, thrown.vz))
+    else finishThrowWater()
+    return
+  }
+
+  // Refresh downward + forward physics probes for the next frame.
+  probeThrowDown(throwId, thrown.x, thrown.y, thrown.z, thrown.playerFeetY, thrown.elapsed)
+  if (thrown.elapsed >= 0.08 && Math.hypot(thrown.vx, thrown.vz) > 0.35) {
+    probeThrowForward(throwId, thrown)
+  }
+}
+
+function finishThrowLand(x: number, restY: number, z: number, deck: number): void {
+  if (U.orb === null || U.spot === null) return
+  throwing = false
+  thrown = null
+  throwFloor = null
+  throwId++
+  U.restPos = { x, y: restY, z }
+  placeAtSpot({ ...U.spot, x, y: restY, z, deck, restY } as KeySpot)
+  console.log('[Key] ' + U.id + ' orb settled at (' + x.toFixed(2) + ', ' + restY.toFixed(2) + ', ' + z.toFixed(2) + ')' + (U.seated ? ' [SEATED IN BOWL]' : ''))
+}
+
+function finishThrowWater(): void {
+  if (U.orb === null || U.spot === null) return
+  throwing = false
+  thrown = null
+  throwFloor = null
+  throwId++
+  let back = U.lastValidSpot ?? U.spot
+  if (back.deck <= getWaterLevel() + 0.05 && U.homeSpot !== null) back = U.homeSpot
+  placeAtSpot(back)
+  U.restPos = null
+  console.log('[Key] ' + U.id + ' orb entered water / void: respawned at last valid spot (' + back.x.toFixed(2) + ', ' + back.z.toFixed(2) + ')')
+}
+
+// --- Held orb placement (Luke, Dec 17) ------------------------------------------------------------
+/** heldCenterY: orb centre height above the feet while held, drives the lift end and the drop start for every anchor. */
+const HEAD_AXES: { name: string; v: [number, number, number] }[] = [
+  { name: '+Y', v: [0, 1, 0] }, { name: '-Y', v: [0, -1, 0] }, { name: '+Z', v: [0, 0, 1] },
+  { name: '-Z', v: [0, 0, -1] }, { name: '+X', v: [1, 0, 0] }, { name: '-X', v: [-1, 0, 0] },
+]
+let nameY: number | null = null
+let headAxis = -1
+let headD: number | null = null
+function holdOffsetY(): number {
+  if (nameY === null) nameY = CONFIG.key.pickup.nametagOffsetY
+  return nameY
+}
+function axisIndex(): number {
+  if (headAxis < 0) headAxis = Math.max(0, Math.min(5, Math.round(CONFIG.key.pickup.headUpAxis) - 1))
+  return headAxis
+}
+function headDist(): number {
+  if (headD === null) headD = CONFIG.key.pickup.headDist
+  return headD
+}
+/** Height of the held orb centre above the feet, used for the end of the lift and the start of the drop. */
+function heldHeight(): number {
+  return CONFIG.key.pickup.heldCenterY
+}
+
+function applyHold(forceAnchor: boolean): void {
+  const pk = CONFIG.key.pickup
+  if (anchor === null || offset === null || U.orb === null) return
+  if (forceAnchor) {
+    Transform.createOrReplace(anchor, {})
+    if (AvatarAttach.has(anchor)) AvatarAttach.deleteFrom(anchor)
+    const ap = pk.holdAnchor === 'nametag' ? AvatarAnchorPointType.AAPT_NAME_TAG
+      : pk.holdAnchor === 'hand' ? AvatarAnchorPointType.AAPT_RIGHT_HAND
+      : pk.holdAnchor === 'head' ? AvatarAnchorPointType.AAPT_HEAD : AvatarAnchorPointType.AAPT_POSITION
+    AvatarAttach.create(anchor, { anchorPointId: ap })
+    // Offset entity stays at zero and is never written again (Flagtag rule); the orb (grandchild) carries the offset.
+    Transform.createOrReplace(offset, { parent: anchor, position: { x: 0, y: 0, z: 0 } })
+  }
+  const t = Transform.getMutable(U.orb)
+  t.parent = offset
+  if (pk.holdAnchor === 'nametag') t.position = { x: 0, y: holdOffsetY(), z: 0 }
+  else if (pk.holdAnchor === 'hand') t.position = { x: pk.holdOffset[0], y: pk.holdOffset[1], z: pk.holdOffset[2] }
+  else if (pk.holdAnchor === 'head') {
+    const a = HEAD_AXES[axisIndex()].v, d = headDist()
+    t.position = { x: a[0] * d, y: a[1] * d, z: a[2] * d }
+  } else t.position = { x: 0, y: pk.heldCenterY, z: pk.holdFwd }
+}
+
+function debugCycleInput(): void {
+  const pk = CONFIG.key.pickup
+  if (!pk.debugCycle || !held || isOverviewActive()) return
+  // Head anchor: 2 (IA_ACTION_4) = next up-axis, Shift+2 = distance +5 cm, 3 (IA_ACTION_5) = distance -5 cm.
+  // Nametag anchor: 2 = +5 cm, Shift+2 = -5 cm. Keys 2 / 3 are free while the overview is closed.
+  const two = inputSystem.isTriggered(InputAction.IA_ACTION_4, PointerEventType.PET_DOWN)
+  const three = inputSystem.isTriggered(InputAction.IA_ACTION_5, PointerEventType.PET_DOWN)
+  const shift = inputSystem.isPressed(InputAction.IA_MODIFIER)
+  if (pk.holdAnchor === 'head') {
+    if (two && !shift) headAxis = (axisIndex() + 1) % 6
+    else if (two && shift) headD = Math.round((headDist() + 0.05) * 100) / 100
+    else if (three) headD = Math.round((headDist() - 0.05) * 100) / 100
+    else return
+    applyHold(false)
+    console.log('[Key] head axis ' + (axisIndex() + 1) + '/6 (' + HEAD_AXES[axisIndex()].name + '), dist ' + headDist().toFixed(2))
+  } else if (pk.holdAnchor === 'nametag' && two) {
+    nameY = Math.round((holdOffsetY() + (shift ? -0.05 : 0.05)) * 100) / 100
+    applyHold(false)
+    console.log('[Key] nametag hold Y offset ' + holdOffsetY().toFixed(2))
+  }
+}
+
+/** Debug text for the UI (empty when debug is off or the orb is not held). */
+export function getHoldDebugText(): string {
+  const pk = CONFIG.key.pickup
+  if (!pk.debugCycle || !held) return ''
+  if (pk.holdAnchor === 'head') {
+    return 'Head axis ' + (axisIndex() + 1) + '/6 (' + HEAD_AXES[axisIndex()].name + '), dist ' + headDist().toFixed(2)
+      + ' m   (2 = next axis, Shift+2 = +5 cm, 3 = -5 cm)'
+  }
+  if (pk.holdAnchor !== 'nametag') return ''
+  const v = holdOffsetY()
+  return 'Hold Y offset: ' + (v >= 0 ? '+' : '') + v.toFixed(2) + ' m   (2 up, Shift+2 down)'
+}
+
+/**
+ * Dark outline like the level tiles (Luke, Dec 17): the tiles' 'outline' mesh is an inverted hull (black 'Outline' material,
+ * faces flipped) around the body. Same here: key-orb-outline.glb is a sphere with inward normals, back faces culled, black,
+ * a child of the orb so it follows it held and dropped. outlineWidth is the outline thickness in metres.
+ */
+let outlineEnt: Entity | null = null
+function addOrbOutline(): void {
+  const o = CONFIG.key.outline
+  if (!o.enabled || U.orb === null || U.outlineEnt !== null) return
+  U.outlineEnt = engine.addEntity()
+  const k = (CONFIG.key.diameter + 2 * o.width) / CONFIG.key.diameter // outline sphere GLB has diameter 1, orb local units
+  Transform.create(U.outlineEnt, { parent: U.orb, scale: { x: k, y: k, z: k } })
+  GltfContainer.create(U.outlineEnt, { src: o.src, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
+}
+
+// --- Core loop: orb in the magenta bowl drains the water (Luke, Dec 17) ---------------------------
+/** World position where the orb came to rest after its last drop (null = on its spawn spot / respawned). */
+let bowlHasOrb = false
+/** Bowl rim radius: the bowl slopes down inside radius 6 native (~12 m); the flat rim outside it is not 'in the bowl'. */
+const BOWL_RIM_NATIVE = 6
+/** u is resting (not picked / carried / dropped) and visible. */
+function unitResting(u: OrbUnit): boolean {
+  if (u.spot === null || u.orb === null) return false
+  if (u === U && (held || picking || dropping || throwing)) return false
+  return orbVisible(u)
+}
+function inBowl(u: OrbUnit, b: PinkBowl | null): boolean {
+  if (b === null || !unitResting(u)) return false
+  const p = u.restPos ?? u.spot!
+  return Math.hypot(p.x - b.x, p.z - b.z) <= BOWL_RIM_NATIVE * pinkScale()
+}
+/** The magenta orb resting in the magenta bowl. */
+function orbRestingInBowl(): boolean {
+  return magentaBowl !== null && inBowl(magentaU, magentaBowl)
+}
+/** An orb resting inside its own bowl: magenta orb in the magenta bowl, yellow orb in the active yellow bowl, green orb in the
+ *  active green bowl. */
+function restingInOwnBowl(u: OrbUnit): boolean {
+  return u.id === 'green' ? inBowl(u, greenBowl) : u.id === 'yellow' ? inBowl(u, yellowBowl) : inBowl(u, magentaBowl)
+}
+/** Drain stage: 0 = Layer 1 water; 1 = magenta orb seated (down drainLevels, Layer 2 water); 2 = + yellow orb seated in the
+ *  yellow bowl (down 2 x drainLevels, Layer 3 water) when CONFIG.key.layer2.drainOnSeat; 3 = + green orb seated in the green
+ *  bowl (down 3 x drainLevels, Layer 4 water, never below y = 0) when CONFIG.key.layer3.drainOnSeat. */
+function applyDrainStage(): void {
+  const yellowSeated = CONFIG.key.layer2.drainOnSeat && l2Active && yellowBowl !== null && restingInOwnBowl(yellowU)
+  const greenSeated = CONFIG.key.layer3.drainOnSeat && l3Active && greenBowl !== null && restingInOwnBowl(greenU)
+  const stage = bowlHasOrb ? (yellowSeated ? (greenSeated ? 3 : 2) : 1) : 0
+  if (stage !== drainStageLogged) {
+    drainStageLogged = stage
+    console.log('[Drain] stage -> ' + stage + (stage === 3 ? ' (green orb in the green bowl: draining to Layer 4)' : stage === 2 ? ' (yellow orb in the yellow bowl: draining to Layer 3)' : stage === 1 ? ' (Layer 2 water)' : ' (Layer 1 water)'))
+  }
+  setWaterDrainStage(stage)
+}
+let drainStageLogged = 0
+
+/** Every frame: drained while the orb rests in the magenta bowl; refilling as soon as it is picked up or leaves. */
+function updateBowlDrain(): void {
+  const inside = orbRestingInBowl()
+  if (inside !== bowlHasOrb) {
+    bowlHasOrb = inside
+    console.log('[Drain] orb ' + (inside ? 'resting in' : 'no longer in') + ' the magenta bowl')
+  }
+  applyDrainStage()
+  // Beacon off while the magenta orb sits in its bowl, back on once it is out (and not carried).
+  const mSeated = restingInOwnBowl(magentaU)
+  if (mSeated !== magentaU.seated) {
+    magentaU.seated = mSeated
+    if (mSeated) hideBeacon(magentaU)
+    else if (!(magentaU === U && (held || picking || dropping) && !CONFIG.key.pickup.beaconWhileHeld)) showBeacon(magentaU)
+  }
+  // A resting orb on a deck that the rising water covers goes back to a spot above the water.
+  const m = magentaU
+  const rp = m.restPos ?? m.spot
+  const mBusy = m === U && (held || picking || dropping)
+  if (!inside && m.orb !== null && m.spot !== null && rp !== null && !mBusy && rp.y < getWaterLevel() + 0.05
+    && orbVisible(m) && m.homeSpot !== null && (m.spot.x !== m.homeSpot.x || m.spot.z !== m.homeSpot.z)) {
+    const back = m.homeSpot
+    m.restPos = null
+    const prev = U
+    U = m
+    placeAtSpot(back)
+    U = prev
+    console.log('[Key] rising water covered the resting orb: back at (' + back.x.toFixed(2) + ', ' + back.z.toFixed(2) + ')')
+  }
+}
+
+export function isHoldingKey(): boolean { return held }
+/** Picking up or holding the orb (carry emotes active). Used by swim.ts so the carry emote wins over the swim emotes. */
+export function isCarryingKey(): boolean { return picking || held }
+
+/**
+ * Drowning (drown.tsx, Luke Dec 17): drop the orb where the player is before the respawn teleport, so it is not carried
+ * back to spawn. Held: normal drop without sound; over water it falls to the water and respawns at its last valid deck spot.
+ * Mid-pickup: cancel and put it back on its spot. Clears hold state, emote and the carry input lock like a normal drop.
+ */
+export function dropKeyOnDrown(): void {
+  cancelKeyCharge()
+  if (U.orb === null || U.spot === null) return
+  if (held) { console.log('[Key] drowned while carrying: auto drop'); startDrop(true); return }
+  if (picking) {
+    picking = false; held = true // mid jump-to-hands pickup: finish into the carry state, then drop like a carried orb
+    console.log('[Key] drowned during jump-to-hands pickup: auto drop')
+    startDrop(true)
+  }
+}
+
+export function clearKeyOrb(): void {
+  releaseKey()
+  U = magentaU
+  bowlHasOrb = false
+  magentaU.restPos = null
+  magentaU.seated = false
+  magentaBowl = null
+  resetLayer3()
+  resetLayer2()
+  setWaterDrained(false)
+  if (magentaU.orb !== null) { U = magentaU; setSolid(false) }
+  if (magentaU.orb !== null) Transform.getMutable(magentaU.orb).scale = { x: 0, y: 0, z: 0 }
+  hideBeacon(magentaU)
+}
+
+/** Pick and draw the key orb for this level. Logs "[Key] seed N at (x,y,z) tile ... deck ...". */
+export function placeKeyOrb(tiles: Placed[], seed: number): KeySpot | null {
+  const cfg = CONFIG.key
+  if (!cfg.enabled) { clearKeyOrb(); return null }
+  try {
+    const t0 = Date.now()
+    const s = pickKeySpot(tiles, seed, cfg)
+    if (!s) { clearKeyOrb(); console.log('[Key] seed ' + seed + ': no flat tile above the water'); return null }
+    releaseKey()
+    U = magentaU
+    resetLayer3()
+    resetLayer2()
+    if (U.orb === null) {
+      U.orb = engine.addEntity()
+      Transform.create(U.orb, {})
+      MeshRenderer.setSphere(U.orb)
+      addOrbOutline()
+    }
+    U.spot = s
+    U.homeSpot = { ...s }
+    U.restPos = null
+    U.seated = false
+    levelTiles = tiles
+    loadPinkBowls(tiles, seed)
+    setupLayer2(tiles, seed)
+    setupLayer3(tiles, seed)
+    setSolid(true)
+    const c = cfg.color
+    Material.setPbrMaterial(U.orb, {
+      albedoColor: Color4.create(c[0], c[1], c[2], 1),
+      emissiveColor: Color3.create(c[0], c[1], c[2]),
+      emissiveIntensity: cfg.glow,
+      roughness: 1,
+      metallic: 0,
+      specularIntensity: 0,
+      reflectivityColor: Color3.Black(),
+    })
+    const tr = Transform.getMutable(U.orb)
+    tr.position = { x: s.x, y: s.y, z: s.z }
+    tr.scale = { x: cfg.diameter, y: cfg.diameter, z: cfg.diameter }
+
+    // Beacon (bluish copy of the Pixelwars star beacon), standing on the deck at the orb.
+    U.clock = 0
+    if (cfg.beacon.enabled) {
+      if (U.beaconRoot === null) {
+        U.beaconRoot = engine.addEntity()
+        Transform.create(U.beaconRoot, {})
+      }
+      // Tall beacon: its top reaches CONFIG.key.beacon.topY whatever the deck height.
+      U.beaconH = Math.max(1, b0Top(cfg) - s.deck - cfg.beacon.baseY)
+      Transform.getMutable(U.beaconRoot).position = { x: s.x, y: s.deck, z: s.z }
+      for (const e of [U.beaconInner, U.beaconOuter]) if (e !== null) {
+        const bt = Transform.getMutable(e)
+        bt.position.y = cfg.beacon.baseY + U.beaconH / 2
+        bt.scale.y = U.beaconH
+      }
+      if (U.beaconInner === null) U.beaconInner = makeBeacon(true)
+      if (U.beaconOuter === null) U.beaconOuter = makeBeacon(false)
+      U.beaconShown = true
+    } else hideBeacon()
+
+    if (!systemOn) { engine.addSystem(keySystem, undefined, 'key-orb'); systemOn = true }
+    const p = s.tile
+    console.log('[Key] seed ' + seed + ' at (' + s.x.toFixed(1) + ', ' + s.y.toFixed(2) + ', ' + s.z.toFixed(1) + ') tile #' + s.index + ' ' + p.type
+      + (p.lat ? ' (shifted)' : '') + ' cell ' + p.x + ',' + p.z + ' deck ' + s.deck.toFixed(2) + ' | water ' + s.water.toFixed(2)
+      + ' | beacon top ' + (cfg.beacon.enabled ? cfg.beacon.topY.toFixed(1) + ' (h ' + U.beaconH.toFixed(1) + ')' : 'off') + ' | ' + s.candidates + ' candidate tiles | ' + (Date.now() - t0) + ' ms')
+    return s
+  } catch (e) {
+    console.error('[Key] failed:', e)
+    clearKeyOrb()
+    return null
+  }
+}
+// --- Layer 2: yellow bowl, yellow orb, yellow beacon (Luke, Dec 17) --------------------------------------
+// Before the water drains, the Layer 2 pink zone is a flat tile and there is no yellow orb. Once the magenta orb rests in
+// the magenta bowl and the draining water has dropped to the Layer 2 bowl top, the zone becomes the yellow bowl and the
+// yellow orb (yellow beacon) appears on a dry Layer 2 tile. If the magenta orb leaves its bowl, Layer 2 is deactivated again
+// once the refilling water rises back above the yellow bowl top. The yellow orb in the yellow bowl only seats (beacon off);
+// it does not drain further (CONFIG.key.layer2.drainOnSeat, default false).
+let l2Zone: LevelVoid | null = null
+let l2Spot: KeySpot | null = null
+let l2Active = false
+/** Layer 2 bowl top (world m), for the activation / deactivation water thresholds. */
+let l2Top = 0
+
+const lvlOfY = (y: number) => Math.round((y - MIN_Y) / STEP)
+const isRampTile = (p: Placed) => p.type === 'ramp' && !p.kind
+
+function armsOfTile(p: Placed): Dir[] {
+  if (p.kind) { const s = rotDir(S, p.r); return [s, OPP[s]] }
+  return [...new Set<Dir>([...openingsAt(p.type, p.r), ...(p.extra ?? [])])]
+}
+const SIDE_HALVES: Array<[number, number, Dir][]> = [[[-1, -1, 0], [-1, 0, 2]], [[0, -1, 0], [0, 0, 2]], [[-1, -1, 1], [0, -1, 3]], [[-1, 0, 1], [0, 0, 3]]]
+
+/** Same-level flat neighbours of a pink zone: of the four tiles around the hole, flat tiles whose deck top is the zone top
+ *  and that reach the hole with an arm (same rule as CONFIG.pinkzone.minSameLevelNeighbors in voids.ts). 0..4. */
+export function sameLevelFlatNeighbors(tiles: Placed[], v: { corner: { lat: 0 | 1; a: number; b: number }; walkTopY: number }): number {
+  const lat = v.corner.lat
+  const m = new Map<string, Placed>()
+  for (const p of tiles) if ((p.lat ? 1 : 0) === lat) m.set(p.x + ',' + p.z, p)
+  let n = 0
+  for (const [ox, oz] of [[-1, -1], [0, -1], [-1, 0], [0, 0]]) {
+    const p = m.get((v.corner.a + ox) + ',' + (v.corner.b + oz))
+    if (!p) continue
+    if (isRampTile(p) || Math.abs(p.y + DECK_TOP - v.walkTopY) > 0.05) continue
+    let reaches = false
+    for (const halves of SIDE_HALVES) for (const [hx, hz, d] of halves) if (hx === ox && hz === oz && armsOfTile(p).includes(d)) reaches = true
+    if (reaches) n++
+  }
+  return n
+}
+
+export interface Layer2Plan {
+  zone: LevelVoid | null
+  neighbors: number
+  spot: KeySpot | null
+  /** Water height after the magenta drain (Layer 2 water). */
+  drainedWater: number
+  note: string
+}
+
+/**
+ * Pick the Layer 2 yellow bowl and the yellow orb spot for this level (pure, seeded).
+ * Bowl: among the level's pink zones (voidMarkers draws exactly these) below the Layer 1 bowl, above the Layer 2 water
+ * (bowl floor dry), and not below the Layer 2 band by more than one deck level. The pink-zone level 1 pick wins when it
+ * qualifies; otherwise the next qualifying pick down. Ties: most same-level flat neighbours (4 before 3), then quality.
+ * Spot: flat tile on the bowl's deck level (else within the Layer 2 band), dry at Layer 2 water, walk-connected to a tile
+ * framing the bowl, not in / next to a pink zone, not the magenta orb spot; nearest to the bowl.
+ */
+export function planLayer2(tiles: Placed[], seed: number): Layer2Plan {
+  const drainedWater = getBaseWaterLevelSafe(tiles) - Math.max(0, CONFIG.water.drainLevels) * STEP
+  const out: Layer2Plan = { zone: null, neighbors: 0, spot: null, drainedWater, note: '' }
+  if (!CONFIG.key.layer2.enabled || !CONFIG.voids.enabled || !CONFIG.voids.perLevel || !tiles.length) { out.note = 'disabled'; return out }
+  const picks = findLevelVoids(tiles, seed).picks
+  const l1 = featuredPinkZone(picks) ?? (picks.length ? picks.reduce((a, b) => (b.walkTopY > a.walkTopY ? b : a), picks[0]) : null)
+  if (!l1) { out.note = 'no Layer 1 pink zone'; return out }
+  const top = topDeckLevel(tiles)
+  const band = CONFIG.voids.levelBands[1] ?? [2, 3]
+  const bandLo = top - Math.max(band[0], band[1])
+  const floorDrop = 0.75 * pinkScale()
+  const cands = picks.filter(v => v !== l1 && v.level > 0
+    && v.walkTopY < l1.walkTopY - STEP / 2
+    && v.walkTopY - floorDrop > drainedWater + 0.05
+    && lvlOfY(v.walkTopY - DECK_TOP) >= bandLo - 1
+    && lvlOfY(v.walkTopY - DECK_TOP) <= top - Math.max(band[0], band[1]) + 1)
+  if (!cands.length) { out.note = 'no Layer 2 pink zone below Layer 1 and above the drained water'; return out }
+  const nb = new Map<LevelVoid, number>()
+  for (const v of cands) nb.set(v, sameLevelFlatNeighbors(tiles, v))
+  const l2pick = cands.find(v => v.level === 1)
+  let pool = l2pick ? [l2pick] : cands.filter(v => v.level === Math.min(...cands.map(c => c.level)))
+  pool = [...pool].sort((a, b) => (nb.get(b)! - nb.get(a)!) || (b.quality - a.quality))
+  const zone = pool[0]
+  out.zone = zone
+  out.neighbors = nb.get(zone)!
+  out.spot = pickLayer2OrbSpot(tiles, seed, zone, picks, drainedWater, bandLo, top - Math.min(band[0], band[1]))
+  out.note = out.spot ? '' : 'no dry reachable Layer 2 tile for the yellow orb'
+  return out
+}
+
+function getBaseWaterLevelSafe(tiles: Placed[]): number {
+  // At placement time the live base level is this seed's level; headless callers get the computed one.
+  try { const w = layerWaterLevel(tiles).y; return w } catch { return CONFIG.water.y }
+}
+
+function pickLayer2OrbSpot(tiles: Placed[], seed: number, zone: LevelVoid, picks: LevelVoid[], drainedWater: number, bandLo: number, bandHi: number): KeySpot | null {
+  const cfg = CONFIG.key
+  const zoneLvl = lvlOfY(zone.walkTopY - DECK_TOP)
+  const pinks = picks.map(v => ({ x: v.center.x, z: v.center.z, sx: v.size.x, sz: v.size.z }))
+  const magenta = magentaU.homeSpot
+  const adj = walkAdjacency(tiles)
+  // Flood from the tiles framing the bowl, over dry tiles only.
+  const half = BOWL_HALF_NATIVE * pinkScale() + HALF
+  const seen = new Set<Placed>()
+  const stack: Placed[] = []
+  for (const p of tiles) {
+    const c = centreOf(p)
+    if (Math.abs(c.x - zone.center.x) <= half + HALF && Math.abs(c.z - zone.center.z) <= half + HALF && Math.abs(p.y + DECK_TOP - zone.walkTopY) < STEP * 0.5 + 0.1) { seen.add(p); stack.push(p) }
+  }
+  while (stack.length) {
+    const c = stack.pop()!
+    for (const n of adj.get(c) ?? []) {
+      if (seen.has(n)) continue
+      if (n.y + DECK_TOP <= drainedWater + 0.05) continue
+      seen.add(n); stack.push(n)
+    }
+  }
+  const ok = (p: Placed, sameLevel: boolean, allowNextTo = false) => {
+    if (!isFlat(p)) return false
+    const deck = p.y + DECK_TOP
+    if (deck <= drainedWater + 0.05) return false
+    const l = lvlOfY(p.y)
+    if (sameLevel ? l !== zoneLvl : (l < bandLo - 1 || l > bandHi)) return false
+    if (!seen.has(p)) return false
+    const c = centreOf(p)
+    if (pinks.some(b => Math.abs(c.x - b.x) < b.sx / 2 + (allowNextTo ? 0 : HALF) && Math.abs(c.z - b.z) < b.sz / 2 + (allowNextTo ? 0 : HALF))) return false
+    if (magenta && Math.hypot(c.x - magenta.x, c.z - magenta.z) < CELL) return false
+    return true
+  }
+  let list = tiles.map((p, i) => ({ p, i })).filter(c => ok(c.p, true))
+  if (!list.length) list = tiles.map((p, i) => ({ p, i })).filter(c => ok(c.p, false))
+  // Fallback: the tiles framing the bowl are reachable and dry, but count as "next to" a pink zone; allow them (never inside a pink zone).
+  if (!list.length) list = tiles.map((p, i) => ({ p, i })).filter(c => ok(c.p, false, true))
+  if (!list.length) return null
+  // Nearest to the bowl (seeded tie-break).
+  const rand = rng((seed * 2654435761) ^ 0x59454c32)
+  const jitter = list.map(() => rand())
+  let best = 0, bestD = Infinity
+  list.forEach((c, k) => {
+    const cc = centreOf(c.p)
+    const d = Math.hypot(cc.x - zone.center.x, cc.z - zone.center.z) + jitter[k] * 0.01
+    if (d < bestD) { bestD = d; best = k }
+  })
+  const { p, i } = list[best]
+  const c = centreOf(p), deck = p.y + DECK_TOP
+  return { tile: p, index: i, x: c.x, y: deck - (DECK_TOP - VISIBLE_TOP) + cfg.diameter / 2 + cfg.hover, z: c.z, deck, water: drainedWater, candidates: list.length }
+}
+
+function setupLayer2(tiles: Placed[], seed: number): void {
+  l2Zone = null; l2Spot = null; l2Active = false
+  try {
+    const plan = planLayer2(tiles, seed)
+    l2Zone = plan.zone
+    l2Spot = plan.spot
+    if (plan.zone) l2Top = plan.zone.walkTopY
+    console.log('[Layer2] seed ' + seed + ': yellow bowl ' + (plan.zone ? 'pink-zone level ' + plan.zone.level + ' at (' + plan.zone.center.x.toFixed(1) + ', ' + plan.zone.walkTopY.toFixed(2) + ', ' + plan.zone.center.z.toFixed(1) + '), ' + plan.neighbors + ' same-level flat neighbours' : 'none')
+      + ' | yellow orb ' + (plan.spot ? '(' + plan.spot.x.toFixed(1) + ', ' + plan.spot.deck.toFixed(2) + ', ' + plan.spot.z.toFixed(1) + '), ' + plan.spot.candidates + ' candidates' : 'none')
+      + ' | drained water ' + plan.drainedWater.toFixed(2) + (plan.note ? ' | ' + plan.note : ''))
+  } catch (err) { console.log('[Layer2] plan failed:', err) }
+}
+
+function hideUnit(u: OrbUnit): void {
+  if (u.orb !== null) {
+    if (MeshCollider.getOrNull(u.orb)) MeshCollider.deleteFrom(u.orb)
+    Transform.getMutable(u.orb).scale = { x: 0, y: 0, z: 0 }
+  }
+  hideBeacon(u)
+  u.seated = false
+}
+
+function resetLayer2(): void {
+  // If the yellow orb was being carried / dropped, releaseKey() already ran.
+  l2Active = false
+  yellowBowl = null
+  l2Zone = null
+  l2Spot = null
+  hideUnit(yellowU)
+  yellowU.spot = null
+  yellowU.homeSpot = null
+  yellowU.restPos = null
+  setLayer2Yellow(null, false)
+  if (U === yellowU) U = magentaU
+}
+
+function applyOrbMaterial(u: OrbUnit): void {
+  if (u.orb === null) return
+  const c = u.color()
+  Material.setPbrMaterial(u.orb, {
+    albedoColor: Color4.create(c[0], c[1], c[2], 1),
+    emissiveColor: Color3.create(c[0], c[1], c[2]),
+    emissiveIntensity: CONFIG.key.glow,
+    roughness: 1,
+    metallic: 0,
+    specularIntensity: 0,
+    reflectivityColor: Color3.Black(),
+  })
+}
+
+function makeBeaconFor(u: OrbUnit, s: KeySpot): void {
+  const cfg = CONFIG.key
+  if (!cfg.beacon.enabled) { hideBeacon(u); return }
+  if (u.beaconRoot === null) {
+    u.beaconRoot = engine.addEntity()
+    Transform.create(u.beaconRoot, {})
+  }
+  u.beaconH = Math.max(1, b0Top(cfg) - s.deck - cfg.beacon.baseY)
+  Transform.getMutable(u.beaconRoot).position = { x: s.x, y: s.deck, z: s.z }
+  for (const e of [u.beaconInner, u.beaconOuter]) if (e !== null) {
+    const bt = Transform.getMutable(e)
+    bt.position.y = cfg.beacon.baseY + u.beaconH / 2
+    bt.scale.y = u.beaconH
+  }
+  if (u.beaconInner === null) u.beaconInner = makeBeacon(true, u)
+  if (u.beaconOuter === null) u.beaconOuter = makeBeacon(false, u)
+  u.beaconShown = true
+  u.clock = 0
+}
+
+function activateLayer2(): void {
+  if (!l2Zone || l2Active) return
+  l2Active = true
+  yellowBowl = { x: l2Zone.center.x, z: l2Zone.center.z, top: l2Zone.walkTopY }
+  setLayer2Yellow({ x: l2Zone.center.x, z: l2Zone.center.z }, true)
+  if (l2Spot) {
+    const u = yellowU
+    if (u.orb === null) {
+      u.orb = engine.addEntity()
+      Transform.create(u.orb, {})
+      MeshRenderer.setSphere(u.orb)
+    }
+    // hideUnit() scales the orb to 0 on reset / deactivate; restore its size on every activation (else invisible + not pickable).
+    Transform.getMutable(u.orb).scale = { x: CONFIG.key.diameter, y: CONFIG.key.diameter, z: CONFIG.key.diameter }
+    if (u.outlineEnt === null) { const prev = U; U = u; addOrbOutline(); U = prev }
+    applyOrbMaterial(u)
+    u.homeSpot = { ...l2Spot }
+    u.restPos = null
+    u.seated = false
+    const prev = U
+    U = u
+    placeAtSpot(l2Spot)
+    U = prev
+    makeBeaconFor(u, l2Spot)
+  }
+  console.log('[Layer2] water down to Layer 2 (y ' + getWaterLevel().toFixed(2) + '): yellow bowl active at (' + l2Zone.center.x.toFixed(1) + ', ' + l2Zone.center.z.toFixed(1) + ')'
+    + (l2Spot ? ', yellow orb at (' + l2Spot.x.toFixed(1) + ', ' + l2Spot.deck.toFixed(2) + ', ' + l2Spot.z.toFixed(1) + ')' : ', no yellow orb spot'))
+}
+
+function deactivateLayer2(): void {
+  if (!l2Active) return
+  l2Active = false
+  yellowBowl = null
+  setLayer2Yellow(l2Zone ? { x: l2Zone.center.x, z: l2Zone.center.z } : null, false)
+  const busy = U === yellowU && (held || picking || dropping)
+  if (!busy) {
+    hideUnit(yellowU)
+    yellowU.restPos = null
+    if (l2Spot) yellowU.spot = { ...l2Spot }
+  }
+  console.log('[Layer2] water back above Layer 2: yellow bowl inactive' + (busy ? ' (yellow orb still carried, hidden when put down)' : ', yellow orb and beacon hidden'))
+}
+
+function updateLayer2(_dt: number): void {
+  if (!CONFIG.key.layer2.enabled || !l2Zone) return
+  const w = getWaterLevel()
+  if (!l2Active && bowlHasOrb && w <= l2Top + 0.05) activateLayer2()
+  else if (l2Active && !bowlHasOrb && w >= l2Top + 0.05) deactivateLayer2()
+  else if (l2Active && !bowlHasOrb && w >= getBaseWaterLevel() - 0.01) deactivateLayer2()
+  const u = yellowU
+  if (!l2Active) {
+    // Carried yellow orb after deactivation: hide it once it is no longer picked / carried / dropped.
+    if (u.orb !== null && orbVisible(u) && !(U === u && (held || picking || dropping))) { hideUnit(u); u.restPos = null }
+    return
+  }
+  // Yellow beacon off while seated in the yellow bowl, on again once it is out.
+  const seated = restingInOwnBowl(u)
+  if (seated !== u.seated) {
+    u.seated = seated
+    if (seated) hideBeacon(u)
+    else if (!(U === u && (held || picking || dropping) && !CONFIG.key.pickup.beaconWhileHeld)) showBeacon(u)
+    console.log('[Layer2] yellow orb ' + (seated ? 'resting in' : 'no longer in') + ' the yellow bowl')
+  }
+  // Rising water covering the resting yellow orb: back to its spawn spot.
+  const rp = u.restPos ?? u.spot
+  const busy = U === u && (held || picking || dropping)
+  if (!seated && rp !== null && u.spot !== null && !busy && orbVisible(u) && rp.y < w + 0.05 && u.homeSpot !== null) {
+    const prev = U
+    U = u
+    u.restPos = null
+    placeAtSpot(u.homeSpot)
+    U = prev
+  }
+  if (CONFIG.key.layer2.drainOnSeat) applyDrainStage()
+}
+
+/** Which orb is currently carried / picked up ('magenta' | 'yellow' | 'green'), or null when none is held. Used by the hotbar
+ *  to show the matching orb icon. */
+export function getHeldKeyColor(): OrbId | null {
+  if (!(held || picking)) return null
+  return U.id
+}
+/** True while the Layer 2 yellow bowl / orb are active. */
+export function isLayer2Active(): boolean { return l2Active }
+
+
+// --- Layer 3: green bowl, green orb, green beacon (Luke, Dec 17) -----------------------------------------
+// Mirrors Layer 2. Before the 2nd drain, the Layer 3 pink zone is a flat tile and there is no green orb. Once the yellow orb
+// rests in the yellow bowl (magenta still seated) and the draining water has dropped to the Layer 3 bowl top, the zone becomes
+// the green bowl and the green orb (green beacon) appears on a dry Layer 3 tile. Picking the green orb up refills to Layer 3
+// water but keeps Layer 3 active. If the yellow (or magenta) orb leaves its bowl, Layer 3 is deactivated again once the
+// refilling water rises back above the green bowl top. The green orb in the green bowl drains a 3rd time
+// (CONFIG.key.layer3.drainOnSeat) to the Layer 4 water.
+let l3Zone: LevelVoid | null = null
+let l3Spot: KeySpot | null = null
+let l3Active = false
+/** Layer 3 bowl top (world m), for the activation / deactivation water thresholds. */
+let l3Top = 0
+
+export interface Layer3Plan {
+  zone: LevelVoid | null
+  neighbors: number
+  spot: KeySpot | null
+  /** Water height after the magenta + yellow drains (Layer 3 water). */
+  drainedWater: number
+  note: string
+}
+
+/**
+ * Pick the Layer 3 green bowl and the green orb spot for this level (pure, seeded). Needs a Layer 2 plan with bowl + spot.
+ * Bowl: among the level's pink zones below the Layer 2 bowl, not the Layer 1 or Layer 2 bowl, above the Layer 3 water (bowl
+ * floor dry), and inside the Layer 3 band (not widened up into the Layer 2 band: a level 2 pick relaxed up to L6 is not a
+ * Layer 3 bowl). The pink-zone level 2 pick wins when it qualifies; otherwise the next qualifying pick down. Ties: most
+ * same-level flat neighbours, then quality.
+ * Spot: flat tile on the bowl's deck level (else within the Layer 3 band and below it), dry at Layer 3 water, walk-connected to
+ * a tile framing the bowl, not in / next to a pink zone, not the magenta or yellow orb spot; nearest to the bowl.
+ */
+export function planLayer3(tiles: Placed[], seed: number, l2: Layer2Plan = planLayer2(tiles, seed)): Layer3Plan {
+  const base = getBaseWaterLevelSafe(tiles)
+  const drainedWater = Math.max(0, base - 2 * Math.max(0, CONFIG.water.drainLevels) * STEP)
+  const out: Layer3Plan = { zone: null, neighbors: 0, spot: null, drainedWater, note: '' }
+  if (!CONFIG.key.layer3.enabled || !CONFIG.key.layer2.enabled || !CONFIG.voids.enabled || !CONFIG.voids.perLevel || !tiles.length) { out.note = 'disabled'; return out }
+  if (!l2.zone || !l2.spot) { out.note = 'no Layer 2 bowl / yellow orb'; return out }
+  const picks = findLevelVoids(tiles, seed).picks
+  const l1 = featuredPinkZone(picks) ?? (picks.length ? picks.reduce((a, b) => (b.walkTopY > a.walkTopY ? b : a), picks[0]) : null)
+  const l2z = l2.zone
+  const top = topDeckLevel(tiles)
+  const band = CONFIG.voids.levelBands[2] ?? [4, 5]
+  const bandLo = top - Math.max(band[0], band[1])
+  const floorDrop = 0.75 * pinkScale()
+  const cands = picks.filter(v => v !== l1 && v !== l2z && v.level > 1
+    && v.walkTopY < l2z.walkTopY - STEP / 2
+    && v.walkTopY - floorDrop > drainedWater + 0.05
+    && lvlOfY(v.walkTopY - DECK_TOP) <= top - Math.max(band[0], band[1]) + 1)
+  if (!cands.length) { out.note = 'no Layer 3 pink zone below Layer 2 and above the Layer 3 water'; return out }
+  const nb = new Map<LevelVoid, number>()
+  for (const v of cands) nb.set(v, sameLevelFlatNeighbors(tiles, v))
+  const l3pick = cands.find(v => v.level === 2)
+  let pool = l3pick ? [l3pick] : cands.filter(v => v.level === Math.min(...cands.map(c => c.level)))
+  pool = [...pool].sort((a, b) => (nb.get(b)! - nb.get(a)!) || (b.quality - a.quality))
+  const zone = pool[0]
+  out.zone = zone
+  out.neighbors = nb.get(zone)!
+  out.spot = pickLayer3OrbSpot(tiles, seed, zone, picks, drainedWater, bandLo, top - Math.min(band[0], band[1]), l2.spot)
+  out.note = out.spot ? '' : 'no dry reachable Layer 3 tile for the green orb'
+  return out
+}
+
+function pickLayer3OrbSpot(tiles: Placed[], seed: number, zone: LevelVoid, picks: LevelVoid[], drainedWater: number, bandLo: number, bandHi: number, yellow: KeySpot | null): KeySpot | null {
+  const cfg = CONFIG.key
+  const zoneLvl = lvlOfY(zone.walkTopY - DECK_TOP)
+  const pinks = picks.map(v => ({ x: v.center.x, z: v.center.z, sx: v.size.x, sz: v.size.z }))
+  const magenta = magentaU.homeSpot
+  const adj = walkAdjacency(tiles)
+  // Flood from the tiles framing the bowl, over dry tiles only.
+  const half = BOWL_HALF_NATIVE * pinkScale() + HALF
+  const seen = new Set<Placed>()
+  const stack: Placed[] = []
+  for (const p of tiles) {
+    const c = centreOf(p)
+    if (Math.abs(c.x - zone.center.x) <= half + HALF && Math.abs(c.z - zone.center.z) <= half + HALF && Math.abs(p.y + DECK_TOP - zone.walkTopY) < STEP * 0.5 + 0.1) { seen.add(p); stack.push(p) }
+  }
+  while (stack.length) {
+    const c = stack.pop()!
+    for (const n of adj.get(c) ?? []) {
+      if (seen.has(n)) continue
+      if (n.y + DECK_TOP <= drainedWater + 0.05) continue
+      seen.add(n); stack.push(n)
+    }
+  }
+  const ok = (p: Placed, sameLevel: boolean, allowNextTo = false) => {
+    if (!isFlat(p)) return false
+    const deck = p.y + DECK_TOP
+    if (deck <= drainedWater + 0.05) return false
+    const l = lvlOfY(p.y)
+    if (sameLevel ? l !== zoneLvl : l > bandHi) return false
+    if (!seen.has(p)) return false
+    const c = centreOf(p)
+    if (pinks.some(b => Math.abs(c.x - b.x) < b.sx / 2 + (allowNextTo ? 0 : HALF) && Math.abs(c.z - b.z) < b.sz / 2 + (allowNextTo ? 0 : HALF))) return false
+    if (magenta && Math.hypot(c.x - magenta.x, c.z - magenta.z) < CELL) return false
+    if (yellow && Math.hypot(c.x - yellow.x, c.z - yellow.z) < CELL) return false
+    return true
+  }
+  let list = tiles.map((p, i) => ({ p, i })).filter(c => ok(c.p, true))
+  if (!list.length) list = tiles.map((p, i) => ({ p, i })).filter(c => ok(c.p, false))
+  // Fallback: the tiles framing the bowl are reachable and dry, but count as "next to" a pink zone; allow them (never inside a pink zone).
+  if (!list.length) list = tiles.map((p, i) => ({ p, i })).filter(c => ok(c.p, false, true))
+  if (!list.length) return null
+  // Nearest to the bowl (seeded tie-break).
+  const rand = rng((seed * 2654435761) ^ 0x47524e33)
+  const jitter = list.map(() => rand())
+  let best = 0, bestD = Infinity
+  list.forEach((c, k) => {
+    const cc = centreOf(c.p)
+    const d = Math.hypot(cc.x - zone.center.x, cc.z - zone.center.z) + jitter[k] * 0.01
+    if (d < bestD) { bestD = d; best = k }
+  })
+  const { p, i } = list[best]
+  const c = centreOf(p), deck = p.y + DECK_TOP
+  return { tile: p, index: i, x: c.x, y: deck - (DECK_TOP - VISIBLE_TOP) + cfg.diameter / 2 + cfg.hover, z: c.z, deck, water: drainedWater, candidates: list.length }
+}
+
+function setupLayer3(tiles: Placed[], seed: number): void {
+  l3Zone = null; l3Spot = null; l3Active = false
+  try {
+    const plan = planLayer3(tiles, seed)
+    l3Zone = plan.zone
+    l3Spot = plan.spot
+    if (plan.zone) l3Top = plan.zone.walkTopY
+    console.log('[Layer3] seed ' + seed + ': green bowl ' + (plan.zone ? 'pink-zone level ' + plan.zone.level + ' at (' + plan.zone.center.x.toFixed(1) + ', ' + plan.zone.walkTopY.toFixed(2) + ', ' + plan.zone.center.z.toFixed(1) + '), ' + plan.neighbors + ' same-level flat neighbours' : 'none')
+      + ' | green orb ' + (plan.spot ? '(' + plan.spot.x.toFixed(1) + ', ' + plan.spot.deck.toFixed(2) + ', ' + plan.spot.z.toFixed(1) + '), ' + plan.spot.candidates + ' candidates' : 'none')
+      + ' | Layer 3 water ' + plan.drainedWater.toFixed(2) + (plan.note ? ' | ' + plan.note : ''))
+  } catch (err) { console.log('[Layer3] plan failed:', err) }
+}
+
+function resetLayer3(): void {
+  l3Active = false
+  greenBowl = null
+  l3Zone = null
+  l3Spot = null
+  hideUnit(greenU)
+  greenU.spot = null
+  greenU.homeSpot = null
+  greenU.restPos = null
+  setLayer3Green(null, false)
+  if (U === greenU) U = magentaU
+}
+
+function activateLayer3(): void {
+  if (!l3Zone || l3Active) return
+  l3Active = true
+  greenBowl = { x: l3Zone.center.x, z: l3Zone.center.z, top: l3Zone.walkTopY }
+  setLayer3Green({ x: l3Zone.center.x, z: l3Zone.center.z }, true)
+  if (l3Spot) {
+    const u = greenU
+    if (u.orb === null) {
+      u.orb = engine.addEntity()
+      Transform.create(u.orb, {})
+      MeshRenderer.setSphere(u.orb)
+    }
+    // hideUnit() scales the orb to 0 on reset / deactivate; restore its size on every activation (else invisible + not pickable).
+    Transform.getMutable(u.orb).scale = { x: CONFIG.key.diameter, y: CONFIG.key.diameter, z: CONFIG.key.diameter }
+    if (u.outlineEnt === null) { const prev = U; U = u; addOrbOutline(); U = prev }
+    applyOrbMaterial(u)
+    u.homeSpot = { ...l3Spot }
+    u.restPos = null
+    u.seated = false
+    const prev = U
+    U = u
+    placeAtSpot(l3Spot)
+    U = prev
+    makeBeaconFor(u, l3Spot)
+  }
+  console.log('[Layer3] water down to Layer 3 (y ' + getWaterLevel().toFixed(2) + '): green bowl active at (' + l3Zone.center.x.toFixed(1) + ', ' + l3Zone.center.z.toFixed(1) + ')'
+    + (l3Spot ? ', green orb at (' + l3Spot.x.toFixed(1) + ', ' + l3Spot.deck.toFixed(2) + ', ' + l3Spot.z.toFixed(1) + ')' : ', no green orb spot'))
+}
+
+function deactivateLayer3(): void {
+  if (!l3Active) return
+  l3Active = false
+  greenBowl = null
+  setLayer3Green(l3Zone ? { x: l3Zone.center.x, z: l3Zone.center.z } : null, false)
+  const busy = U === greenU && (held || picking || dropping)
+  if (!busy) {
+    hideUnit(greenU)
+    greenU.restPos = null
+    if (l3Spot) greenU.spot = { ...l3Spot }
+  }
+  console.log('[Layer3] water back above Layer 3: green bowl inactive' + (busy ? ' (green orb still carried, hidden when put down)' : ', green orb and beacon hidden'))
+}
+
+/** Stage 2 holding: magenta seated and the yellow orb seated in the active yellow bowl (the 2nd drain is on). */
+function layer2SeatedForLayer3(): boolean {
+  return bowlHasOrb && l2Active && yellowBowl !== null && restingInOwnBowl(yellowU)
+}
+
+function updateLayer3(_dt: number): void {
+  if (!CONFIG.key.layer3.enabled || !l3Zone) return
+  const w = getWaterLevel()
+  const s2 = layer2SeatedForLayer3()
+  if (!l3Active && s2 && w <= l3Top + 0.05) activateLayer3()
+  else if (l3Active && !s2 && w >= l3Top + 0.05) deactivateLayer3()
+  else if (l3Active && !s2 && w >= getBaseWaterLevel() - Math.max(0, CONFIG.water.drainLevels) * STEP - 0.01) deactivateLayer3()
+  const u = greenU
+  if (!l3Active) {
+    // Carried green orb after deactivation: hide it once it is no longer picked / carried / dropped.
+    if (u.orb !== null && orbVisible(u) && !(U === u && (held || picking || dropping))) { hideUnit(u); u.restPos = null }
+    return
+  }
+  // Green beacon off while seated in the green bowl, on again once it is out.
+  const seated = restingInOwnBowl(u)
+  if (seated !== u.seated) {
+    u.seated = seated
+    if (seated) hideBeacon(u)
+    else if (!(U === u && (held || picking || dropping) && !CONFIG.key.pickup.beaconWhileHeld)) showBeacon(u)
+    console.log('[Layer3] green orb ' + (seated ? 'resting in' : 'no longer in') + ' the green bowl')
+  }
+  // Rising water covering the resting green orb: back to its spawn spot.
+  const rp = u.restPos ?? u.spot
+  const busy = U === u && (held || picking || dropping)
+  if (!seated && rp !== null && u.spot !== null && !busy && orbVisible(u) && rp.y < w + 0.05 && u.homeSpot !== null) {
+    const prev = U
+    U = u
+    u.restPos = null
+    placeAtSpot(u.homeSpot)
+    U = prev
+  }
+  if (CONFIG.key.layer3.drainOnSeat) applyDrainStage()
+}
+
+/** True while the Layer 3 green bowl / orb are active. */
+export function isLayer3Active(): boolean { return l3Active }

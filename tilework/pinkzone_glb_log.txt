@@ -1,0 +1,9 @@
+imported 1 objects
+footprint centre in obj frame x=0.000 z=-240.000 ; x range -11.000..11.000, z range -250.853..-229.147, up -13.750..0.250
+body tris=434 blender min=[-10.993, -10.846, -13.65] max=[10.993, 10.846, 0.192]
+outline tris=434 blender min=[-11.0, -10.853, -13.75] max=[11.0, 10.853, 0.25]
+tile_collider tris=434 blender min=[-11.0, -10.853, -13.75] max=[11.0, 10.853, 0.25]
+glb 63328 bytes nodes=['outline', 'body', 'tile_collider'] mats=['Outline', 'Masonry_pinkzone'] images=0
+  node outline t=None r=[0.707, 0, 0, 0.707] local min=[-11, -10.853, -0.25] max=[11, 10.853, 13.75]
+  node body t=None r=[0.707, 0, 0, 0.707] local min=[-10.993, -10.846, -0.192] max=[10.993, 10.846, 13.65]
+  node tile_collider t=None r=[0.707, 0, 0, 0.707] local min=[-11, -10.853, -0.25] max=[11, 10.853, 13.75]

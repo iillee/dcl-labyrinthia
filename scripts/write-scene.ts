@@ -41,7 +41,7 @@ const scene = {
       cameraTarget: { x: mid, y: sy, z: mid }
     }
   ],
-  requiredPermissions: ['ALLOW_TO_MOVE_PLAYER_INSIDE_SCENE'],
+  requiredPermissions: ['ALLOW_TO_TRIGGER_AVATAR_EMOTE', 'ALLOW_TO_MOVE_PLAYER_INSIDE_SCENE'],
   featureToggles: { voiceChat: 'enabled', portableExperiences: 'enabled' },
   creator: WALLET,
   skyboxConfig: { transitionMode: 0 },

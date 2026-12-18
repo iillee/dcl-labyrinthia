@@ -19,6 +19,8 @@ import { setupTouchControls } from './client/touchControls'
 import { initAudio } from './client/audio'
 import { setupWater } from './client/water'
 import { setupLilypads } from './client/lilypads'
+import { setupSwim } from './client/swim'
+import { CONFIG } from './config'
 
 export async function main() {
   if (isServer()) {
@@ -34,9 +36,15 @@ export async function main() {
     setupOverviewCamera()
     setupWater()
     setupLilypads()
+    setupSwim()
     // Dash uses ~system/RestrictedActions (emote), so it loads dynamically like session.ts. Burst is UI only (client/abilityState.ts).
     const { initDash } = await import('./client/dash')
     initDash()
+    // Roll (F) is abandoned and off (CONFIG.abilities.roll.enabled = false): its code is not loaded at all.
+    if (CONFIG.abilities.roll.enabled) {
+      const { initRoll } = await import('./client/roll')
+      initRoll()
+    }
   } catch (e) {
     console.error('[Labyrinthia] abilities setup failed:', e)
   }

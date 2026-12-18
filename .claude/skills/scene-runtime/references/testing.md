@@ -1,0 +1,61 @@
+# Scene tests (`@dcl/sdk/testing`, and game rules in Node)
+
+Companion to **scene-runtime** → *Testing Framework*.
+
+Scenes can ship unit tests using `@dcl/sdk/testing`. Tests are generators — yielding pauses until the next frame so you can observe engine state across ticks.
+
+```typescript
+import { test } from "@dcl/sdk/testing";
+import {
+  assertComponentValue,
+  assertEquals,
+} from "@dcl/sdk/testing/assert";
+import { engine, Transform, MeshRenderer } from "@dcl/sdk/ecs";
+import { Vector3, Quaternion } from "@dcl/sdk/math";
+
+test("transform is applied after one frame", function* () {
+  const entity = engine.addEntity();
+  Transform.create(entity, { position: Vector3.One() });
+
+  // Let the engine run for a frame before asserting
+  yield;
+
+  assertComponentValue(entity, Transform, {
+    position: Vector3.One(),
+    scale: Vector3.One(),
+    rotation: Quaternion.Identity(),
+    parent: 0 as any,
+  });
+});
+
+test("five meshes are present", function* () {
+  yield;
+  assertEquals(1 + 1, 2, "basic math");
+  // No count assertion exists — count via getEntitiesWith + Array.from
+  assertEquals(
+    Array.from(engine.getEntitiesWith(MeshRenderer)).length,
+    5,
+    "should have 5 meshes"
+  );
+});
+```
+
+**Available assertions** (`@dcl/sdk/testing/assert`) — exactly these four:
+
+- `assertEquals(actual, expected, message?)` — deep-equals check
+- `assert(condition, message?)` — truthiness check
+- `assertComponentValue(entity, Component, expected)` — full component value comparison
+- `deepCloseTo(actual, expected, options?)` — deep numeric comparison with tolerance (for floats)
+
+There is NO count assertion — count entities with `assertEquals(Array.from(engine.getEntitiesWith(Comp)).length, n)`.
+
+**Running tests**: there is no CLI test command (`npx @dcl/sdk-commands test` does not exist). Tests execute only when the hosting runtime exposes the `~system/Testing` module — CI test runners or test-enabled explorers. In a normal preview the test runner is a no-op that just logs, and it's guarded behind DEBUG in production builds. Tests run inside the same QuickJS runtime as the scene, so the same restrictions apply (no Node.js APIs, use SDK timers, etc.).
+
+## Game rules tested in Node
+
+`@dcl/sdk/testing` needs a test-enabled runtime. Scoring, rounds, economy, lap rules and late-join state can run in plain Node with any test runner (`node:test`, vitest, jest), on every save and in CI, without opening a preview (eight of 25 Creator Fund scenes built this themselves, 2026-12).
+
+- **Keep each rule in a module that imports nothing from `@dcl/sdk`**: pure functions whose tables and clock come in as arguments. The scene and the server import the same module, so the test exercises the code that ships, and the same module can feed an offline balance simulator.
+- **Bundle or transpile it for Node** (esbuild, `tsx`, or `ts.transpileModule`). When a test needs the ECS, `@dcl/ecs` runs in Node; stub the `~system/*` modules (an esbuild alias, or a resolver that returns a stub) and tick systems by hand.
+- **Test what a single preview can't show**: two clients and a late joiner against the same state, a stale or skewed clock, messages that arrive late or out of order (an in-memory stand-in for the room or `MessageBus`).
+- **Assert behaviour, never source text.** A check that greps file names or identifiers breaks on every rename and proves nothing about what runs.

@@ -23,7 +23,7 @@ import { playUiClick } from './audio'
 
 // MARK: Tuning
 export const OV_PITCH_DEG = 35.26  // true isometric ≈ 35.26°
-export const OV_YAW_DEG = 45      // axis-aligned with the maze grid: WASD (camera-relative) walks straight along corridors; rotate steps by 90
+export const OV_YAW_DEG = 0       // 0 = straight-on, axis-aligned with the maze grid: WASD (camera-relative) walks straight along corridors (test, Dec 17). Set back to 45 for the diagonal diamond view. Rotate steps by 90
 export const OV_FOV_DEG   = 24
 /**
  * Zoom "view scale": frames like a 60°-FOV camera at this many metres.
@@ -46,8 +46,8 @@ export const OV_FOV_DEG   = 24
 const MOBILE_ZOOM_SCALES = CONFIG.abilities.overview.mobileScales
 const DESKTOP_ZOOM_SCALES = CONFIG.abilities.overview.desktopScales
 const DESKTOP_DEFAULT_SCALE = CONFIG.abilities.overview.desktopDefault
-/** Only steps above this use the wide camera. */
-const WIDE_MIN_SCALE = 120
+/** Wide-camera swap disabled (Dec 17 2026): Cryocene never swaps cameras, and the swap is what gave the far steps a different lens/angle. */
+const WIDE_CAMERA_ENABLED = false
 /** Cap for a step past the ceiling. The desktop client does not apply that wider fov while this camera stays active. */
 const FOV_MAX = 80
 const DEG = Math.PI / 180
@@ -183,7 +183,7 @@ function place(): void {
 function pickCamera(): void {
   if (camEntity === null || wideEntity === null || !active) return
   const f = targetFov(scale * DIST_PER_SCALE, maxDistance())
-  const wide = scale > WIDE_MIN_SCALE && f > OV_FOV_DEG + 0.5
+  const wide = WIDE_CAMERA_ENABLED && f > OV_FOV_DEG + 0.5
   if (wide && !wideLive && Math.abs(f - wideFov) >= 0.05) {
     wideFov = f
     VirtualCamera.getMutable(wideEntity).fov = f

@@ -1,5 +1,5 @@
 /**
- * abilityHotbar.tsx — bottom-centre hotbar: DASH (E) left, BURST right. Ported from Pixelwars client/abilityHotbar.tsx
+ * abilityHotbar.tsx — bottom-centre hotbar: DASH (E) left, ROLL (F) right (BURST is hidden unless CONFIG.abilities.burst.enabled). Ported from Pixelwars client/abilityHotbar.tsx
  * (look and geometry unchanged). Gold fill = recharge progress, seconds left shown while cooling. Gold tooltip chip tucked under
  * each slot while that ability is ready (tapping it fires it too). Mobile: circle buttons above the native jump button.
  * Burst is UI only here: no effect and no key (F is unassigned), so its slot is permanently dimmed and has no tooltip.
@@ -9,7 +9,11 @@
 import ReactEcs, { UiEntity, Label } from '@dcl/sdk/react-ecs'
 import { Color4 } from '@dcl/sdk/math'
 import { isMobile } from '@dcl/sdk/platform'
-import { getDashHud, triggerDash, getBurstHud, requestBurst } from './abilityState'
+import { getDashHud, triggerDash, getRollHud, triggerRoll, getBurstHud, requestBurst } from './abilityState'
+import { getInteract, pressInteract, releaseInteract } from './interact'
+import { isHoldingKey, getHeldKeyColor, getKeyChargeFraction, isKeyCharging, isKeyBurnoutFlash, pressKeyAction } from '../level/keyOrb'
+import { CONFIG } from '../config'
+import { UI_FONT_BOLD, UI_FONT_SYMBOL } from '../shared/uiFonts'
 
 export const SLOT_BG = Color4.create(0.08, 0.08, 0.10, 1)
 const GOLD = Color4.create(1.0, 0.8, 0.3, 1)
@@ -25,6 +29,14 @@ export const PANEL_LIGHT = WHITE
 export const TILE_RING = 6
 const DIM = Color4.create(1, 1, 1, 0.35)
 const CHIP_BG = Color4.create(0.1, 0.1, 0.1, 0.92) // = COUNTDOWN_BG in ui.tsx
+/** Orb icon shown in the F slot while an orb is held (Luke, Dec 17), colour-matched to the held orb: magenta / yellow / green. */
+const ORB_ICON = 'assets/images/orb-icon.png'
+const ORB_ICONS: Record<'magenta' | 'yellow' | 'green', string> = {
+  magenta: ORB_ICON,
+  yellow: 'assets/images/orb-icon-yellow.png',
+  green: 'assets/images/orb-icon-green.png',
+}
+const isOrbIcon = (src: string | undefined) => src !== undefined && (src === ORB_ICONS.magenta || src === ORB_ICONS.yellow || src === ORB_ICONS.green)
 
 export const RADIUS = 18
 const RADIUS_SM = 12
@@ -47,6 +59,13 @@ const MOBILE: Geo = { slot: 112, icon: 64, bottom: 0, halfRow: 128, tipH: 112, t
 type Hud = { show: boolean; enabled: boolean; ready: boolean; cooldown: number; cooldownFrac: number; text?: string; recovering?: boolean; fillColor?: Color4; pulse?: boolean }
 /** Walk-only brace. Slot tint only — no LOCK label, ring, disc, or volume mesh. */
 const LOCK_TINT = Color4.create(1, 0.78, 0.35, 1)
+/** Flagtag blue boomerang charge & burnout palette (flagtag src/shared/abilityLoad.ts). */
+const CHARGE_BLUE = Color4.create(0.3, 0.6, 1.0, 0.75)
+const CHARGE_BLUE_BORDER = Color4.create(0.3, 0.6, 1.0, 1.0)
+const CHARGE_GOLD = Color4.create(1.0, 0.84, 0.0, 0.85)
+const CHARGE_GOLD_BORDER = Color4.create(1.0, 0.84, 0.0, 1.0)
+const BURNOUT_RED = Color4.create(1.0, 0.15, 0.1, 0.9)
+const BURNOUT_RED_BORDER = Color4.create(1.0, 0.15, 0.1, 1.0)
 
 export function KeyHint(props: { label: string }) {
   if (isMobile() || !props.label) return null
@@ -56,17 +75,19 @@ export function KeyHint(props: { label: string }) {
       value={`<b>${props.label}</b>`}
       fontSize={14}
       color={Color4.create(0, 0, 0, 1)}
+      {...UI_FONT_BOLD}
       uiTransform={{ positionType: 'absolute', position: { top: 6, left: 10 }, width: 16, height: 16 }}
     />
   )
 }
 
-function Slot(props: { id: string; keyLabel: string; hud: Hud; glyph?: string; iconSrc?: string; onPress: () => void; g: Geo; centerText?: boolean }) {
+function Slot(props: { id: string; keyLabel: string; hud: Hud; glyph?: string; iconSrc?: string; onPress: () => void; onRelease?: () => void; chargeFill?: number; chargeColor?: Color4; borderOverride?: Color4; g: Geo; centerText?: boolean }) {
   const { hud, g } = props
-  const fill = !hud.enabled ? 0 : hud.ready ? 1 : Math.max(0, Math.min(1, 1 - hud.cooldownFrac))
+  const hasCharge = props.chargeFill !== undefined && props.chargeColor !== undefined
+  const fill = hasCharge ? Math.max(0, Math.min(1, props.chargeFill!)) : (!hud.enabled ? 0 : hud.ready ? 1 : Math.max(0, Math.min(1, 1 - hud.cooldownFrac)))
   const pulse = hud.pulse ? (0.7 + 0.3 * (0.5 + 0.5 * Math.sin(Date.now() / 180))) : 1
-  const border = !hud.enabled ? DIM_BORDER : (hud.ready || hud.pulse) ? Color4.create(GOLD_BORDER.r, GOLD_BORDER.g, GOLD_BORDER.b, pulse) : WHITE_BORDER
-  const fillCol = hud.fillColor ?? GOLD_FILL
+  const border = props.borderOverride ?? (!hud.enabled ? DIM_BORDER : (hud.ready || hud.pulse) ? Color4.create(GOLD_BORDER.r, GOLD_BORDER.g, GOLD_BORDER.b, pulse) : WHITE_BORDER)
+  const fillCol = hasCharge ? props.chargeColor! : (hud.fillColor ?? GOLD_FILL)
   return (
     <UiEntity
       key={`ui_pvp_slot_${props.id}`}
@@ -77,8 +98,10 @@ function Slot(props: { id: string; keyLabel: string; hud: Hud; glyph?: string; i
       }}
       uiBackground={{ color: SLOT_BG }}
       onMouseDown={props.onPress}
+      onMouseUp={props.onRelease}
+      onMouseLeave={props.onRelease}
     >
-      {fill > 0 && (
+      {fill > 0.01 && (hasCharge || !isOrbIcon(props.iconSrc)) && (
         <UiEntity
           key={`ui_pvp_fillFrame_${props.id}`}
           uiTransform={{
@@ -101,7 +124,7 @@ function Slot(props: { id: string; keyLabel: string; hud: Hud; glyph?: string; i
         <UiEntity
           key={`ui_pvp_icon_${props.id}`}
           uiTransform={{ width: g.icon, height: g.icon, pointerFilter: 'none' }}
-          uiBackground={{ textureMode: 'stretch', texture: { src: props.iconSrc }, color: hud.enabled ? (props.id === 'lunge' ? Color4.create(0, 0, 0, 1) : WHITE) : DIM }}
+          uiBackground={{ textureMode: 'stretch', texture: { src: props.iconSrc }, color: isOrbIcon(props.iconSrc) ? WHITE : hud.enabled ? ((props.id === 'lunge' || props.id === 'roll') ? Color4.create(0, 0, 0, 1) : WHITE) : DIM }}
         />
       ) : null}
       {hud.text ? (
@@ -110,6 +133,7 @@ function Slot(props: { id: string; keyLabel: string; hud: Hud; glyph?: string; i
           value={`<b>${hud.text}</b>`}
           fontSize={Math.round(g.slot * (props.centerText ? 0.22 : 0.18))}
           color={hud.fillColor ? ((hud.fillColor.r > 0.7 && hud.fillColor.g > 0.6) ? BLACK : WHITE) : (fill > 0.2 ? BLACK : WHITE)}
+          {...UI_FONT_BOLD}
           textAlign="middle-center"
           uiTransform={props.centerText
             ? { positionType: 'absolute', position: { top: 0, left: 0 }, width: '100%', height: '100%' }
@@ -122,6 +146,7 @@ function Slot(props: { id: string; keyLabel: string; hud: Hud; glyph?: string; i
           value={props.glyph ?? ''}
           fontSize={Math.round(g.icon * 0.9)}
           color={!hud.enabled ? DIM : hud.ready ? BLACK : WHITE}
+          {...UI_FONT_SYMBOL}
           textAlign="middle-center"
           uiTransform={{ width: g.icon, height: g.icon }}
         />
@@ -157,7 +182,7 @@ function Tooltip(props: { id: string; side: 'left' | 'right'; text: string; onPr
         value={mobile ? props.text : `<b>${props.text}</b>`}
         fontSize={g.tipFont}
         color={BLACK}
-        font="sans-serif"
+        {...UI_FONT_BOLD}
         textAlign="middle-left"
         uiTransform={{ width: 'auto', height: Math.round(g.tipFont * 1.6) }}
       />
@@ -194,31 +219,35 @@ const CIRCLE_ICON_FRAC = 0.72 // icon size as a fraction of the circle diameter
 const CIRCLE_READY = Color4.create(1.0, 0.78, 0.15, 1) // gold ring while ready
 const CIRCLE_INK = Color4.create(0.13, 0.13, 0.15, 1)
 
-function CircleButton(props: { id: string; hud: Hud; iconSrc?: string; onPress: () => void; bottom: number; centerText?: boolean }) {
+function CircleButton(props: { id: string; hud: Hud; iconSrc?: string; onPress: () => void; onRelease?: () => void; chargeFill?: number; chargeColor?: Color4; borderOverride?: Color4; bottom: number; centerText?: boolean }) {
   const { hud } = props
+  const hasCharge = props.chargeFill !== undefined && props.chargeColor !== undefined
   const cooling = hud.enabled && !hud.ready && hud.cooldown > 0
-  const fill = !hud.enabled ? 0 : hud.ready ? 1 : Math.max(0, Math.min(1, 1 - hud.cooldownFrac))
+  const fill = hasCharge ? Math.max(0, Math.min(1, props.chargeFill!)) : (!hud.enabled ? 0 : hud.ready ? 1 : Math.max(0, Math.min(1, 1 - hud.cooldownFrac)))
   const pulse = hud.pulse ? (0.7 + 0.3 * (0.5 + 0.5 * Math.sin(Date.now() / 180))) : 1
-  const ring = (hud.ready || hud.pulse) ? Color4.create(CIRCLE_READY.r, CIRCLE_READY.g, CIRCLE_READY.b, pulse) : CIRCLE_INK
+  const ring = props.borderOverride ?? ((hud.ready || hud.pulse) ? Color4.create(CIRCLE_READY.r, CIRCLE_READY.g, CIRCLE_READY.b, pulse) : CIRCLE_INK)
+  const fillCol = hasCharge ? props.chargeColor : hud.fillColor
   const iconCol = !hud.enabled || cooling ? Color4.create(0, 0, 0, 0.25) : Color4.create(0, 0, 0, 1)
   return (
     <UiEntity key={`ui_pvp_circle_${props.id}`}
       uiTransform={{ positionType: 'absolute', position: { right: JUMP_CX_RIGHT - CIRCLE_X_OFFSET - CIRCLE_D / 2, bottom: props.bottom }, width: CIRCLE_D, height: CIRCLE_D,
         borderRadius: CIRCLE_D / 2, borderWidth: CIRCLE_RING, borderColor: ring, justifyContent: 'center', alignItems: 'center', pointerFilter: 'block' }}
-      uiBackground={{ color: hud.recovering ? LOCK_TINT : PANEL_LIGHT }}
-      onMouseDown={props.onPress}>
-      {fill > 0 && hud.fillColor && (
+      uiBackground={{ color: isOrbIcon(props.iconSrc) ? SLOT_BG : hud.recovering ? LOCK_TINT : PANEL_LIGHT }}
+      onMouseDown={props.onPress}
+      onMouseUp={props.onRelease}
+      onMouseLeave={props.onRelease}>
+      {fill > 0.01 && fillCol && (
         <UiEntity uiTransform={{ positionType: 'absolute', position: { top: CIRCLE_RING, bottom: CIRCLE_RING, left: CIRCLE_RING, right: CIRCLE_RING }, borderRadius: (CIRCLE_D - CIRCLE_RING * 2) / 2, flexDirection: 'column', justifyContent: 'flex-end', pointerFilter: 'none' }}>
-          <UiEntity uiTransform={{ width: '100%', height: `${Math.round(fill * 100)}%`, borderRadius: (CIRCLE_D - CIRCLE_RING * 2) / 2 }} uiBackground={{ color: hud.fillColor }} />
+          <UiEntity uiTransform={{ width: '100%', height: `${Math.round(fill * 100)}%`, borderRadius: (CIRCLE_D - CIRCLE_RING * 2) / 2 }} uiBackground={{ color: fillCol }} />
         </UiEntity>
       )}
       {props.iconSrc ? (
         <UiEntity uiTransform={{ width: Math.round(CIRCLE_D * CIRCLE_ICON_FRAC), height: Math.round(CIRCLE_D * CIRCLE_ICON_FRAC), pointerFilter: 'none' }}
-          uiBackground={{ textureMode: 'stretch', texture: { src: props.iconSrc }, color: iconCol }} />
+          uiBackground={{ textureMode: 'stretch', texture: { src: props.iconSrc }, color: isOrbIcon(props.iconSrc) ? WHITE : iconCol }} />
       ) : null}
-      {cooling && !props.centerText && <Label value={`${Math.ceil(hud.cooldown)}`} fontSize={Math.round(CIRCLE_D * 0.4)} color={CIRCLE_INK} textAlign="middle-center" textWrap="nowrap"
+      {cooling && !props.centerText && <Label value={`${Math.ceil(hud.cooldown)}`} fontSize={Math.round(CIRCLE_D * 0.4)} color={CIRCLE_INK} {...UI_FONT_BOLD} textAlign="middle-center" textWrap="nowrap"
         uiTransform={{ positionType: 'absolute', position: { top: 0, left: 0 }, width: '100%', height: '100%', pointerFilter: 'none' }} />}
-      {hud.text ? <Label value={hud.text} fontSize={Math.round(CIRCLE_D * (props.centerText ? 0.2 : 0.14))} color={CIRCLE_INK} textAlign="middle-center" textWrap="nowrap"
+      {hud.text ? <Label value={hud.text} fontSize={Math.round(CIRCLE_D * (props.centerText ? 0.2 : 0.14))} color={CIRCLE_INK} {...UI_FONT_BOLD} textAlign="middle-center" textWrap="nowrap"
         uiTransform={{ positionType: 'absolute', position: props.centerText ? { top: 0, left: 0 } : { bottom: Math.round(CIRCLE_D * 0.08), left: 0 }, width: '100%', height: props.centerText ? '100%' : Math.round(CIRCLE_D * 0.18), pointerFilter: 'none' }} /> : null}
     </UiEntity>
   )
@@ -227,25 +256,45 @@ function CircleButton(props: { id: string; hud: Hud; iconSrc?: string; onPress: 
 /** Render inside the full-screen UI root (src/ui.tsx). */
 export function AbilityHotbar() {
   const lunge = getDashHud()
+  const roll = getRollHud()
   const bomb = getBurstHud()
-  if (!lunge.show && !bomb.show) return null
+  const KP = CONFIG.key.pickup.prompt
+  // General interaction button: always shown. Idle (dimmed, INTERACT (F)) until something is in range.
+  const offer = KP.enabled ? getInteract() : null
+  const keyMode = offer === null ? null : offer.label
+  const keyHud: Hud = { show: true, enabled: keyMode !== null, ready: keyMode !== null, cooldown: 0, cooldownFrac: 0 }
+  // While holding the orb, the F letter (desktop) / centre text (mobile) is replaced by the held orb icon; the DROP (F) chip stays.
+  const orbHeld = isHoldingKey() && keyMode !== null
+  const heldOrbIcon = ORB_ICONS[getHeldKeyColor() ?? 'magenta']
+  // Flagtag blue boomerang charge / burnout state for the F slot.
+  const keyBurnout = isKeyBurnoutFlash()
+  const keyCharging = isKeyCharging()
+  const keyChargeActive = keyBurnout || keyCharging
+  const keyChargeFrac = keyBurnout ? 1 : (keyCharging ? getKeyChargeFraction() : 0)
+  const keyAtPeak = !keyBurnout && keyChargeFrac >= CONFIG.key.throw.peakFraction
+  const keyChargeFill = keyBurnout ? BURNOUT_RED : (keyAtPeak ? CHARGE_GOLD : CHARGE_BLUE)
+  const keyChargeBorder = keyBurnout ? BURNOUT_RED_BORDER : (keyAtPeak ? CHARGE_GOLD_BORDER : CHARGE_BLUE_BORDER)
+  if (!lunge.show && !roll.show && !bomb.show && !KP.enabled) return null
   const g = isMobile() ? MOBILE : DESKTOP
   const mobile = isMobile()
-  const nSlots = (lunge.show ? 1 : 0) + (bomb.show ? 1 : 0)
+  const nSlots = (lunge.show ? 1 : 0) + (roll.show ? 1 : 0) + (bomb.show ? 1 : 0) + (KP.enabled ? 1 : 0)
   const geo: Geo = { ...g, halfRow: (nSlots * (g.slot + SLOT_MARGIN_X * 2)) / 2 }
   const label = ''
   const lungeTip = lunge.show && lunge.ready
+  const rollTip = roll.show && roll.ready
   const bombTip = bomb.show && bomb.ready
   // Paint order = snowdrift: bridge + tooltips first (behind), slots last (on top)
   // where the chip kisses the button edge. Tooltips on the outer sides.
   if (mobile) {
     // Mobile: circle buttons in a column on the native jump button's centre line.
-    // Lunge just above jump, Burst above that.
+    // Lunge just above jump, Roll above that, Burst above that.
     const cb = (n: number) => JUMP_CY_BOTTOM + JUMP_D / 2 + CIRCLE_GAP + n * (CIRCLE_D + CIRCLE_GAP)
     return (
       <UiEntity key="ui_pvp_root" uiTransform={{ width: '100%', height: '100%', positionType: 'absolute', position: { top: 0, left: 0 }, pointerFilter: 'none' }}>
         {lunge.show && <CircleButton id="lunge" hud={lunge} iconSrc="assets/images/lunge_chevron.png" onPress={triggerDash} bottom={cb(0)} />}
-        {bomb.show && <CircleButton id="burst" hud={bomb} iconSrc="assets/images/burst_solid.png" onPress={requestBurst} bottom={cb(lunge.show ? 1 : 0)} />}
+        {roll.show && <CircleButton id="roll" hud={roll} iconSrc="assets/images/roll_icon.png" onPress={triggerRoll} bottom={cb(lunge.show ? 1 : 0)} />}
+        {bomb.show && <CircleButton id="burst" hud={bomb} iconSrc="assets/images/burst_solid.png" onPress={requestBurst} bottom={cb((lunge.show ? 1 : 0) + (roll.show ? 1 : 0))} />}
+        {KP.enabled && <CircleButton id="key" hud={{ ...keyHud, text: orbHeld ? undefined : keyMode ?? undefined }} iconSrc={orbHeld ? heldOrbIcon : undefined} onPress={pressInteract} onRelease={releaseInteract} chargeFill={keyChargeActive ? keyChargeFrac : undefined} chargeColor={keyChargeActive ? keyChargeFill : undefined} borderOverride={keyChargeActive ? keyChargeBorder : undefined} bottom={cb((lunge.show ? 1 : 0) + (roll.show ? 1 : 0) + (bomb.show ? 1 : 0))} centerText />}
       </UiEntity>
     )
   }
@@ -255,7 +304,9 @@ export function AbilityHotbar() {
       uiTransform={{ width: '100%', height: '100%', positionType: 'absolute', position: { top: 0, left: 0 }, pointerFilter: 'none' }}
     >
       {lungeTip && <Tooltip id="lunge" side="left" text="DASH (E)" onPress={triggerDash} g={geo} />}
-      {bombTip && <Tooltip id="burst" side="right" text="BURST" onPress={requestBurst} g={geo} />}
+      {rollTip && <Tooltip id="roll" side="right" text="ROLL (F)" onPress={triggerRoll} g={geo} />}
+      {KP.enabled && keyMode !== null && !rollTip && !keyChargeActive && <Tooltip id="key" side="right" text={keyMode.toUpperCase() + ' (' + KP.keyLabel + ')'} onPress={orbHeld ? pressKeyAction : pressInteract} g={geo} />}
+      {bombTip && !rollTip && <Tooltip id="burst" side="right" text="BURST" onPress={requestBurst} g={geo} />}
       <UiEntity
         key="ui_pvp_row"
         uiTransform={{
@@ -269,11 +320,13 @@ export function AbilityHotbar() {
             uiTransform={{ height: 28, padding: { left: 12, right: 12 }, margin: { bottom: 8 }, borderRadius: 14, justifyContent: 'center', alignItems: 'center' }}
             uiBackground={{ color: CHIP_BG }}
           >
-            <Label value={label} fontSize={14} color={label === 'PAINT ONLY' ? WHITE : GOLD} textAlign="middle-center" />
+            <Label value={label} fontSize={14} color={label === 'PAINT ONLY' ? WHITE : GOLD} {...UI_FONT_BOLD} textAlign="middle-center" />
           </UiEntity>
         )}
         <UiEntity key="ui_pvp_slots" uiTransform={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', pointerFilter: 'none' }}>
           {lunge.show && <Slot id="lunge" keyLabel="" hud={lunge} iconSrc="assets/images/lunge_chevron.png" onPress={triggerDash} g={geo} />}
+          {roll.show && <Slot id="roll" keyLabel="" hud={roll} iconSrc="assets/images/roll_icon.png" onPress={triggerRoll} g={geo} />}
+          {KP.enabled && <Slot id="key" keyLabel="" hud={keyHud} glyph={keyMode !== null && !orbHeld ? KP.keyLabel : ''} iconSrc={orbHeld ? heldOrbIcon : undefined} onPress={pressInteract} onRelease={releaseInteract} chargeFill={keyChargeActive ? keyChargeFrac : undefined} chargeColor={keyChargeActive ? keyChargeFill : undefined} borderOverride={keyChargeActive ? keyChargeBorder : undefined} g={geo} centerText />}
           {bomb.show && <Slot id="burst" keyLabel="" hud={bomb} iconSrc="assets/images/burst.png" onPress={requestBurst} g={geo} />}
         </UiEntity>
       </UiEntity>

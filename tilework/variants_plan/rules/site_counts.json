@@ -1,0 +1,2948 @@
+{
+ "config": {
+  "gridSize": 5,
+  "tiers": 6,
+  "cell": 64,
+  "step": 21.534
+ },
+ "seeds": [
+  {
+   "seed": 1,
+   "winning": 1,
+   "tiers": 6,
+   "spawn": "turn@0,0 tier 3"
+  },
+  {
+   "seed": 2,
+   "winning": 2,
+   "tiers": 6,
+   "spawn": "turn@0,0 tier 0"
+  },
+  {
+   "seed": 3,
+   "winning": 3,
+   "tiers": 6,
+   "spawn": "ramp@0,0 tier 5"
+  },
+  {
+   "seed": 4,
+   "winning": 4,
+   "tiers": 6,
+   "spawn": "ramp@0,0 tier 1"
+  },
+  {
+   "seed": 5,
+   "winning": 5,
+   "tiers": 6,
+   "spawn": "ramp@0,0 tier 3"
+  },
+  {
+   "seed": 6,
+   "winning": 6,
+   "tiers": 6,
+   "spawn": "turn@0,0 tier 3"
+  },
+  {
+   "seed": 7,
+   "winning": 7,
+   "tiers": 6,
+   "spawn": "ramp@0,0 tier 3"
+  },
+  {
+   "seed": 8,
+   "winning": 8,
+   "tiers": 6,
+   "spawn": "turn@0,0 tier 0"
+  },
+  {
+   "seed": 9,
+   "winning": 9,
+   "tiers": 6,
+   "spawn": "ramp@0,0 tier 3"
+  },
+  {
+   "seed": 10,
+   "winning": 10,
+   "tiers": 6,
+   "spawn": "ramp@0,0 tier 1"
+  },
+  {
+   "seed": 11,
+   "winning": 11,
+   "tiers": 6,
+   "spawn": "turn@0,0 tier 1"
+  },
+  {
+   "seed": 12,
+   "winning": 12,
+   "tiers": 6,
+   "spawn": "turn@0,0 tier 1"
+  },
+  {
+   "seed": 13,
+   "winning": 13,
+   "tiers": 6,
+   "spawn": "straight@0,0 tier 5"
+  },
+  {
+   "seed": 14,
+   "winning": 14,
+   "tiers": 6,
+   "spawn": "turn@0,0 tier 1"
+  },
+  {
+   "seed": 15,
+   "winning": 15,
+   "tiers": 6,
+   "spawn": "ramp@0,0 tier 3"
+  },
+  {
+   "seed": 16,
+   "winning": 16,
+   "tiers": 6,
+   "spawn": "ramp@0,0 tier 5"
+  },
+  {
+   "seed": 17,
+   "winning": 17,
+   "tiers": 6,
+   "spawn": "ramp@0,0 tier 5"
+  },
+  {
+   "seed": 18,
+   "winning": 18,
+   "tiers": 6,
+   "spawn": "turn@0,0 tier 1"
+  },
+  {
+   "seed": 19,
+   "winning": 19,
+   "tiers": 6,
+   "spawn": "ramp@0,0 tier 1"
+  },
+  {
+   "seed": 20,
+   "winning": 20,
+   "tiers": 6,
+   "spawn": "turn@0,0 tier 1"
+  }
+ ],
+ "landmarkCounts": {
+  "tiles": "123 / 156.3 / 172",
+  "transitions": "6 / 8.6 / 11",
+  "eligible": "116 / 146.8 / 162",
+  "withExtra": "4 / 6.6 / 9",
+  "straight": "11 / 16.9 / 26",
+  "turn": "38 / 49.4 / 63",
+  "fork": "8 / 11.8 / 15",
+  "cross": "0 / 1.3 / 3",
+  "ramp": "44 / 67.5 / 79",
+  "gate.ok": "9 / 15.2 / 25",
+  "gate.rampFoot": "3 / 8.2 / 14",
+  "gate.rampTop": "2 / 5.4 / 8",
+  "gate.rampEither": "9 / 12.8 / 21",
+  "gate.transAdj": "1 / 2.7 / 5",
+  "gate.tierEdge": "1 / 2.7 / 5",
+  "gate.run>=2": "9 / 14.3 / 22",
+  "gate.spawn1-2": "0 / 0.4 / 2",
+  "tower.tierTop": "6 / 12.6 / 20",
+  "tower.exposed>=1": "7 / 10.8 / 14",
+  "tower.exposed>=2": "2 / 3.4 / 5",
+  "tower.prom>=1step": "1 / 5.1 / 10",
+  "tower.prom>=0": "9 / 15.7 / 26",
+  "tower.viewers>=10": "37 / 48.8 / 62",
+  "tower.viewers>=20": "31 / 45.6 / 58",
+  "tower.viewers>=40": "15 / 28.0 / 38",
+  "tower.viewers>=60": "1 / 13.1 / 25",
+  "tower.viewersP50": "32 / 43.7 / 61",
+  "tower.viewersMax": "71 / 94.5 / 106",
+  "tower.edgeOrTop": "12 / 20.4 / 27",
+  "extra.straight": "0 / 1.6 / 3",
+  "extra.turn": "3 / 5.0 / 7",
+  "extra.fork": "0 / 0.0 / 0",
+  "kiosk.ok": "8 / 11.8 / 15",
+  "kiosk.extraOnClosed": "0 / 0.0 / 0",
+  "kiosk.backExposed": "0 / 2.4 / 5",
+  "kiosk.backEmpty": "2 / 5.0 / 7",
+  "kiosk.edgeStripBusy": "4 / 6.4 / 10",
+  "kiosk.transAdj": "5 / 7.3 / 9",
+  "plaza.flatRing": "0 / 0.1 / 1",
+  "ruin.ramp.lowTier": "14 / 21.9 / 25",
+  "ruin.ramp.ok(spawn>=3)": "41 / 65.3 / 77",
+  "ruin.ramp.exposed": "10 / 16.6 / 20",
+  "ruin.any.lowTraffic": "62 / 78.8 / 88",
+  "spawnNbrsEligible": "2 / 2.0 / 2",
+  "unmatchedOpenings": "0 / 0.0 / 0",
+  "deadEnds": "0 / 0.0 / 0",
+  "endTiles": "0 / 0.0 / 0",
+  "structPairsAdjacent": "30 / 43.4 / 62",
+  "probe.swapped": "41 / 50.3 / 56",
+  "probe.share%": "31.7 / 34.3 / 37"
+ },
+ "probe": {
+  "cross:plaza": "cand 1.3 · quota 0.9 · placed 0.9 (min 0, shortfall seeds 0)",
+  "straight:gate": "cand 15.2 · quota 6.0 · placed 6.0 (min 4, shortfall seeds 1)",
+  "fork:kiosk": "cand 11.8 · quota 4.8 · placed 4.8 (min 3, shortfall seeds 0)",
+  "turn:tower": "cand 49.4 · quota 12.5 · placed 8.3 (min 7, shortfall seeds 20)",
+  "ramp:broken": "cand 65.3 · quota 20.4 · placed 20.4 (min 13, shortfall seeds 0)",
+  "fork:broken": "cand 11.7 · quota 1.9 · placed 1.9 (min 1, shortfall seeds 0)",
+  "straight:broken": "cand 14.8 · quota 1.9 · placed 1.9 (min 1, shortfall seeds 0)",
+  "turn:broken": "cand 43.3 · quota 6.0 · placed 6.0 (min 5, shortfall seeds 0)",
+  "cross:broken": "cand 1.3 · quota 0.1 · placed 0.1 (min 0, shortfall seeds 1)"
+ },
+ "fillerCounts": {
+  "court2": "7 / 19.6 / 32",
+  "court3": "1 / 4.8 / 9",
+  "court4": "0 / 0.2 / 1",
+  "court3same": "0 / 0.8 / 2",
+  "faced3": "7 / 13.6 / 21",
+  "courtBoxClash": "0 / 0.0 / 0",
+  "courtReachClash": "0 / 0.0 / 0",
+  "court3.lvl6": "0 / 0.5 / 2",
+  "court3.lvl7": "0 / 0.2 / 1",
+  "court3.lvl4": "0 / 0.8 / 3",
+  "court3.lvl5": "0 / 0.8 / 3",
+  "court3.lvl1": "0 / 0.6 / 2",
+  "court3.lvl2": "0 / 1.1 / 4",
+  "tiePairs": "48 / 61.2 / 79",
+  "tieOk": "32 / 45.0 / 60",
+  "tieDy0": "7 / 13.1 / 19",
+  "tieDy1": "11 / 15.6 / 28",
+  "tieDy2p": "7 / 16.3 / 27",
+  "tieClash": "3 / 10.4 / 19",
+  "tieLowWater": "1 / 5.8 / 12",
+  "tieOk.tier0": "4 / 9.4 / 15",
+  "tieOk.tier1": "11 / 15.4 / 24",
+  "tieOk.tier2": "0 / 5.6 / 12",
+  "tieOk.tier3": "2 / 6.2 / 13",
+  "tieOk.tier4": "0 / 3.5 / 11",
+  "tieOk.tier5": "0 / 4.8 / 14",
+  "gapPairs": "6 / 18.8 / 27",
+  "gapPairsSameY": "0 / 0.6 / 3",
+  "diagPairs": "138 / 183.8 / 229",
+  "court3.lvl3": "0 / 0.5 / 1",
+  "court3.lvl0": "0 / 0.5 / 3"
+ },
+ "courtsByLevel": {
+  "lvl2": "0 / 0.3 / 2",
+  "lvl3": "0 / 0.1 / 1",
+  "lvl6": "0 / 0.1 / 1",
+  "lvl5": "0 / 0.1 / 1",
+  "lvl4": "0 / 0.1 / 1",
+  "lvl1": "0 / 0.1 / 1"
+ },
+ "perSeed": [
+  {
+   "seed": 1,
+   "winning": 1,
+   "tiers": 6,
+   "spawn": "turn@0,0 tier 3",
+   "counts": {
+    "tiles": 161,
+    "transitions": 8,
+    "eligible": 152,
+    "withExtra": 4,
+    "straight": 16,
+    "turn": 56,
+    "fork": 14,
+    "cross": 0,
+    "ramp": 66,
+    "gate.ok": 16,
+    "gate.rampFoot": 6,
+    "gate.rampTop": 5,
+    "gate.rampEither": 11,
+    "gate.transAdj": 3,
+    "gate.tierEdge": 3,
+    "gate.run>=2": 12,
+    "gate.spawn1-2": 0,
+    "tower.tierTop": 15,
+    "tower.exposed>=1": 10,
+    "tower.exposed>=2": 3,
+    "tower.prom>=1step": 7,
+    "tower.prom>=0": 18,
+    "tower.viewers>=10": 54,
+    "tower.viewers>=20": 50,
+    "tower.viewers>=40": 38,
+    "tower.viewers>=60": 18,
+    "tower.viewersP50": 48,
+    "tower.viewersMax": 95,
+    "tower.edgeOrTop": 24,
+    "extra.straight": 0,
+    "extra.turn": 4,
+    "extra.fork": 0,
+    "kiosk.ok": 14,
+    "kiosk.extraOnClosed": 0,
+    "kiosk.backExposed": 4,
+    "kiosk.backEmpty": 7,
+    "kiosk.edgeStripBusy": 8,
+    "kiosk.transAdj": 8,
+    "plaza.flatRing": 0,
+    "ruin.ramp.lowTier": 24,
+    "ruin.ramp.ok(spawn>=3)": 66,
+    "ruin.ramp.exposed": 18,
+    "ruin.any.lowTraffic": 77,
+    "spawnNbrsEligible": 2,
+    "unmatchedOpenings": 0,
+    "deadEnds": 0,
+    "endTiles": 0,
+    "structPairsAdjacent": 48,
+    "probe.swapped": 52,
+    "probe.share%": 34.2
+   },
+   "probe": {
+    "cross:plaza": {
+     "quota": 0,
+     "placed": 0,
+     "candidates": 0
+    },
+    "straight:gate": {
+     "quota": 6,
+     "placed": 6,
+     "candidates": 16
+    },
+    "fork:kiosk": {
+     "quota": 6,
+     "placed": 6,
+     "candidates": 14
+    },
+    "turn:tower": {
+     "quota": 14,
+     "placed": 9,
+     "candidates": 56
+    },
+    "ramp:broken": {
+     "quota": 20,
+     "placed": 20,
+     "candidates": 66
+    },
+    "fork:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 14
+    },
+    "straight:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 16
+    },
+    "turn:broken": {
+     "quota": 7,
+     "placed": 7,
+     "candidates": 49
+    },
+    "cross:broken": {
+     "quota": 0,
+     "placed": 0,
+     "candidates": 0
+    }
+   },
+   "fillers": {
+    "court2": 24,
+    "court3": 8,
+    "court4": 0,
+    "court3same": 0,
+    "faced3": 14,
+    "courtBoxClash": 0,
+    "courtReachClash": 0,
+    "court3.lvl6": 2,
+    "court3.lvl7": 1,
+    "court3.lvl4": 2,
+    "court3.lvl5": 1,
+    "court3.lvl1": 1,
+    "court3.lvl2": 1,
+    "tiePairs": 68,
+    "tieOk": 51,
+    "tieDy0": 15,
+    "tieDy1": 12,
+    "tieDy2p": 24,
+    "tieClash": 10,
+    "tieLowWater": 7,
+    "tieOk.tier0": 8,
+    "tieOk.tier1": 18,
+    "tieOk.tier2": 4,
+    "tieOk.tier3": 9,
+    "tieOk.tier4": 3,
+    "tieOk.tier5": 9,
+    "gapPairs": 19,
+    "gapPairsSameY": 2,
+    "diagPairs": 185
+   },
+   "courtsByLevel": {}
+  },
+  {
+   "seed": 2,
+   "winning": 2,
+   "tiers": 6,
+   "spawn": "turn@0,0 tier 0",
+   "counts": {
+    "tiles": 170,
+    "transitions": 10,
+    "eligible": 159,
+    "withExtra": 9,
+    "straight": 17,
+    "turn": 63,
+    "fork": 12,
+    "cross": 2,
+    "ramp": 65,
+    "gate.ok": 15,
+    "gate.rampFoot": 10,
+    "gate.rampTop": 4,
+    "gate.rampEither": 13,
+    "gate.transAdj": 2,
+    "gate.tierEdge": 2,
+    "gate.run>=2": 14,
+    "gate.spawn1-2": 1,
+    "tower.tierTop": 15,
+    "tower.exposed>=1": 12,
+    "tower.exposed>=2": 3,
+    "tower.prom>=1step": 5,
+    "tower.prom>=0": 17,
+    "tower.viewers>=10": 62,
+    "tower.viewers>=20": 58,
+    "tower.viewers>=40": 30,
+    "tower.viewers>=60": 15,
+    "tower.viewersP50": 37,
+    "tower.viewersMax": 100,
+    "tower.edgeOrTop": 26,
+    "extra.straight": 2,
+    "extra.turn": 7,
+    "extra.fork": 0,
+    "kiosk.ok": 12,
+    "kiosk.extraOnClosed": 0,
+    "kiosk.backExposed": 3,
+    "kiosk.backEmpty": 5,
+    "kiosk.edgeStripBusy": 7,
+    "kiosk.transAdj": 8,
+    "plaza.flatRing": 0,
+    "ruin.ramp.lowTier": 21,
+    "ruin.ramp.ok(spawn>=3)": 62,
+    "ruin.ramp.exposed": 14,
+    "ruin.any.lowTraffic": 85,
+    "spawnNbrsEligible": 2,
+    "unmatchedOpenings": 0,
+    "deadEnds": 0,
+    "endTiles": 0,
+    "structPairsAdjacent": 53,
+    "probe.swapped": 51,
+    "probe.share%": 32.1
+   },
+   "probe": {
+    "cross:plaza": {
+     "quota": 1,
+     "placed": 1,
+     "candidates": 2
+    },
+    "straight:gate": {
+     "quota": 6,
+     "placed": 6,
+     "candidates": 15
+    },
+    "fork:kiosk": {
+     "quota": 5,
+     "placed": 5,
+     "candidates": 12
+    },
+    "turn:tower": {
+     "quota": 16,
+     "placed": 7,
+     "candidates": 63
+    },
+    "ramp:broken": {
+     "quota": 20,
+     "placed": 20,
+     "candidates": 62
+    },
+    "fork:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 11
+    },
+    "straight:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 14
+    },
+    "turn:broken": {
+     "quota": 8,
+     "placed": 8,
+     "candidates": 56
+    },
+    "cross:broken": {
+     "quota": 0,
+     "placed": 0,
+     "candidates": 2
+    }
+   },
+   "fillers": {
+    "court2": 12,
+    "court3": 5,
+    "court4": 0,
+    "court3same": 0,
+    "faced3": 14,
+    "courtBoxClash": 0,
+    "courtReachClash": 0,
+    "court3.lvl6": 1,
+    "court3.lvl3": 1,
+    "court3.lvl5": 1,
+    "court3.lvl1": 1,
+    "court3.lvl0": 1,
+    "tiePairs": 67,
+    "tieOk": 40,
+    "tieDy0": 12,
+    "tieDy1": 13,
+    "tieDy2p": 15,
+    "tieClash": 16,
+    "tieLowWater": 11,
+    "tieOk.tier1": 12,
+    "tieOk.tier0": 5,
+    "tieOk.tier2": 3,
+    "tieOk.tier3": 13,
+    "tieOk.tier5": 2,
+    "tieOk.tier4": 5,
+    "gapPairs": 14,
+    "gapPairsSameY": 0,
+    "diagPairs": 214
+   },
+   "courtsByLevel": {}
+  },
+  {
+   "seed": 3,
+   "winning": 3,
+   "tiers": 6,
+   "spawn": "ramp@0,0 tier 5",
+   "counts": {
+    "tiles": 134,
+    "transitions": 6,
+    "eligible": 127,
+    "withExtra": 6,
+    "straight": 16,
+    "turn": 39,
+    "fork": 12,
+    "cross": 1,
+    "ramp": 59,
+    "gate.ok": 15,
+    "gate.rampFoot": 6,
+    "gate.rampTop": 4,
+    "gate.rampEither": 10,
+    "gate.transAdj": 1,
+    "gate.tierEdge": 1,
+    "gate.run>=2": 15,
+    "gate.spawn1-2": 2,
+    "tower.tierTop": 12,
+    "tower.exposed>=1": 13,
+    "tower.exposed>=2": 3,
+    "tower.prom>=1step": 6,
+    "tower.prom>=0": 13,
+    "tower.viewers>=10": 39,
+    "tower.viewers>=20": 36,
+    "tower.viewers>=40": 20,
+    "tower.viewers>=60": 7,
+    "tower.viewersP50": 40,
+    "tower.viewersMax": 94,
+    "tower.edgeOrTop": 19,
+    "extra.straight": 1,
+    "extra.turn": 5,
+    "extra.fork": 0,
+    "kiosk.ok": 12,
+    "kiosk.extraOnClosed": 0,
+    "kiosk.backExposed": 1,
+    "kiosk.backEmpty": 5,
+    "kiosk.edgeStripBusy": 7,
+    "kiosk.transAdj": 6,
+    "plaza.flatRing": 1,
+    "ruin.ramp.lowTier": 24,
+    "ruin.ramp.ok(spawn>=3)": 58,
+    "ruin.ramp.exposed": 17,
+    "ruin.any.lowTraffic": 72,
+    "spawnNbrsEligible": 2,
+    "unmatchedOpenings": 0,
+    "deadEnds": 0,
+    "endTiles": 0,
+    "structPairsAdjacent": 43,
+    "probe.swapped": 47,
+    "probe.share%": 37
+   },
+   "probe": {
+    "cross:plaza": {
+     "quota": 1,
+     "placed": 1,
+     "candidates": 1
+    },
+    "straight:gate": {
+     "quota": 6,
+     "placed": 6,
+     "candidates": 15
+    },
+    "fork:kiosk": {
+     "quota": 5,
+     "placed": 5,
+     "candidates": 12
+    },
+    "turn:tower": {
+     "quota": 10,
+     "placed": 8,
+     "candidates": 39
+    },
+    "ramp:broken": {
+     "quota": 18,
+     "placed": 18,
+     "candidates": 58
+    },
+    "fork:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 12
+    },
+    "straight:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 13
+    },
+    "turn:broken": {
+     "quota": 5,
+     "placed": 5,
+     "candidates": 33
+    },
+    "cross:broken": {
+     "quota": 0,
+     "placed": 0,
+     "candidates": 1
+    }
+   },
+   "fillers": {
+    "court2": 22,
+    "court3": 4,
+    "court4": 1,
+    "court3same": 1,
+    "faced3": 13,
+    "courtBoxClash": 0,
+    "courtReachClash": 0,
+    "court3.lvl1": 2,
+    "court3.lvl2": 2,
+    "tiePairs": 48,
+    "tieOk": 34,
+    "tieDy0": 11,
+    "tieDy1": 12,
+    "tieDy2p": 11,
+    "tieClash": 11,
+    "tieLowWater": 3,
+    "tieOk.tier0": 5,
+    "tieOk.tier1": 16,
+    "tieOk.tier2": 2,
+    "tieOk.tier3": 4,
+    "tieOk.tier4": 4,
+    "tieOk.tier5": 3,
+    "gapPairs": 17,
+    "gapPairsSameY": 0,
+    "diagPairs": 138
+   },
+   "courtsByLevel": {
+    "lvl2": 1
+   }
+  },
+  {
+   "seed": 4,
+   "winning": 4,
+   "tiers": 6,
+   "spawn": "ramp@0,0 tier 1",
+   "counts": {
+    "tiles": 144,
+    "transitions": 8,
+    "eligible": 135,
+    "withExtra": 6,
+    "straight": 26,
+    "turn": 54,
+    "fork": 10,
+    "cross": 1,
+    "ramp": 44,
+    "gate.ok": 25,
+    "gate.rampFoot": 8,
+    "gate.rampTop": 4,
+    "gate.rampEither": 12,
+    "gate.transAdj": 2,
+    "gate.tierEdge": 2,
+    "gate.run>=2": 19,
+    "gate.spawn1-2": 0,
+    "tower.tierTop": 15,
+    "tower.exposed>=1": 12,
+    "tower.exposed>=2": 3,
+    "tower.prom>=1step": 10,
+    "tower.prom>=0": 24,
+    "tower.viewers>=10": 54,
+    "tower.viewers>=20": 48,
+    "tower.viewers>=40": 25,
+    "tower.viewers>=60": 13,
+    "tower.viewersP50": 39,
+    "tower.viewersMax": 86,
+    "tower.edgeOrTop": 24,
+    "extra.straight": 1,
+    "extra.turn": 5,
+    "extra.fork": 0,
+    "kiosk.ok": 10,
+    "kiosk.extraOnClosed": 0,
+    "kiosk.backExposed": 2,
+    "kiosk.backEmpty": 4,
+    "kiosk.edgeStripBusy": 4,
+    "kiosk.transAdj": 7,
+    "plaza.flatRing": 0,
+    "ruin.ramp.lowTier": 14,
+    "ruin.ramp.ok(spawn>=3)": 41,
+    "ruin.ramp.exposed": 10,
+    "ruin.any.lowTraffic": 78,
+    "spawnNbrsEligible": 2,
+    "unmatchedOpenings": 0,
+    "deadEnds": 0,
+    "endTiles": 0,
+    "structPairsAdjacent": 62,
+    "probe.swapped": 46,
+    "probe.share%": 34.1
+   },
+   "probe": {
+    "cross:plaza": {
+     "quota": 1,
+     "placed": 1,
+     "candidates": 1
+    },
+    "straight:gate": {
+     "quota": 9,
+     "placed": 9,
+     "candidates": 25
+    },
+    "fork:kiosk": {
+     "quota": 4,
+     "placed": 4,
+     "candidates": 10
+    },
+    "turn:tower": {
+     "quota": 14,
+     "placed": 8,
+     "candidates": 54
+    },
+    "ramp:broken": {
+     "quota": 13,
+     "placed": 13,
+     "candidates": 41
+    },
+    "fork:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 10
+    },
+    "straight:broken": {
+     "quota": 3,
+     "placed": 3,
+     "candidates": 25
+    },
+    "turn:broken": {
+     "quota": 6,
+     "placed": 6,
+     "candidates": 48
+    },
+    "cross:broken": {
+     "quota": 0,
+     "placed": 0,
+     "candidates": 1
+    }
+   },
+   "fillers": {
+    "court2": 17,
+    "court3": 3,
+    "court4": 0,
+    "court3same": 2,
+    "faced3": 18,
+    "courtBoxClash": 0,
+    "courtReachClash": 0,
+    "court3.lvl3": 1,
+    "court3.lvl2": 1,
+    "court3.lvl6": 1,
+    "tiePairs": 56,
+    "tieOk": 46,
+    "tieDy0": 13,
+    "tieDy1": 20,
+    "tieDy2p": 13,
+    "tieClash": 4,
+    "tieLowWater": 6,
+    "tieOk.tier0": 13,
+    "tieOk.tier1": 11,
+    "tieOk.tier2": 10,
+    "tieOk.tier5": 6,
+    "tieOk.tier3": 6,
+    "gapPairs": 21,
+    "gapPairsSameY": 3,
+    "diagPairs": 183
+   },
+   "courtsByLevel": {
+    "lvl3": 1,
+    "lvl6": 1
+   }
+  },
+  {
+   "seed": 5,
+   "winning": 5,
+   "tiers": 6,
+   "spawn": "ramp@0,0 tier 3",
+   "counts": {
+    "tiles": 156,
+    "transitions": 9,
+    "eligible": 146,
+    "withExtra": 8,
+    "straight": 20,
+    "turn": 42,
+    "fork": 11,
+    "cross": 1,
+    "ramp": 72,
+    "gate.ok": 18,
+    "gate.rampFoot": 13,
+    "gate.rampTop": 4,
+    "gate.rampEither": 17,
+    "gate.transAdj": 4,
+    "gate.tierEdge": 4,
+    "gate.run>=2": 19,
+    "gate.spawn1-2": 0,
+    "tower.tierTop": 13,
+    "tower.exposed>=1": 10,
+    "tower.exposed>=2": 3,
+    "tower.prom>=1step": 5,
+    "tower.prom>=0": 11,
+    "tower.viewers>=10": 42,
+    "tower.viewers>=20": 39,
+    "tower.viewers>=40": 25,
+    "tower.viewers>=60": 11,
+    "tower.viewersP50": 47,
+    "tower.viewersMax": 97,
+    "tower.edgeOrTop": 21,
+    "extra.straight": 2,
+    "extra.turn": 6,
+    "extra.fork": 0,
+    "kiosk.ok": 11,
+    "kiosk.extraOnClosed": 0,
+    "kiosk.backExposed": 2,
+    "kiosk.backEmpty": 4,
+    "kiosk.edgeStripBusy": 8,
+    "kiosk.transAdj": 7,
+    "plaza.flatRing": 0,
+    "ruin.ramp.lowTier": 25,
+    "ruin.ramp.ok(spawn>=3)": 69,
+    "ruin.ramp.exposed": 19,
+    "ruin.any.lowTraffic": 79,
+    "spawnNbrsEligible": 2,
+    "unmatchedOpenings": 0,
+    "deadEnds": 0,
+    "endTiles": 0,
+    "structPairsAdjacent": 38,
+    "probe.swapped": 52,
+    "probe.share%": 35.6
+   },
+   "probe": {
+    "cross:plaza": {
+     "quota": 1,
+     "placed": 1,
+     "candidates": 1
+    },
+    "straight:gate": {
+     "quota": 7,
+     "placed": 7,
+     "candidates": 18
+    },
+    "fork:kiosk": {
+     "quota": 4,
+     "placed": 4,
+     "candidates": 11
+    },
+    "turn:tower": {
+     "quota": 11,
+     "placed": 9,
+     "candidates": 42
+    },
+    "ramp:broken": {
+     "quota": 22,
+     "placed": 22,
+     "candidates": 69
+    },
+    "fork:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 11
+    },
+    "straight:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 18
+    },
+    "turn:broken": {
+     "quota": 5,
+     "placed": 5,
+     "candidates": 35
+    },
+    "cross:broken": {
+     "quota": 0,
+     "placed": 0,
+     "candidates": 1
+    }
+   },
+   "fillers": {
+    "court2": 32,
+    "court3": 9,
+    "court4": 1,
+    "court3same": 1,
+    "faced3": 14,
+    "courtBoxClash": 0,
+    "courtReachClash": 0,
+    "court3.lvl4": 3,
+    "court3.lvl2": 4,
+    "court3.lvl7": 1,
+    "court3.lvl5": 1,
+    "tiePairs": 56,
+    "tieOk": 49,
+    "tieDy0": 18,
+    "tieDy1": 15,
+    "tieDy2p": 16,
+    "tieClash": 6,
+    "tieLowWater": 1,
+    "tieOk.tier0": 14,
+    "tieOk.tier1": 19,
+    "tieOk.tier2": 8,
+    "tieOk.tier3": 2,
+    "tieOk.tier5": 6,
+    "gapPairs": 19,
+    "gapPairsSameY": 1,
+    "diagPairs": 156
+   },
+   "courtsByLevel": {
+    "lvl2": 1
+   }
+  },
+  {
+   "seed": 6,
+   "winning": 6,
+   "tiers": 6,
+   "spawn": "turn@0,0 tier 3",
+   "counts": {
+    "tiles": 156,
+    "transitions": 8,
+    "eligible": 147,
+    "withExtra": 6,
+    "straight": 15,
+    "turn": 44,
+    "fork": 12,
+    "cross": 0,
+    "ramp": 76,
+    "gate.ok": 14,
+    "gate.rampFoot": 7,
+    "gate.rampTop": 6,
+    "gate.rampEither": 13,
+    "gate.transAdj": 4,
+    "gate.tierEdge": 4,
+    "gate.run>=2": 14,
+    "gate.spawn1-2": 0,
+    "tower.tierTop": 12,
+    "tower.exposed>=1": 11,
+    "tower.exposed>=2": 4,
+    "tower.prom>=1step": 5,
+    "tower.prom>=0": 14,
+    "tower.viewers>=10": 43,
+    "tower.viewers>=20": 40,
+    "tower.viewers>=40": 17,
+    "tower.viewers>=60": 8,
+    "tower.viewersP50": 35,
+    "tower.viewersMax": 73,
+    "tower.edgeOrTop": 22,
+    "extra.straight": 1,
+    "extra.turn": 5,
+    "extra.fork": 0,
+    "kiosk.ok": 12,
+    "kiosk.extraOnClosed": 0,
+    "kiosk.backExposed": 4,
+    "kiosk.backEmpty": 5,
+    "kiosk.edgeStripBusy": 5,
+    "kiosk.transAdj": 8,
+    "plaza.flatRing": 0,
+    "ruin.ramp.lowTier": 16,
+    "ruin.ramp.ok(spawn>=3)": 74,
+    "ruin.ramp.exposed": 18,
+    "ruin.any.lowTraffic": 79,
+    "spawnNbrsEligible": 2,
+    "unmatchedOpenings": 0,
+    "deadEnds": 0,
+    "endTiles": 0,
+    "structPairsAdjacent": 35,
+    "probe.swapped": 50,
+    "probe.share%": 34
+   },
+   "probe": {
+    "cross:plaza": {
+     "quota": 0,
+     "placed": 0,
+     "candidates": 0
+    },
+    "straight:gate": {
+     "quota": 5,
+     "placed": 5,
+     "candidates": 14
+    },
+    "fork:kiosk": {
+     "quota": 5,
+     "placed": 5,
+     "candidates": 12
+    },
+    "turn:tower": {
+     "quota": 11,
+     "placed": 8,
+     "candidates": 44
+    },
+    "ramp:broken": {
+     "quota": 23,
+     "placed": 23,
+     "candidates": 74
+    },
+    "fork:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 12
+    },
+    "straight:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 14
+    },
+    "turn:broken": {
+     "quota": 5,
+     "placed": 5,
+     "candidates": 37
+    },
+    "cross:broken": {
+     "quota": 0,
+     "placed": 0,
+     "candidates": 0
+    }
+   },
+   "fillers": {
+    "court2": 24,
+    "court3": 4,
+    "court4": 0,
+    "court3same": 1,
+    "faced3": 14,
+    "courtBoxClash": 0,
+    "courtReachClash": 0,
+    "court3.lvl4": 3,
+    "court3.lvl3": 1,
+    "tiePairs": 63,
+    "tieOk": 49,
+    "tieDy0": 13,
+    "tieDy1": 15,
+    "tieDy2p": 21,
+    "tieClash": 7,
+    "tieLowWater": 7,
+    "tieOk.tier0": 13,
+    "tieOk.tier1": 14,
+    "tieOk.tier2": 5,
+    "tieOk.tier3": 10,
+    "tieOk.tier4": 4,
+    "tieOk.tier5": 3,
+    "gapPairs": 23,
+    "gapPairsSameY": 0,
+    "diagPairs": 178
+   },
+   "courtsByLevel": {
+    "lvl3": 1
+   }
+  },
+  {
+   "seed": 7,
+   "winning": 7,
+   "tiers": 6,
+   "spawn": "ramp@0,0 tier 3",
+   "counts": {
+    "tiles": 146,
+    "transitions": 8,
+    "eligible": 137,
+    "withExtra": 8,
+    "straight": 12,
+    "turn": 44,
+    "fork": 12,
+    "cross": 0,
+    "ramp": 69,
+    "gate.ok": 9,
+    "gate.rampFoot": 6,
+    "gate.rampTop": 4,
+    "gate.rampEither": 10,
+    "gate.transAdj": 3,
+    "gate.tierEdge": 3,
+    "gate.run>=2": 10,
+    "gate.spawn1-2": 0,
+    "tower.tierTop": 11,
+    "tower.exposed>=1": 7,
+    "tower.exposed>=2": 5,
+    "tower.prom>=1step": 3,
+    "tower.prom>=0": 9,
+    "tower.viewers>=10": 44,
+    "tower.viewers>=20": 41,
+    "tower.viewers>=40": 26,
+    "tower.viewers>=60": 7,
+    "tower.viewersP50": 44,
+    "tower.viewersMax": 91,
+    "tower.edgeOrTop": 17,
+    "extra.straight": 3,
+    "extra.turn": 5,
+    "extra.fork": 0,
+    "kiosk.ok": 12,
+    "kiosk.extraOnClosed": 0,
+    "kiosk.backExposed": 3,
+    "kiosk.backEmpty": 5,
+    "kiosk.edgeStripBusy": 8,
+    "kiosk.transAdj": 8,
+    "plaza.flatRing": 0,
+    "ruin.ramp.lowTier": 22,
+    "ruin.ramp.ok(spawn>=3)": 65,
+    "ruin.ramp.exposed": 19,
+    "ruin.any.lowTraffic": 72,
+    "spawnNbrsEligible": 2,
+    "unmatchedOpenings": 0,
+    "deadEnds": 0,
+    "endTiles": 0,
+    "structPairsAdjacent": 31,
+    "probe.swapped": 47,
+    "probe.share%": 34.3
+   },
+   "probe": {
+    "cross:plaza": {
+     "quota": 0,
+     "placed": 0,
+     "candidates": 0
+    },
+    "straight:gate": {
+     "quota": 4,
+     "placed": 4,
+     "candidates": 9
+    },
+    "fork:kiosk": {
+     "quota": 5,
+     "placed": 5,
+     "candidates": 12
+    },
+    "turn:tower": {
+     "quota": 11,
+     "placed": 9,
+     "candidates": 44
+    },
+    "ramp:broken": {
+     "quota": 21,
+     "placed": 21,
+     "candidates": 65
+    },
+    "fork:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 12
+    },
+    "straight:broken": {
+     "quota": 1,
+     "placed": 1,
+     "candidates": 9
+    },
+    "turn:broken": {
+     "quota": 5,
+     "placed": 5,
+     "candidates": 39
+    },
+    "cross:broken": {
+     "quota": 0,
+     "placed": 0,
+     "candidates": 0
+    }
+   },
+   "fillers": {
+    "court2": 26,
+    "court3": 5,
+    "court4": 0,
+    "court3same": 1,
+    "faced3": 12,
+    "courtBoxClash": 0,
+    "courtReachClash": 0,
+    "court3.lvl3": 1,
+    "court3.lvl5": 2,
+    "court3.lvl1": 1,
+    "court3.lvl2": 1,
+    "tiePairs": 53,
+    "tieOk": 43,
+    "tieDy0": 10,
+    "tieDy1": 12,
+    "tieDy2p": 21,
+    "tieClash": 8,
+    "tieLowWater": 2,
+    "tieOk.tier0": 10,
+    "tieOk.tier1": 12,
+    "tieOk.tier3": 10,
+    "tieOk.tier4": 7,
+    "tieOk.tier5": 4,
+    "gapPairs": 18,
+    "gapPairsSameY": 0,
+    "diagPairs": 153
+   },
+   "courtsByLevel": {
+    "lvl5": 1
+   }
+  },
+  {
+   "seed": 8,
+   "winning": 8,
+   "tiers": 6,
+   "spawn": "turn@0,0 tier 0",
+   "counts": {
+    "tiles": 123,
+    "transitions": 6,
+    "eligible": 116,
+    "withExtra": 5,
+    "straight": 15,
+    "turn": 38,
+    "fork": 8,
+    "cross": 1,
+    "ramp": 54,
+    "gate.ok": 14,
+    "gate.rampFoot": 8,
+    "gate.rampTop": 6,
+    "gate.rampEither": 13,
+    "gate.transAdj": 1,
+    "gate.tierEdge": 1,
+    "gate.run>=2": 14,
+    "gate.spawn1-2": 1,
+    "tower.tierTop": 9,
+    "tower.exposed>=1": 12,
+    "tower.exposed>=2": 4,
+    "tower.prom>=1step": 8,
+    "tower.prom>=0": 14,
+    "tower.viewers>=10": 37,
+    "tower.viewers>=20": 31,
+    "tower.viewers>=40": 15,
+    "tower.viewers>=60": 1,
+    "tower.viewersP50": 32,
+    "tower.viewersMax": 71,
+    "tower.edgeOrTop": 17,
+    "extra.straight": 1,
+    "extra.turn": 4,
+    "extra.fork": 0,
+    "kiosk.ok": 8,
+    "kiosk.extraOnClosed": 0,
+    "kiosk.backExposed": 1,
+    "kiosk.backEmpty": 2,
+    "kiosk.edgeStripBusy": 5,
+    "kiosk.transAdj": 5,
+    "plaza.flatRing": 0,
+    "ruin.ramp.lowTier": 20,
+    "ruin.ramp.ok(spawn>=3)": 51,
+    "ruin.ramp.exposed": 13,
+    "ruin.any.lowTraffic": 62,
+    "spawnNbrsEligible": 2,
+    "unmatchedOpenings": 0,
+    "deadEnds": 0,
+    "endTiles": 0,
+    "structPairsAdjacent": 30,
+    "probe.swapped": 41,
+    "probe.share%": 35.3
+   },
+   "probe": {
+    "cross:plaza": {
+     "quota": 1,
+     "placed": 1,
+     "candidates": 1
+    },
+    "straight:gate": {
+     "quota": 5,
+     "placed": 5,
+     "candidates": 14
+    },
+    "fork:kiosk": {
+     "quota": 3,
+     "placed": 3,
+     "candidates": 8
+    },
+    "turn:tower": {
+     "quota": 10,
+     "placed": 8,
+     "candidates": 38
+    },
+    "ramp:broken": {
+     "quota": 16,
+     "placed": 16,
+     "candidates": 51
+    },
+    "fork:broken": {
+     "quota": 1,
+     "placed": 1,
+     "candidates": 7
+    },
+    "straight:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 13
+    },
+    "turn:broken": {
+     "quota": 5,
+     "placed": 5,
+     "candidates": 34
+    },
+    "cross:broken": {
+     "quota": 0,
+     "placed": 0,
+     "candidates": 1
+    }
+   },
+   "fillers": {
+    "court2": 11,
+    "court3": 8,
+    "court4": 0,
+    "court3same": 1,
+    "faced3": 7,
+    "courtBoxClash": 0,
+    "courtReachClash": 0,
+    "court3.lvl7": 1,
+    "court3.lvl5": 2,
+    "court3.lvl2": 1,
+    "court3.lvl1": 1,
+    "court3.lvl0": 3,
+    "tiePairs": 58,
+    "tieOk": 42,
+    "tieDy0": 15,
+    "tieDy1": 17,
+    "tieDy2p": 10,
+    "tieClash": 8,
+    "tieLowWater": 8,
+    "tieOk.tier0": 10,
+    "tieOk.tier1": 12,
+    "tieOk.tier2": 1,
+    "tieOk.tier3": 6,
+    "tieOk.tier5": 12,
+    "tieOk.tier4": 1,
+    "gapPairs": 6,
+    "gapPairsSameY": 0,
+    "diagPairs": 142
+   },
+   "courtsByLevel": {
+    "lvl2": 1
+   }
+  },
+  {
+   "seed": 9,
+   "winning": 9,
+   "tiers": 6,
+   "spawn": "ramp@0,0 tier 3",
+   "counts": {
+    "tiles": 172,
+    "transitions": 9,
+    "eligible": 162,
+    "withExtra": 6,
+    "straight": 18,
+    "turn": 51,
+    "fork": 13,
+    "cross": 3,
+    "ramp": 77,
+    "gate.ok": 16,
+    "gate.rampFoot": 6,
+    "gate.rampTop": 8,
+    "gate.rampEither": 13,
+    "gate.transAdj": 3,
+    "gate.tierEdge": 3,
+    "gate.run>=2": 15,
+    "gate.spawn1-2": 0,
+    "tower.tierTop": 16,
+    "tower.exposed>=1": 10,
+    "tower.exposed>=2": 3,
+    "tower.prom>=1step": 8,
+    "tower.prom>=0": 26,
+    "tower.viewers>=10": 51,
+    "tower.viewers>=20": 51,
+    "tower.viewers>=40": 28,
+    "tower.viewers>=60": 9,
+    "tower.viewersP50": 42,
+    "tower.viewersMax": 106,
+    "tower.edgeOrTop": 22,
+    "extra.straight": 2,
+    "extra.turn": 4,
+    "extra.fork": 0,
+    "kiosk.ok": 13,
+    "kiosk.extraOnClosed": 0,
+    "kiosk.backExposed": 2,
+    "kiosk.backEmpty": 5,
+    "kiosk.edgeStripBusy": 7,
+    "kiosk.transAdj": 6,
+    "plaza.flatRing": 1,
+    "ruin.ramp.lowTier": 24,
+    "ruin.ramp.ok(spawn>=3)": 75,
+    "ruin.ramp.exposed": 18,
+    "ruin.any.lowTraffic": 88,
+    "spawnNbrsEligible": 2,
+    "unmatchedOpenings": 0,
+    "deadEnds": 0,
+    "endTiles": 0,
+    "structPairsAdjacent": 50,
+    "probe.swapped": 54,
+    "probe.share%": 33.3
+   },
+   "probe": {
+    "cross:plaza": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 3
+    },
+    "straight:gate": {
+     "quota": 6,
+     "placed": 6,
+     "candidates": 16
+    },
+    "fork:kiosk": {
+     "quota": 5,
+     "placed": 5,
+     "candidates": 13
+    },
+    "turn:tower": {
+     "quota": 13,
+     "placed": 7,
+     "candidates": 51
+    },
+    "ramp:broken": {
+     "quota": 23,
+     "placed": 23,
+     "candidates": 75
+    },
+    "fork:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 13
+    },
+    "straight:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 16
+    },
+    "turn:broken": {
+     "quota": 6,
+     "placed": 6,
+     "candidates": 46
+    },
+    "cross:broken": {
+     "quota": 1,
+     "placed": 1,
+     "candidates": 3
+    }
+   },
+   "fillers": {
+    "court2": 9,
+    "court3": 4,
+    "court4": 0,
+    "court3same": 1,
+    "faced3": 16,
+    "courtBoxClash": 0,
+    "courtReachClash": 0,
+    "court3.lvl4": 2,
+    "court3.lvl6": 2,
+    "tiePairs": 68,
+    "tieOk": 51,
+    "tieDy0": 19,
+    "tieDy1": 18,
+    "tieDy2p": 14,
+    "tieClash": 9,
+    "tieLowWater": 8,
+    "tieOk.tier0": 10,
+    "tieOk.tier1": 20,
+    "tieOk.tier2": 5,
+    "tieOk.tier3": 8,
+    "tieOk.tier4": 8,
+    "gapPairs": 24,
+    "gapPairsSameY": 2,
+    "diagPairs": 229
+   },
+   "courtsByLevel": {
+    "lvl6": 1
+   }
+  },
+  {
+   "seed": 10,
+   "winning": 10,
+   "tiers": 6,
+   "spawn": "ramp@0,0 tier 1",
+   "counts": {
+    "tiles": 169,
+    "transitions": 10,
+    "eligible": 158,
+    "withExtra": 6,
+    "straight": 18,
+    "turn": 57,
+    "fork": 14,
+    "cross": 2,
+    "ramp": 67,
+    "gate.ok": 17,
+    "gate.rampFoot": 6,
+    "gate.rampTop": 6,
+    "gate.rampEither": 11,
+    "gate.transAdj": 3,
+    "gate.tierEdge": 3,
+    "gate.run>=2": 12,
+    "gate.spawn1-2": 0,
+    "tower.tierTop": 17,
+    "tower.exposed>=1": 9,
+    "tower.exposed>=2": 3,
+    "tower.prom>=1step": 2,
+    "tower.prom>=0": 14,
+    "tower.viewers>=10": 54,
+    "tower.viewers>=20": 53,
+    "tower.viewers>=40": 32,
+    "tower.viewers>=60": 18,
+    "tower.viewersP50": 42,
+    "tower.viewersMax": 100,
+    "tower.edgeOrTop": 24,
+    "extra.straight": 1,
+    "extra.turn": 5,
+    "extra.fork": 0,
+    "kiosk.ok": 14,
+    "kiosk.extraOnClosed": 0,
+    "kiosk.backExposed": 3,
+    "kiosk.backEmpty": 7,
+    "kiosk.edgeStripBusy": 7,
+    "kiosk.transAdj": 9,
+    "plaza.flatRing": 1,
+    "ruin.ramp.lowTier": 21,
+    "ruin.ramp.ok(spawn>=3)": 65,
+    "ruin.ramp.exposed": 18,
+    "ruin.any.lowTraffic": 83,
+    "spawnNbrsEligible": 2,
+    "unmatchedOpenings": 0,
+    "deadEnds": 0,
+    "endTiles": 0,
+    "structPairsAdjacent": 60,
+    "probe.swapped": 51,
+    "probe.share%": 32.3
+   },
+   "probe": {
+    "cross:plaza": {
+     "quota": 1,
+     "placed": 1,
+     "candidates": 2
+    },
+    "straight:gate": {
+     "quota": 6,
+     "placed": 6,
+     "candidates": 17
+    },
+    "fork:kiosk": {
+     "quota": 6,
+     "placed": 6,
+     "candidates": 14
+    },
+    "turn:tower": {
+     "quota": 14,
+     "placed": 7,
+     "candidates": 57
+    },
+    "ramp:broken": {
+     "quota": 20,
+     "placed": 20,
+     "candidates": 65
+    },
+    "fork:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 14
+    },
+    "straight:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 17
+    },
+    "turn:broken": {
+     "quota": 7,
+     "placed": 7,
+     "candidates": 51
+    },
+    "cross:broken": {
+     "quota": 0,
+     "placed": 0,
+     "candidates": 2
+    }
+   },
+   "fillers": {
+    "court2": 15,
+    "court3": 3,
+    "court4": 0,
+    "court3same": 1,
+    "faced3": 19,
+    "courtBoxClash": 0,
+    "courtReachClash": 0,
+    "court3.lvl5": 1,
+    "court3.lvl2": 1,
+    "court3.lvl3": 1,
+    "tiePairs": 65,
+    "tieOk": 45,
+    "tieDy0": 19,
+    "tieDy1": 11,
+    "tieDy2p": 15,
+    "tieClash": 17,
+    "tieLowWater": 3,
+    "tieOk.tier0": 9,
+    "tieOk.tier1": 15,
+    "tieOk.tier2": 8,
+    "tieOk.tier3": 4,
+    "tieOk.tier5": 7,
+    "tieOk.tier4": 2,
+    "gapPairs": 25,
+    "gapPairsSameY": 0,
+    "diagPairs": 208
+   },
+   "courtsByLevel": {
+    "lvl5": 1
+   }
+  },
+  {
+   "seed": 11,
+   "winning": 11,
+   "tiers": 6,
+   "spawn": "turn@0,0 tier 1",
+   "counts": {
+    "tiles": 167,
+    "transitions": 9,
+    "eligible": 157,
+    "withExtra": 6,
+    "straight": 19,
+    "turn": 47,
+    "fork": 11,
+    "cross": 1,
+    "ramp": 79,
+    "gate.ok": 18,
+    "gate.rampFoot": 11,
+    "gate.rampTop": 4,
+    "gate.rampEither": 14,
+    "gate.transAdj": 3,
+    "gate.tierEdge": 3,
+    "gate.run>=2": 17,
+    "gate.spawn1-2": 2,
+    "tower.tierTop": 14,
+    "tower.exposed>=1": 13,
+    "tower.exposed>=2": 4,
+    "tower.prom>=1step": 5,
+    "tower.prom>=0": 18,
+    "tower.viewers>=10": 47,
+    "tower.viewers>=20": 45,
+    "tower.viewers>=40": 31,
+    "tower.viewers>=60": 15,
+    "tower.viewersP50": 46,
+    "tower.viewersMax": 104,
+    "tower.edgeOrTop": 23,
+    "extra.straight": 1,
+    "extra.turn": 5,
+    "extra.fork": 0,
+    "kiosk.ok": 11,
+    "kiosk.extraOnClosed": 0,
+    "kiosk.backExposed": 1,
+    "kiosk.backEmpty": 4,
+    "kiosk.edgeStripBusy": 6,
+    "kiosk.transAdj": 7,
+    "plaza.flatRing": 0,
+    "ruin.ramp.lowTier": 25,
+    "ruin.ramp.ok(spawn>=3)": 77,
+    "ruin.ramp.exposed": 15,
+    "ruin.any.lowTraffic": 82,
+    "spawnNbrsEligible": 2,
+    "unmatchedOpenings": 0,
+    "deadEnds": 0,
+    "endTiles": 0,
+    "structPairsAdjacent": 40,
+    "probe.swapped": 56,
+    "probe.share%": 35.7
+   },
+   "probe": {
+    "cross:plaza": {
+     "quota": 1,
+     "placed": 1,
+     "candidates": 1
+    },
+    "straight:gate": {
+     "quota": 7,
+     "placed": 7,
+     "candidates": 18
+    },
+    "fork:kiosk": {
+     "quota": 4,
+     "placed": 4,
+     "candidates": 11
+    },
+    "turn:tower": {
+     "quota": 12,
+     "placed": 10,
+     "candidates": 47
+    },
+    "ramp:broken": {
+     "quota": 24,
+     "placed": 24,
+     "candidates": 77
+    },
+    "fork:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 11
+    },
+    "straight:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 16
+    },
+    "turn:broken": {
+     "quota": 6,
+     "placed": 6,
+     "candidates": 42
+    },
+    "cross:broken": {
+     "quota": 0,
+     "placed": 0,
+     "candidates": 1
+    }
+   },
+   "fillers": {
+    "court2": 24,
+    "court3": 5,
+    "court4": 0,
+    "court3same": 1,
+    "faced3": 11,
+    "courtBoxClash": 0,
+    "courtReachClash": 0,
+    "court3.lvl6": 1,
+    "court3.lvl5": 1,
+    "court3.lvl2": 1,
+    "court3.lvl1": 1,
+    "court3.lvl3": 1,
+    "tiePairs": 70,
+    "tieOk": 59,
+    "tieDy0": 8,
+    "tieDy1": 26,
+    "tieDy2p": 25,
+    "tieClash": 10,
+    "tieLowWater": 1,
+    "tieOk.tier0": 15,
+    "tieOk.tier1": 24,
+    "tieOk.tier2": 5,
+    "tieOk.tier3": 10,
+    "tieOk.tier5": 5,
+    "gapPairs": 21,
+    "gapPairsSameY": 0,
+    "diagPairs": 199
+   },
+   "courtsByLevel": {
+    "lvl5": 1
+   }
+  },
+  {
+   "seed": 12,
+   "winning": 12,
+   "tiers": 6,
+   "spawn": "turn@0,0 tier 1",
+   "counts": {
+    "tiles": 147,
+    "transitions": 9,
+    "eligible": 137,
+    "withExtra": 8,
+    "straight": 20,
+    "turn": 43,
+    "fork": 11,
+    "cross": 1,
+    "ramp": 62,
+    "gate.ok": 18,
+    "gate.rampFoot": 11,
+    "gate.rampTop": 7,
+    "gate.rampEither": 16,
+    "gate.transAdj": 2,
+    "gate.tierEdge": 2,
+    "gate.run>=2": 18,
+    "gate.spawn1-2": 1,
+    "tower.tierTop": 6,
+    "tower.exposed>=1": 9,
+    "tower.exposed>=2": 4,
+    "tower.prom>=1step": 7,
+    "tower.prom>=0": 12,
+    "tower.viewers>=10": 43,
+    "tower.viewers>=20": 40,
+    "tower.viewers>=40": 22,
+    "tower.viewers>=60": 12,
+    "tower.viewersP50": 41,
+    "tower.viewersMax": 95,
+    "tower.edgeOrTop": 12,
+    "extra.straight": 2,
+    "extra.turn": 6,
+    "extra.fork": 0,
+    "kiosk.ok": 11,
+    "kiosk.extraOnClosed": 0,
+    "kiosk.backExposed": 4,
+    "kiosk.backEmpty": 7,
+    "kiosk.edgeStripBusy": 5,
+    "kiosk.transAdj": 8,
+    "plaza.flatRing": 0,
+    "ruin.ramp.lowTier": 22,
+    "ruin.ramp.ok(spawn>=3)": 61,
+    "ruin.ramp.exposed": 18,
+    "ruin.any.lowTraffic": 70,
+    "spawnNbrsEligible": 2,
+    "unmatchedOpenings": 0,
+    "deadEnds": 0,
+    "endTiles": 0,
+    "structPairsAdjacent": 38,
+    "probe.swapped": 48,
+    "probe.share%": 35
+   },
+   "probe": {
+    "cross:plaza": {
+     "quota": 1,
+     "placed": 1,
+     "candidates": 1
+    },
+    "straight:gate": {
+     "quota": 7,
+     "placed": 7,
+     "candidates": 18
+    },
+    "fork:kiosk": {
+     "quota": 4,
+     "placed": 4,
+     "candidates": 11
+    },
+    "turn:tower": {
+     "quota": 11,
+     "placed": 8,
+     "candidates": 43
+    },
+    "ramp:broken": {
+     "quota": 19,
+     "placed": 19,
+     "candidates": 61
+    },
+    "fork:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 11
+    },
+    "straight:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 17
+    },
+    "turn:broken": {
+     "quota": 5,
+     "placed": 5,
+     "candidates": 37
+    },
+    "cross:broken": {
+     "quota": 0,
+     "placed": 0,
+     "candidates": 1
+    }
+   },
+   "fillers": {
+    "court2": 15,
+    "court3": 5,
+    "court4": 0,
+    "court3same": 0,
+    "faced3": 12,
+    "courtBoxClash": 0,
+    "courtReachClash": 0,
+    "court3.lvl2": 2,
+    "court3.lvl5": 3,
+    "tiePairs": 59,
+    "tieOk": 42,
+    "tieDy0": 17,
+    "tieDy1": 13,
+    "tieDy2p": 12,
+    "tieClash": 12,
+    "tieLowWater": 5,
+    "tieOk.tier0": 9,
+    "tieOk.tier1": 14,
+    "tieOk.tier2": 6,
+    "tieOk.tier3": 10,
+    "tieOk.tier5": 3,
+    "gapPairs": 14,
+    "gapPairsSameY": 1,
+    "diagPairs": 174
+   },
+   "courtsByLevel": {}
+  },
+  {
+   "seed": 13,
+   "winning": 13,
+   "tiers": 6,
+   "spawn": "straight@0,0 tier 5",
+   "counts": {
+    "tiles": 165,
+    "transitions": 11,
+    "eligible": 153,
+    "withExtra": 7,
+    "straight": 16,
+    "turn": 48,
+    "fork": 15,
+    "cross": 2,
+    "ramp": 72,
+    "gate.ok": 13,
+    "gate.rampFoot": 10,
+    "gate.rampTop": 6,
+    "gate.rampEither": 13,
+    "gate.transAdj": 5,
+    "gate.tierEdge": 5,
+    "gate.run>=2": 13,
+    "gate.spawn1-2": 0,
+    "tower.tierTop": 11,
+    "tower.exposed>=1": 14,
+    "tower.exposed>=2": 3,
+    "tower.prom>=1step": 8,
+    "tower.prom>=0": 18,
+    "tower.viewers>=10": 48,
+    "tower.viewers>=20": 44,
+    "tower.viewers>=40": 32,
+    "tower.viewers>=60": 17,
+    "tower.viewersP50": 54,
+    "tower.viewersMax": 92,
+    "tower.edgeOrTop": 19,
+    "extra.straight": 3,
+    "extra.turn": 4,
+    "extra.fork": 0,
+    "kiosk.ok": 15,
+    "kiosk.extraOnClosed": 0,
+    "kiosk.backExposed": 0,
+    "kiosk.backEmpty": 4,
+    "kiosk.edgeStripBusy": 10,
+    "kiosk.transAdj": 9,
+    "plaza.flatRing": 0,
+    "ruin.ramp.lowTier": 24,
+    "ruin.ramp.ok(spawn>=3)": 72,
+    "ruin.ramp.exposed": 18,
+    "ruin.any.lowTraffic": 84,
+    "spawnNbrsEligible": 2,
+    "unmatchedOpenings": 0,
+    "deadEnds": 0,
+    "endTiles": 0,
+    "structPairsAdjacent": 42,
+    "probe.swapped": 54,
+    "probe.share%": 35.3
+   },
+   "probe": {
+    "cross:plaza": {
+     "quota": 1,
+     "placed": 1,
+     "candidates": 2
+    },
+    "straight:gate": {
+     "quota": 6,
+     "placed": 6,
+     "candidates": 13
+    },
+    "fork:kiosk": {
+     "quota": 6,
+     "placed": 6,
+     "candidates": 15
+    },
+    "turn:tower": {
+     "quota": 12,
+     "placed": 9,
+     "candidates": 48
+    },
+    "ramp:broken": {
+     "quota": 22,
+     "placed": 22,
+     "candidates": 72
+    },
+    "fork:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 15
+    },
+    "straight:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 13
+    },
+    "turn:broken": {
+     "quota": 6,
+     "placed": 6,
+     "candidates": 40
+    },
+    "cross:broken": {
+     "quota": 0,
+     "placed": 0,
+     "candidates": 2
+    }
+   },
+   "fillers": {
+    "court2": 19,
+    "court3": 2,
+    "court4": 0,
+    "court3same": 1,
+    "faced3": 10,
+    "courtBoxClash": 0,
+    "courtReachClash": 0,
+    "court3.lvl4": 2,
+    "tiePairs": 71,
+    "tieOk": 45,
+    "tieDy0": 12,
+    "tieDy1": 15,
+    "tieDy2p": 18,
+    "tieClash": 19,
+    "tieLowWater": 7,
+    "tieOk.tier0": 9,
+    "tieOk.tier1": 20,
+    "tieOk.tier2": 10,
+    "tieOk.tier3": 2,
+    "tieOk.tier5": 4,
+    "gapPairs": 14,
+    "gapPairsSameY": 0,
+    "diagPairs": 203
+   },
+   "courtsByLevel": {
+    "lvl4": 1
+   }
+  },
+  {
+   "seed": 14,
+   "winning": 14,
+   "tiers": 6,
+   "spawn": "turn@0,0 tier 1",
+   "counts": {
+    "tiles": 168,
+    "transitions": 8,
+    "eligible": 159,
+    "withExtra": 8,
+    "straight": 22,
+    "turn": 46,
+    "fork": 14,
+    "cross": 0,
+    "ramp": 77,
+    "gate.ok": 19,
+    "gate.rampFoot": 14,
+    "gate.rampTop": 8,
+    "gate.rampEither": 21,
+    "gate.transAdj": 3,
+    "gate.tierEdge": 3,
+    "gate.run>=2": 22,
+    "gate.spawn1-2": 0,
+    "tower.tierTop": 7,
+    "tower.exposed>=1": 9,
+    "tower.exposed>=2": 2,
+    "tower.prom>=1step": 3,
+    "tower.prom>=0": 15,
+    "tower.viewers>=10": 45,
+    "tower.viewers>=20": 40,
+    "tower.viewers>=40": 29,
+    "tower.viewers>=60": 14,
+    "tower.viewersP50": 47,
+    "tower.viewersMax": 105,
+    "tower.edgeOrTop": 15,
+    "extra.straight": 3,
+    "extra.turn": 5,
+    "extra.fork": 0,
+    "kiosk.ok": 14,
+    "kiosk.extraOnClosed": 0,
+    "kiosk.backExposed": 2,
+    "kiosk.backEmpty": 5,
+    "kiosk.edgeStripBusy": 9,
+    "kiosk.transAdj": 8,
+    "plaza.flatRing": 0,
+    "ruin.ramp.lowTier": 25,
+    "ruin.ramp.ok(spawn>=3)": 74,
+    "ruin.ramp.exposed": 19,
+    "ruin.any.lowTraffic": 85,
+    "spawnNbrsEligible": 2,
+    "unmatchedOpenings": 0,
+    "deadEnds": 0,
+    "endTiles": 0,
+    "structPairsAdjacent": 43,
+    "probe.swapped": 55,
+    "probe.share%": 34.6
+   },
+   "probe": {
+    "cross:plaza": {
+     "quota": 0,
+     "placed": 0,
+     "candidates": 0
+    },
+    "straight:gate": {
+     "quota": 8,
+     "placed": 8,
+     "candidates": 19
+    },
+    "fork:kiosk": {
+     "quota": 6,
+     "placed": 6,
+     "candidates": 14
+    },
+    "turn:tower": {
+     "quota": 12,
+     "placed": 7,
+     "candidates": 46
+    },
+    "ramp:broken": {
+     "quota": 23,
+     "placed": 23,
+     "candidates": 74
+    },
+    "fork:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 14
+    },
+    "straight:broken": {
+     "quota": 3,
+     "placed": 3,
+     "candidates": 19
+    },
+    "turn:broken": {
+     "quota": 6,
+     "placed": 6,
+     "candidates": 41
+    },
+    "cross:broken": {
+     "quota": 0,
+     "placed": 0,
+     "candidates": 0
+    }
+   },
+   "fillers": {
+    "court2": 15,
+    "court3": 4,
+    "court4": 1,
+    "court3same": 2,
+    "faced3": 10,
+    "courtBoxClash": 0,
+    "courtReachClash": 0,
+    "court3.lvl4": 1,
+    "court3.lvl2": 2,
+    "court3.lvl1": 1,
+    "tiePairs": 62,
+    "tieOk": 47,
+    "tieDy0": 14,
+    "tieDy1": 19,
+    "tieDy2p": 14,
+    "tieClash": 11,
+    "tieLowWater": 4,
+    "tieOk.tier0": 8,
+    "tieOk.tier1": 11,
+    "tieOk.tier2": 12,
+    "tieOk.tier3": 3,
+    "tieOk.tier4": 11,
+    "tieOk.tier5": 2,
+    "gapPairs": 26,
+    "gapPairsSameY": 1,
+    "diagPairs": 210
+   },
+   "courtsByLevel": {
+    "lvl2": 2
+   }
+  },
+  {
+   "seed": 15,
+   "winning": 15,
+   "tiers": 6,
+   "spawn": "ramp@0,0 tier 3",
+   "counts": {
+    "tiles": 157,
+    "transitions": 8,
+    "eligible": 148,
+    "withExtra": 6,
+    "straight": 13,
+    "turn": 52,
+    "fork": 8,
+    "cross": 3,
+    "ramp": 72,
+    "gate.ok": 12,
+    "gate.rampFoot": 3,
+    "gate.rampTop": 7,
+    "gate.rampEither": 9,
+    "gate.transAdj": 1,
+    "gate.tierEdge": 1,
+    "gate.run>=2": 10,
+    "gate.spawn1-2": 1,
+    "tower.tierTop": 7,
+    "tower.exposed>=1": 9,
+    "tower.exposed>=2": 3,
+    "tower.prom>=1step": 3,
+    "tower.prom>=0": 9,
+    "tower.viewers>=10": 52,
+    "tower.viewers>=20": 49,
+    "tower.viewers>=40": 26,
+    "tower.viewers>=60": 14,
+    "tower.viewersP50": 40,
+    "tower.viewersMax": 105,
+    "tower.edgeOrTop": 14,
+    "extra.straight": 1,
+    "extra.turn": 5,
+    "extra.fork": 0,
+    "kiosk.ok": 8,
+    "kiosk.extraOnClosed": 0,
+    "kiosk.backExposed": 2,
+    "kiosk.backEmpty": 2,
+    "kiosk.edgeStripBusy": 4,
+    "kiosk.transAdj": 6,
+    "plaza.flatRing": 0,
+    "ruin.ramp.lowTier": 19,
+    "ruin.ramp.ok(spawn>=3)": 69,
+    "ruin.ramp.exposed": 20,
+    "ruin.any.lowTraffic": 76,
+    "spawnNbrsEligible": 2,
+    "unmatchedOpenings": 0,
+    "deadEnds": 0,
+    "endTiles": 0,
+    "structPairsAdjacent": 39,
+    "probe.swapped": 50,
+    "probe.share%": 33.8
+   },
+   "probe": {
+    "cross:plaza": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 3
+    },
+    "straight:gate": {
+     "quota": 5,
+     "placed": 5,
+     "candidates": 12
+    },
+    "fork:kiosk": {
+     "quota": 3,
+     "placed": 3,
+     "candidates": 8
+    },
+    "turn:tower": {
+     "quota": 13,
+     "placed": 9,
+     "candidates": 52
+    },
+    "ramp:broken": {
+     "quota": 22,
+     "placed": 22,
+     "candidates": 69
+    },
+    "fork:broken": {
+     "quota": 1,
+     "placed": 1,
+     "candidates": 8
+    },
+    "straight:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 12
+    },
+    "turn:broken": {
+     "quota": 6,
+     "placed": 6,
+     "candidates": 47
+    },
+    "cross:broken": {
+     "quota": 1,
+     "placed": 0,
+     "candidates": 3
+    }
+   },
+   "fillers": {
+    "court2": 29,
+    "court3": 1,
+    "court4": 0,
+    "court3same": 1,
+    "faced3": 17,
+    "courtBoxClash": 0,
+    "courtReachClash": 0,
+    "court3.lvl1": 1,
+    "tiePairs": 49,
+    "tieOk": 41,
+    "tieDy0": 11,
+    "tieDy1": 13,
+    "tieDy2p": 17,
+    "tieClash": 7,
+    "tieLowWater": 1,
+    "tieOk.tier0": 10,
+    "tieOk.tier1": 16,
+    "tieOk.tier2": 4,
+    "tieOk.tier3": 4,
+    "tieOk.tier5": 4,
+    "tieOk.tier4": 3,
+    "gapPairs": 27,
+    "gapPairsSameY": 0,
+    "diagPairs": 172
+   },
+   "courtsByLevel": {
+    "lvl1": 1
+   }
+  },
+  {
+   "seed": 16,
+   "winning": 16,
+   "tiers": 6,
+   "spawn": "ramp@0,0 tier 5",
+   "counts": {
+    "tiles": 160,
+    "transitions": 10,
+    "eligible": 149,
+    "withExtra": 8,
+    "straight": 11,
+    "turn": 51,
+    "fork": 12,
+    "cross": 2,
+    "ramp": 73,
+    "gate.ok": 9,
+    "gate.rampFoot": 6,
+    "gate.rampTop": 4,
+    "gate.rampEither": 9,
+    "gate.transAdj": 4,
+    "gate.tierEdge": 4,
+    "gate.run>=2": 9,
+    "gate.spawn1-2": 0,
+    "tower.tierTop": 15,
+    "tower.exposed>=1": 11,
+    "tower.exposed>=2": 4,
+    "tower.prom>=1step": 1,
+    "tower.prom>=0": 16,
+    "tower.viewers>=10": 51,
+    "tower.viewers>=20": 49,
+    "tower.viewers>=40": 34,
+    "tower.viewers>=60": 12,
+    "tower.viewersP50": 45,
+    "tower.viewersMax": 94,
+    "tower.edgeOrTop": 21,
+    "extra.straight": 2,
+    "extra.turn": 6,
+    "extra.fork": 0,
+    "kiosk.ok": 12,
+    "kiosk.extraOnClosed": 0,
+    "kiosk.backExposed": 3,
+    "kiosk.backEmpty": 5,
+    "kiosk.edgeStripBusy": 5,
+    "kiosk.transAdj": 8,
+    "plaza.flatRing": 0,
+    "ruin.ramp.lowTier": 24,
+    "ruin.ramp.ok(spawn>=3)": 70,
+    "ruin.ramp.exposed": 20,
+    "ruin.any.lowTraffic": 86,
+    "spawnNbrsEligible": 2,
+    "unmatchedOpenings": 0,
+    "deadEnds": 0,
+    "endTiles": 0,
+    "structPairsAdjacent": 37,
+    "probe.swapped": 50,
+    "probe.share%": 33.6
+   },
+   "probe": {
+    "cross:plaza": {
+     "quota": 1,
+     "placed": 1,
+     "candidates": 2
+    },
+    "straight:gate": {
+     "quota": 4,
+     "placed": 4,
+     "candidates": 9
+    },
+    "fork:kiosk": {
+     "quota": 5,
+     "placed": 5,
+     "candidates": 12
+    },
+    "turn:tower": {
+     "quota": 13,
+     "placed": 9,
+     "candidates": 51
+    },
+    "ramp:broken": {
+     "quota": 22,
+     "placed": 22,
+     "candidates": 70
+    },
+    "fork:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 12
+    },
+    "straight:broken": {
+     "quota": 1,
+     "placed": 1,
+     "candidates": 9
+    },
+    "turn:broken": {
+     "quota": 6,
+     "placed": 6,
+     "candidates": 44
+    },
+    "cross:broken": {
+     "quota": 0,
+     "placed": 0,
+     "candidates": 2
+    }
+   },
+   "fillers": {
+    "court2": 22,
+    "court3": 3,
+    "court4": 0,
+    "court3same": 0,
+    "faced3": 8,
+    "courtBoxClash": 0,
+    "courtReachClash": 0,
+    "court3.lvl5": 1,
+    "court3.lvl3": 1,
+    "court3.lvl4": 1,
+    "tiePairs": 64,
+    "tieOk": 47,
+    "tieDy0": 8,
+    "tieDy1": 12,
+    "tieDy2p": 27,
+    "tieClash": 7,
+    "tieLowWater": 10,
+    "tieOk.tier0": 12,
+    "tieOk.tier1": 22,
+    "tieOk.tier2": 8,
+    "tieOk.tier3": 3,
+    "tieOk.tier4": 1,
+    "tieOk.tier5": 1,
+    "gapPairs": 10,
+    "gapPairsSameY": 0,
+    "diagPairs": 184
+   },
+   "courtsByLevel": {}
+  },
+  {
+   "seed": 17,
+   "winning": 17,
+   "tiers": 6,
+   "spawn": "ramp@0,0 tier 5",
+   "counts": {
+    "tiles": 148,
+    "transitions": 8,
+    "eligible": 139,
+    "withExtra": 6,
+    "straight": 12,
+    "turn": 59,
+    "fork": 10,
+    "cross": 2,
+    "ramp": 56,
+    "gate.ok": 12,
+    "gate.rampFoot": 5,
+    "gate.rampTop": 4,
+    "gate.rampEither": 9,
+    "gate.transAdj": 1,
+    "gate.tierEdge": 1,
+    "gate.run>=2": 9,
+    "gate.spawn1-2": 0,
+    "tower.tierTop": 13,
+    "tower.exposed>=1": 12,
+    "tower.exposed>=2": 4,
+    "tower.prom>=1step": 8,
+    "tower.prom>=0": 21,
+    "tower.viewers>=10": 59,
+    "tower.viewers>=20": 54,
+    "tower.viewers>=40": 37,
+    "tower.viewers>=60": 21,
+    "tower.viewersP50": 48,
+    "tower.viewersMax": 93,
+    "tower.edgeOrTop": 23,
+    "extra.straight": 0,
+    "extra.turn": 6,
+    "extra.fork": 0,
+    "kiosk.ok": 10,
+    "kiosk.extraOnClosed": 0,
+    "kiosk.backExposed": 2,
+    "kiosk.backEmpty": 6,
+    "kiosk.edgeStripBusy": 4,
+    "kiosk.transAdj": 7,
+    "plaza.flatRing": 0,
+    "ruin.ramp.lowTier": 23,
+    "ruin.ramp.ok(spawn>=3)": 55,
+    "ruin.ramp.exposed": 13,
+    "ruin.any.lowTraffic": 70,
+    "spawnNbrsEligible": 2,
+    "unmatchedOpenings": 0,
+    "deadEnds": 0,
+    "endTiles": 0,
+    "structPairsAdjacent": 47,
+    "probe.swapped": 44,
+    "probe.share%": 31.7
+   },
+   "probe": {
+    "cross:plaza": {
+     "quota": 1,
+     "placed": 1,
+     "candidates": 2
+    },
+    "straight:gate": {
+     "quota": 4,
+     "placed": 4,
+     "candidates": 12
+    },
+    "fork:kiosk": {
+     "quota": 4,
+     "placed": 4,
+     "candidates": 10
+    },
+    "turn:tower": {
+     "quota": 15,
+     "placed": 8,
+     "candidates": 59
+    },
+    "ramp:broken": {
+     "quota": 17,
+     "placed": 17,
+     "candidates": 55
+    },
+    "fork:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 10
+    },
+    "straight:broken": {
+     "quota": 1,
+     "placed": 1,
+     "candidates": 12
+    },
+    "turn:broken": {
+     "quota": 7,
+     "placed": 7,
+     "candidates": 51
+    },
+    "cross:broken": {
+     "quota": 0,
+     "placed": 0,
+     "candidates": 2
+    }
+   },
+   "fillers": {
+    "court2": 25,
+    "court3": 5,
+    "court4": 1,
+    "court3same": 1,
+    "faced3": 21,
+    "courtBoxClash": 0,
+    "courtReachClash": 0,
+    "court3.lvl6": 2,
+    "court3.lvl1": 1,
+    "court3.lvl2": 1,
+    "court3.lvl3": 1,
+    "tiePairs": 52,
+    "tieOk": 32,
+    "tieDy0": 13,
+    "tieDy1": 12,
+    "tieDy2p": 7,
+    "tieClash": 15,
+    "tieLowWater": 5,
+    "tieOk.tier0": 4,
+    "tieOk.tier1": 11,
+    "tieOk.tier2": 3,
+    "tieOk.tier3": 5,
+    "tieOk.tier4": 5,
+    "tieOk.tier5": 4,
+    "gapPairs": 18,
+    "gapPairsSameY": 1,
+    "diagPairs": 167
+   },
+   "courtsByLevel": {
+    "lvl2": 1
+   }
+  },
+  {
+   "seed": 18,
+   "winning": 18,
+   "tiers": 6,
+   "spawn": "turn@0,0 tier 1",
+   "counts": {
+    "tiles": 164,
+    "transitions": 8,
+    "eligible": 155,
+    "withExtra": 6,
+    "straight": 16,
+    "turn": 56,
+    "fork": 10,
+    "cross": 1,
+    "ramp": 72,
+    "gate.ok": 13,
+    "gate.rampFoot": 9,
+    "gate.rampTop": 7,
+    "gate.rampEither": 14,
+    "gate.transAdj": 3,
+    "gate.tierEdge": 3,
+    "gate.run>=2": 16,
+    "gate.spawn1-2": 0,
+    "tower.tierTop": 20,
+    "tower.exposed>=1": 11,
+    "tower.exposed>=2": 3,
+    "tower.prom>=1step": 1,
+    "tower.prom>=0": 18,
+    "tower.viewers>=10": 54,
+    "tower.viewers>=20": 52,
+    "tower.viewers>=40": 30,
+    "tower.viewers>=60": 12,
+    "tower.viewersP50": 41,
+    "tower.viewersMax": 96,
+    "tower.edgeOrTop": 27,
+    "extra.straight": 3,
+    "extra.turn": 3,
+    "extra.fork": 0,
+    "kiosk.ok": 10,
+    "kiosk.extraOnClosed": 0,
+    "kiosk.backExposed": 1,
+    "kiosk.backEmpty": 6,
+    "kiosk.edgeStripBusy": 6,
+    "kiosk.transAdj": 7,
+    "plaza.flatRing": 0,
+    "ruin.ramp.lowTier": 22,
+    "ruin.ramp.ok(spawn>=3)": 68,
+    "ruin.ramp.exposed": 16,
+    "ruin.any.lowTraffic": 88,
+    "spawnNbrsEligible": 2,
+    "unmatchedOpenings": 0,
+    "deadEnds": 0,
+    "endTiles": 0,
+    "structPairsAdjacent": 42,
+    "probe.swapped": 51,
+    "probe.share%": 32.9
+   },
+   "probe": {
+    "cross:plaza": {
+     "quota": 1,
+     "placed": 1,
+     "candidates": 1
+    },
+    "straight:gate": {
+     "quota": 6,
+     "placed": 5,
+     "candidates": 13
+    },
+    "fork:kiosk": {
+     "quota": 4,
+     "placed": 4,
+     "candidates": 10
+    },
+    "turn:tower": {
+     "quota": 14,
+     "placed": 8,
+     "candidates": 56
+    },
+    "ramp:broken": {
+     "quota": 22,
+     "placed": 22,
+     "candidates": 68
+    },
+    "fork:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 10
+    },
+    "straight:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 13
+    },
+    "turn:broken": {
+     "quota": 7,
+     "placed": 7,
+     "candidates": 53
+    },
+    "cross:broken": {
+     "quota": 0,
+     "placed": 0,
+     "candidates": 1
+    }
+   },
+   "fillers": {
+    "court2": 7,
+    "court3": 5,
+    "court4": 0,
+    "court3same": 1,
+    "faced3": 10,
+    "courtBoxClash": 0,
+    "courtReachClash": 0,
+    "court3.lvl3": 1,
+    "court3.lvl2": 2,
+    "court3.lvl0": 2,
+    "tiePairs": 79,
+    "tieOk": 60,
+    "tieDy0": 16,
+    "tieDy1": 28,
+    "tieDy2p": 16,
+    "tieClash": 10,
+    "tieLowWater": 9,
+    "tieOk.tier0": 10,
+    "tieOk.tier1": 14,
+    "tieOk.tier2": 12,
+    "tieOk.tier3": 7,
+    "tieOk.tier4": 3,
+    "tieOk.tier5": 14,
+    "gapPairs": 17,
+    "gapPairsSameY": 1,
+    "diagPairs": 222
+   },
+   "courtsByLevel": {
+    "lvl2": 1
+   }
+  },
+  {
+   "seed": 19,
+   "winning": 19,
+   "tiers": 6,
+   "spawn": "ramp@0,0 tier 1",
+   "counts": {
+    "tiles": 160,
+    "transitions": 9,
+    "eligible": 150,
+    "withExtra": 5,
+    "straight": 19,
+    "turn": 49,
+    "fork": 13,
+    "cross": 2,
+    "ramp": 67,
+    "gate.ok": 17,
+    "gate.rampFoot": 9,
+    "gate.rampTop": 8,
+    "gate.rampEither": 16,
+    "gate.transAdj": 3,
+    "gate.tierEdge": 3,
+    "gate.run>=2": 17,
+    "gate.spawn1-2": 0,
+    "tower.tierTop": 11,
+    "tower.exposed>=1": 14,
+    "tower.exposed>=2": 3,
+    "tower.prom>=1step": 3,
+    "tower.prom>=0": 10,
+    "tower.viewers>=10": 49,
+    "tower.viewers>=20": 48,
+    "tower.viewers>=40": 30,
+    "tower.viewers>=60": 13,
+    "tower.viewersP50": 45,
+    "tower.viewersMax": 93,
+    "tower.edgeOrTop": 21,
+    "extra.straight": 2,
+    "extra.turn": 3,
+    "extra.fork": 0,
+    "kiosk.ok": 13,
+    "kiosk.extraOnClosed": 0,
+    "kiosk.backExposed": 2,
+    "kiosk.backEmpty": 7,
+    "kiosk.edgeStripBusy": 7,
+    "kiosk.transAdj": 6,
+    "plaza.flatRing": 0,
+    "ruin.ramp.lowTier": 19,
+    "ruin.ramp.ok(spawn>=3)": 66,
+    "ruin.ramp.exposed": 13,
+    "ruin.any.lowTraffic": 84,
+    "spawnNbrsEligible": 2,
+    "unmatchedOpenings": 0,
+    "deadEnds": 0,
+    "endTiles": 0,
+    "structPairsAdjacent": 49,
+    "probe.swapped": 53,
+    "probe.share%": 35.3
+   },
+   "probe": {
+    "cross:plaza": {
+     "quota": 1,
+     "placed": 1,
+     "candidates": 2
+    },
+    "straight:gate": {
+     "quota": 7,
+     "placed": 7,
+     "candidates": 17
+    },
+    "fork:kiosk": {
+     "quota": 5,
+     "placed": 5,
+     "candidates": 13
+    },
+    "turn:tower": {
+     "quota": 12,
+     "placed": 10,
+     "candidates": 49
+    },
+    "ramp:broken": {
+     "quota": 20,
+     "placed": 20,
+     "candidates": 66
+    },
+    "fork:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 13
+    },
+    "straight:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 17
+    },
+    "turn:broken": {
+     "quota": 6,
+     "placed": 6,
+     "candidates": 43
+    },
+    "cross:broken": {
+     "quota": 0,
+     "placed": 0,
+     "candidates": 2
+    }
+   },
+   "fillers": {
+    "court2": 19,
+    "court3": 8,
+    "court4": 0,
+    "court3same": 1,
+    "faced3": 12,
+    "courtBoxClash": 0,
+    "courtReachClash": 0,
+    "court3.lvl5": 1,
+    "court3.lvl7": 1,
+    "court3.lvl4": 1,
+    "court3.lvl0": 3,
+    "court3.lvl2": 1,
+    "court3.lvl6": 1,
+    "tiePairs": 64,
+    "tieOk": 39,
+    "tieDy0": 11,
+    "tieDy1": 15,
+    "tieDy2p": 13,
+    "tieClash": 18,
+    "tieLowWater": 7,
+    "tieOk.tier0": 5,
+    "tieOk.tier1": 14,
+    "tieOk.tier2": 6,
+    "tieOk.tier3": 5,
+    "tieOk.tier5": 4,
+    "tieOk.tier4": 5,
+    "gapPairs": 18,
+    "gapPairsSameY": 0,
+    "diagPairs": 184
+   },
+   "courtsByLevel": {
+    "lvl4": 1
+   }
+  },
+  {
+   "seed": 20,
+   "winning": 20,
+   "tiers": 6,
+   "spawn": "turn@0,0 tier 1",
+   "counts": {
+    "tiles": 160,
+    "transitions": 10,
+    "eligible": 149,
+    "withExtra": 8,
+    "straight": 16,
+    "turn": 48,
+    "fork": 14,
+    "cross": 1,
+    "ramp": 70,
+    "gate.ok": 14,
+    "gate.rampFoot": 9,
+    "gate.rampTop": 2,
+    "gate.rampEither": 11,
+    "gate.transAdj": 3,
+    "gate.tierEdge": 3,
+    "gate.run>=2": 11,
+    "gate.spawn1-2": 0,
+    "tower.tierTop": 12,
+    "tower.exposed>=1": 9,
+    "tower.exposed>=2": 4,
+    "tower.prom>=1step": 4,
+    "tower.prom>=0": 16,
+    "tower.viewers>=10": 48,
+    "tower.viewers>=20": 45,
+    "tower.viewers>=40": 33,
+    "tower.viewers>=60": 25,
+    "tower.viewersP50": 61,
+    "tower.viewersMax": 101,
+    "tower.edgeOrTop": 17,
+    "extra.straight": 2,
+    "extra.turn": 6,
+    "extra.fork": 0,
+    "kiosk.ok": 14,
+    "kiosk.extraOnClosed": 0,
+    "kiosk.backExposed": 5,
+    "kiosk.backEmpty": 5,
+    "kiosk.edgeStripBusy": 6,
+    "kiosk.transAdj": 9,
+    "plaza.flatRing": 0,
+    "ruin.ramp.lowTier": 24,
+    "ruin.ramp.ok(spawn>=3)": 69,
+    "ruin.ramp.exposed": 16,
+    "ruin.any.lowTraffic": 77,
+    "spawnNbrsEligible": 2,
+    "unmatchedOpenings": 0,
+    "deadEnds": 0,
+    "endTiles": 0,
+    "structPairsAdjacent": 40,
+    "probe.swapped": 53,
+    "probe.share%": 35.6
+   },
+   "probe": {
+    "cross:plaza": {
+     "quota": 1,
+     "placed": 1,
+     "candidates": 1
+    },
+    "straight:gate": {
+     "quota": 6,
+     "placed": 6,
+     "candidates": 14
+    },
+    "fork:kiosk": {
+     "quota": 6,
+     "placed": 6,
+     "candidates": 14
+    },
+    "turn:tower": {
+     "quota": 12,
+     "placed": 9,
+     "candidates": 48
+    },
+    "ramp:broken": {
+     "quota": 21,
+     "placed": 21,
+     "candidates": 69
+    },
+    "fork:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 14
+    },
+    "straight:broken": {
+     "quota": 2,
+     "placed": 2,
+     "candidates": 14
+    },
+    "turn:broken": {
+     "quota": 6,
+     "placed": 6,
+     "candidates": 40
+    },
+    "cross:broken": {
+     "quota": 0,
+     "placed": 0,
+     "candidates": 1
+    }
+   },
+   "fillers": {
+    "court2": 25,
+    "court3": 5,
+    "court4": 0,
+    "court3same": 0,
+    "faced3": 19,
+    "courtBoxClash": 0,
+    "courtReachClash": 0,
+    "court3.lvl4": 1,
+    "court3.lvl0": 1,
+    "court3.lvl2": 1,
+    "court3.lvl5": 1,
+    "court3.lvl1": 1,
+    "tiePairs": 52,
+    "tieOk": 37,
+    "tieDy0": 7,
+    "tieDy1": 14,
+    "tieDy2p": 16,
+    "tieClash": 3,
+    "tieLowWater": 12,
+    "tieOk.tier0": 10,
+    "tieOk.tier1": 13,
+    "tieOk.tier3": 3,
+    "tieOk.tier4": 8,
+    "tieOk.tier5": 3,
+    "gapPairs": 25,
+    "gapPairsSameY": 0,
+    "diagPairs": 176
+   },
+   "courtsByLevel": {}
+  }
+ ]
+}

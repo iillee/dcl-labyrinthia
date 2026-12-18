@@ -1,0 +1,224 @@
+/**
+ * daily.ts — daily prize puzzle (Luke, Dec 17): one shared daily maze for everyone, personal orbs / water, fastest time wins.
+ *
+ * - Daily seed: derived from the UTC date (YYYYMMDD) with a fixed integer hash, so every client computes the same start
+ *   seed. The generator's retry loops (generateWithRetry: startSeed, +1, ...; peak retry: winning + 1) are deterministic,
+ *   so every client lands on the same final (winning) seed and therefore the same maze, orbs, bowls, win gate and lilypads.
+ * - Run timer: armed when the level is built and the player has been put on the spawn tile; starts on the first real
+ *   movement after that; stops when the player enters the win gate (winGate.ts); resets on Retry Daily.
+ * - Best time: kept in memory for this session only (SDK7 scenes have no localStorage), per UTC date.
+ * - onDailyFinish(): single hook for a future server-side leaderboard (no networking here).
+ * Client-only module.
+ */
+import { engine, Transform, inputSystem, InputAction } from '@dcl/sdk/ecs'
+import { CONFIG } from '../config'
+import { info } from './state'
+import { getPlayer } from '@dcl/sdk/players'
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+export interface DailyDate { key: string; ymd: number; label: string }
+
+/** UTC calendar date (optionally CONFIG.daily.overrideDate = 'YYYY-MM-DD' for testing). */
+export function getDailyDate(now: Date = new Date()): DailyDate {
+  const ov = (CONFIG.daily.overrideDate || '').trim()
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ov)
+  let y: number, mo: number, d: number
+  if (m) { y = +m[1]; mo = +m[2]; d = +m[3] }
+  else { y = now.getUTCFullYear(); mo = now.getUTCMonth() + 1; d = now.getUTCDate() }
+  const pad = (n: number) => (n < 10 ? '0' : '') + n
+  return { key: y + '-' + pad(mo) + '-' + pad(d), ymd: y * 10000 + mo * 100 + d, label: MONTHS[mo - 1] + ' ' + d }
+}
+
+/** Fixed 32-bit hash (murmur3 finalizer) of the YYYYMMDD number -> start seed in 1..999999. */
+export function dailySeedFor(ymd: number): number {
+  let h = ymd >>> 0
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0
+  h = (h ^ (h >>> 16)) >>> 0
+  return (h % 999999) + 1
+}
+
+/** Daily mode: daily enabled and not free play. */
+export function isDailyMode(): boolean { return CONFIG.daily.enabled && !CONFIG.daily.freePlay }
+
+let currentDate: DailyDate = getDailyDate()
+/** The daily start seed for the current daily date (overrideSeed wins when > 0). */
+export function getDailySeed(): number {
+  currentDate = getDailyDate()
+  return CONFIG.daily.overrideSeed > 0 ? Math.floor(CONFIG.daily.overrideSeed) : dailySeedFor(currentDate.ymd)
+}
+export function getDailyDateInfo(): DailyDate { return currentDate }
+
+// ─── Retry Daily ─────────────────────────────────────────────────────────────
+let restartNonce = 0
+export function getRestartNonce(): number { return restartNonce }
+/** Restart today's daily: same seed, fresh level (orbs, water Stage 0), respawn, timer reset. Local to this client. */
+export function retryDaily(): void {
+  restartNonce++
+  resetRunTimer()
+  console.log('[Daily] retry daily ' + currentDate.key)
+}
+
+// ─── Run timer ───────────────────────────────────────────────────────────────
+type TimerState = 'idle' | 'armed' | 'running' | 'finished'
+let tState: TimerState = 'idle'
+let startMs = 0
+let finalMs = 0
+let spawnPos: { x: number; y: number; z: number } | null = null
+let bestDateKey = ''
+let bestMs: number | null = null
+let lastRunNewBest = false
+let lastRunMs: number | null = null
+
+function resetRunTimer(): void {
+  tState = 'idle'
+  startMs = 0
+  finalMs = 0
+  spawnPos = null
+  lastRunNewBest = false
+  lastRunMs = null
+}
+
+/** session.ts: level built; wait until the spawn teleport has happened and the player is on the spawn tile. */
+export function onLevelBuilt(): void {
+  tState = 'idle'
+  startMs = 0
+  finalMs = 0
+  spawnPos = null
+  lastRunNewBest = false
+  lastRunMs = null
+  pendingArm = true
+}
+let pendingArm = false
+
+/** session.ts: the player was just moved to the spawn tile. */
+export function onSpawnTeleport(pos: { x: number; y: number; z: number }): void {
+  if (!pendingArm) return
+  pendingArm = false
+  spawnPos = { x: pos.x, y: pos.y, z: pos.z }
+  tState = 'armed'
+}
+
+const MOVE_KEYS = [InputAction.IA_FORWARD, InputAction.IA_BACKWARD, InputAction.IA_LEFT, InputAction.IA_RIGHT]
+
+function timerSystem(): void {
+  if (tState !== 'armed' || spawnPos === null) return
+  if (info.status !== 'built') return
+  const t = Transform.getOrNull(engine.PlayerEntity)
+  if (!t) return
+  const dx = t.position.x - spawnPos.x, dz = t.position.z - spawnPos.z
+  const moved = Math.hypot(dx, dz) > 0.6
+  const pressed = MOVE_KEYS.some(k => inputSystem.isPressed(k))
+  // Start once the player has actually left the spawn spot, or presses a move key while standing on it.
+  if (moved || pressed) {
+    tState = 'running'
+    startMs = Date.now()
+    console.log('[Daily] timer started (' + (moved ? 'left spawn' : 'move key') + ')')
+  }
+}
+
+export function getRunElapsedMs(): number {
+  if (tState === 'running') return Date.now() - startMs
+  if (tState === 'finished') return finalMs
+  return 0
+}
+export function getTimerState(): TimerState { return tState }
+
+/** winGate.ts: the player entered the win gate. Stops the timer and records the finish. */
+export function onWinGateEntered(): void {
+  if (tState === 'finished') return
+  // If the player somehow reached the gate without the timer starting, count from 0 rather than leaving it open.
+  finalMs = tState === 'running' ? Date.now() - startMs : 0
+  tState = 'finished'
+  lastRunMs = finalMs
+  const dateKey = currentDate.key
+  if (bestDateKey !== dateKey) { bestDateKey = dateKey; bestMs = null }
+  lastRunNewBest = bestMs === null || finalMs < bestMs
+  if (lastRunNewBest) bestMs = finalMs
+  const seed = info.winningSeed || info.requestedSeed
+  console.log('[Daily] finished ' + dateKey + ' seed ' + seed + ' in ' + formatTime(finalMs) + (lastRunNewBest ? ' (new best)' : ''))
+  onDailyFinish({ dateKey, seed, timeMs: finalMs })
+  recordLocalDailyTime({ dateKey, seed, timeMs: finalMs })
+}
+
+export interface DailyFinish { dateKey: string; seed: number; timeMs: number }
+/**
+ * Server-ready hook: called once per finished daily run with the UTC date key, the final (winning) seed and the run time.
+ * Later a server submission / leaderboard write goes here. Local only for now.
+ */
+export function onDailyFinish(result: DailyFinish): void {
+  console.log('[Daily] onDailyFinish ' + JSON.stringify(result))
+}
+
+export function getLastRunMs(): number | null { return lastRunMs }
+export function wasLastRunNewBest(): boolean { return lastRunNewBest }
+export function getBestMs(): number | null { return bestDateKey === currentDate.key ? bestMs : null }
+
+/** ms -> M:SS.cc */
+export function formatTime(ms: number): string {
+  const cs = Math.floor(ms / 10)
+  const m = Math.floor(cs / 6000)
+  const s = Math.floor((cs % 6000) / 100)
+  const c = cs % 100
+  return m + ':' + (s < 10 ? '0' : '') + s + '.' + (c < 10 ? '0' : '') + c
+}
+
+let started = false
+export function setupDaily(): void {
+  if (started) return
+  started = true
+  currentDate = getDailyDate()
+  engine.addSystem(timerSystem, 6, 'daily-timer')
+}
+
+// ─── Daily leaderboard (Luke, Dec 17) ────────────────────────────────────────
+export interface DailyLeaderboardEntry {
+  name: string
+  timeMs: number
+  /** Wallet / user id, when the server board provides it. */
+  address?: string
+  /** This client's own player (name shown in gold, as on Cryocene's board). */
+  isLocal?: boolean
+}
+let lbDateKey = ""
+let lbLocalBestMs: number | null = null
+let lbServer: { dateKey: string; entries: DailyLeaderboardEntry[] } | null = null
+let lbOpen = false
+
+function localPlayerName(): string {
+  try {
+    const n = getPlayer()?.name
+    return n && n.trim() ? n.trim() : 'You'
+  } catch { return 'You' }
+}
+
+/** Called from onDailyFinish: keep this player's best finished time for the UTC date. */
+function recordLocalDailyTime(result: DailyFinish): void {
+  if (lbDateKey !== result.dateKey) { lbDateKey = result.dateKey; lbLocalBestMs = null }
+  if (lbLocalBestMs === null || result.timeMs < lbLocalBestMs) lbLocalBestMs = result.timeMs
+}
+
+/**
+ * Server hook: replace the board with the authoritative daily leaderboard for a UTC date key (default: today).
+ * Pass null to drop the server board and fall back to this player's own recorded time.
+ */
+export function setDailyLeaderboardEntries(entries: DailyLeaderboardEntry[] | null, dateKey: string = getDailyDate().key): void {
+  lbServer = entries ? { dateKey, entries: entries.map(e => ({ ...e })) } : null
+}
+
+/** Today's board, fastest first. Only real recorded times: never placeholder players. */
+export function getDailyLeaderboardEntries(): DailyLeaderboardEntry[] {
+  const today = getDailyDate().key
+  let rows: DailyLeaderboardEntry[] = []
+  if (lbServer && lbServer.dateKey === today) {
+    rows = lbServer.entries.map(e => ({ ...e }))
+  } else if (lbLocalBestMs !== null && lbDateKey === today) {
+    rows = [{ name: localPlayerName(), timeMs: lbLocalBestMs, isLocal: true }]
+  }
+  return rows.sort((a, b) => a.timeMs - b.timeMs)
+}
+
+export function isDailyLeaderboardOpen(): boolean { return lbOpen }
+export function closeDailyLeaderboard(): void { lbOpen = false }
+export function toggleDailyLeaderboard(): void { lbOpen = !lbOpen }

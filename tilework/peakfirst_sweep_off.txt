@@ -1,0 +1,62 @@
+﻿seed 1 FAIL tiers 6 181ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s0,3 L6 false | spawn L7 false | key L5 false cands 27
+seed 2 FAIL tiers 6 150ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s2,3 L6 false | spawn L7 false | key L5 false cands 34
+seed 3 FAIL tiers 6 1010ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s0,2 L6 false | spawn L7 false | key L6 false cands 22
+seed 4 FAIL tiers 6 287ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink m4,-1 L6 false | spawn L7 false | key L7 false cands 36
+seed 5 FAIL tiers 6 112ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s6,6 L6 relaxed:minQuality 0.6 dropped false | spawn L7 false | key L7 false cands 21
+seed 6 FAIL tiers 6 45ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s0,1 L6 false | spawn L7 false | key L7 false cands 18
+seed 7 FAIL tiers 6 116ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s3,6 L5 relaxed:band widened by 1 deck level, minSides 2 false | spawn L7 false | key L5 false cands 13
+seed 8 FAIL tiers 6 541ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s5,-2 L6 relaxed:minQuality dropped, minSides 3→2 false | spawn L7 false | key L7 false cands 24
+seed 9 FAIL tiers 6 188ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink m5,6 L6 false | spawn L7 false | key L6 false cands 36
+seed 10 FAIL tiers 6 223ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink m-2,2 L7 relaxed:minQuality dropped, minSides 3→2 false | spawn L7 false | key L5 false cands 29
+seed 11 FAIL tiers 6 390ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s5,-1 L5 relaxed:band widened by 1 deck level, minSides 2 false | spawn L7 false | key L5 false cands 31
+seed 12 FAIL tiers 6 149ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s6,-2 L5 relaxed:band widened by 1 deck level, minSides 2 false | spawn L7 false | key L5 false cands 21
+seed 13 FAIL tiers 6 157ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s5,6 L5 relaxed:band widened by 1 deck level, minSides 2 false | spawn L7 false | key L5 false cands 30
+seed 14 FAIL tiers 6 200ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s5,-1 L4 relaxed:band widened by 2 deck levels, minSides 2 false | spawn L7 false | key L5 false cands 28
+seed 15 FAIL tiers 6 198ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s2,3 L5 relaxed:band widened by 1 deck level, minSides 2 false | spawn L7 false | key L5 false cands 30
+seed 16 FAIL tiers 6 45ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s6,5 L5 relaxed:band widened by 1 deck level, minSides 2 false | spawn L6 false | key L5 false cands 13
+seed 17 FAIL tiers 6 607ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink m-1,2 L7 false | spawn L7 false | key L7 false cands 27
+seed 18 FAIL tiers 6 331ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s3,4 L6 relaxed:minQuality dropped, minSides 3→2 false | spawn L7 false | key L5 false cands 25
+seed 19 FAIL tiers 6 246ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink m7,7 L6 relaxed:minQuality 0.6 dropped false | spawn L7 false | key L6 false cands 33
+seed 20 FAIL tiers 6 534ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink m-2,3 L4 relaxed:band widened by 2 deck levels, minSides 2 false | spawn L6 false | key L5 false cands 18
+seed 21 FAIL tiers 6 616ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink m-1,4 L4 relaxed:band widened by 2 deck levels, minSides 2 false | spawn L7 false | key L6 false cands 28
+seed 22 FAIL tiers 6 491ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s6,0 L2 relaxed:no void in the band even widened: nearest by height, L2 false | spawn L7 false | key L6 false cands 23
+seed 23 FAIL tiers 6 101ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s3,-2 L5 relaxed:band widened by 1 deck level, minSides 2 false | spawn L7 false | key L6 false cands 18
+seed 24 FAIL tiers 6 73ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s0,1 L6 false | spawn L7 false | key L6 false cands 51
+seed 25 FAIL tiers 6 734ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink m7,6 L6 relaxed:minQuality 0.6 dropped false | spawn L7 false | key L6 false cands 31
+seed 26 FAIL tiers 6 471ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s5,-2 L6 relaxed:minQuality 0.6 dropped false | spawn L7 false | key L6 false cands 18
+seed 27 FAIL tiers 6 54ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s6,-2 L6 false | spawn L7 false | key L6 false cands 38
+seed 28 FAIL tiers 6 414ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s6,0 L6 relaxed:minQuality 0.6 dropped false | spawn L7 false | key L6 false cands 34
+seed 29 FAIL tiers 6 1435ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink m-2,2 L6 false | spawn L7 false | key L5 false cands 19
+seed 30 FAIL tiers 6 137ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink m-1,-1 L6 false | spawn L7 false | key L6 false cands 36
+seed 31 FAIL tiers 6 486ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s6,-2 L7 false | spawn L7 false | key L5 false cands 21
+seed 32 FAIL tiers 6 82ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink m2,6 L6 relaxed:minQuality 0.6 dropped false | spawn L7 false | key L6 false cands 26
+seed 33 FAIL tiers 6 64ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink m7,7 L5 relaxed:band widened by 1 deck level, minSides 2 false | spawn L7 false | key L5 false cands 41
+seed 34 FAIL tiers 6 449ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s-1,-1 L5 relaxed:band widened by 1 deck level, minSides 2 false | spawn L6 false | key L6 false cands 20
+seed 35 FAIL tiers 6 669ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink m1,-2 L6 false | spawn L7 false | key L6 false cands 30
+seed 36 FAIL tiers 6 145ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink m6,-1 L5 relaxed:band widened by 1 deck level, minSides 2 false | spawn L7 false | key L5 false cands 14
+seed 37 FAIL tiers 6 228ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s4,4 L6 relaxed:minQuality dropped, minSides 3→2 false | spawn L7 false | key L5 false cands 14
+seed 38 FAIL tiers 6 384ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s6,3 L6 false | spawn L7 false | key L5 false cands 31
+seed 39 FAIL tiers 6 130ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink m-2,0 L3 relaxed:band widened by 3 deck levels, minSides 2 false | spawn L7 false | key L7 false cands 22
+seed 40 FAIL tiers 6 426ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s-2,2 L6 false | spawn L7 false | key L7 false cands 25
+seed 41 FAIL tiers 6 80ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s4,-1 L6 false | spawn L7 false | key L6 false cands 22
+seed 42 FAIL tiers 6 116ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink m7,-2 L5 relaxed:band widened by 1 deck level, minSides 2 false | spawn L7 false | key L5 false cands 24
+seed 43 FAIL tiers 6 143ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink m3,6 L7 false | spawn L7 false | key L6 false cands 31
+seed 44 FAIL tiers 6 230ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink m3,-1 L4 relaxed:band widened by 2 deck levels, minSides 2 false | spawn L7 false | key L5 false cands 18
+seed 45 FAIL tiers 6 768ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink m-2,3 L6 relaxed:minQuality dropped, minSides 3→2 false | spawn L7 false | key L5 false cands 21
+seed 46 FAIL tiers 6 22ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink m2,-1 L7 relaxed:minQuality dropped, minSides 3→2 false | spawn L7 false | key L5 false cands 38
+seed 47 FAIL tiers 6 164ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s4,-2 L7 relaxed:minQuality dropped, minSides 3→2 false | spawn L7 false | key L7 false cands 22
+seed 48 FAIL tiers 6 125ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s1,0 L5 relaxed:band widened by 1 deck level, minSides 2 false | spawn L7 false | key L5 false cands 26
+seed 49 FAIL tiers 6 171ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink m-2,0 L6 false | spawn L7 false | key L6 false cands 10
+seed 50 FAIL tiers 6 610ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s2,0 L6 false | spawn L7 false | key L6 false cands 22
+seed 51 FAIL tiers 6 282ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s-1,1 L6 false | spawn L7 false | key L7 false cands 31
+seed 52 FAIL tiers 6 425ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s-1,-1 L5 relaxed:band widened by 1 deck level, minSides 2 false | spawn L7 false | key L5 false cands 15
+seed 53 FAIL tiers 6 126ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink m-2,-2 L6 false | spawn L7 false | key L5 false cands 26
+seed 54 FAIL tiers 6 1099ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink m7,5 L5 relaxed:band widened by 1 deck level, minSides 2 false | spawn L7 false | key L6 false cands 12
+seed 55 FAIL tiers 6 641ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s-2,1 L6 false | spawn L7 false | key L6 false cands 23
+seed 56 FAIL tiers 6 122ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s1,5 L5 relaxed:band widened by 1 deck level, minSides 2 false | spawn L7 false | key L6 false cands 17
+seed 57 FAIL tiers 6 408ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s-1,4 L7 false | spawn L7 false | key L7 false cands 40
+seed 58 FAIL tiers 6 839ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink m-1,2 L6 false | spawn L7 false | key L6 false cands 29
+seed 59 FAIL tiers 6 65ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s5,1 L7 false | spawn L7 false | key L7 false cands 36
+seed 60 FAIL tiers 6 341ms | peak undefined | top L7 water 108.65 | L1 comps 0 | down false/false | pink s-2,5 L6 relaxed:minQuality 0.6 dropped false | spawn L7 false | key L7 false cands 21
+COUNTS {"l1allPeak":60,"keyNotInPink":60} of 60
+tiers ms median 228 max 1435 | main gen ms median 180 max 276

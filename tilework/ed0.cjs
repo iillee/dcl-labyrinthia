@@ -1,0 +1,1 @@
+const fs=require('fs');const f='C:/Users/luke/AppData/Roaming/creator-hub/Scenes/dcl-labyrinthia/src/config.ts';let s=fs.readFileSync(f,'utf8');const n=s.split('extraDrop: 2.2,').length-1;if(n!==1)throw new Error('count '+n);s=s.replace('extraDrop: 2.2,','extraDrop: 0,');fs.writeFileSync(f,s);console.log('set 0');

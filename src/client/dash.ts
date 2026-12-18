@@ -20,6 +20,7 @@ import { triggerEmote } from '~system/RestrictedActions'
 import { CONFIG } from '../config'
 import { dashState, registerDash } from './abilityState'
 import { playDashSfx, playRecoveryClick } from './audio'
+import { isCarryingKey } from '../level/keyOrb'
 
 const D = CONFIG.abilities.dash
 const TINT = { r: 0.55, g: 0.85, b: 1.0 } // no teams here: a cool blue-white
@@ -138,7 +139,8 @@ function triggerDash(): void {
   const t = Transform.getOrNull(engine.PlayerEntity)
   if (!t) return
   playDashSfx()
-  if (D.emote) triggerEmote({ predefinedEmote: 'punch', mask: AvatarMask.AM_UPPER_BODY }).catch(err => console.log('[Dash] emote failed:', err))
+  // Carrying the key orb: dash still moves, but no punch emote so the carry emote keeps playing (Luke, Dec 17).
+  if (D.emote && !isCarryingKey()) triggerEmote({ predefinedEmote: 'punch', mask: AvatarMask.AM_UPPER_BODY }).catch(err => console.log('[Dash] emote failed:', err))
   const f = Vector3.rotate(Vector3.Forward(), t.rotation)
   const fl = Math.hypot(f.x, f.z)
   dir = fl > 1e-3 ? { x: f.x / fl, z: f.z / fl } : { x: 0, z: 1 }
@@ -161,14 +163,14 @@ function triggerDash(): void {
 }
 
 function endActive(): void {
-  // Brake: cancel what's left of the start impulse (only the extra speed above the run speed at the press).
-  const peakExtra = peakSpeed - baseSpeed
-  const frac = peakExtra > 0.5 ? Math.max(0, Math.min(1, (curSpeed - baseSpeed) / peakExtra)) : 1
-  const b = D.impulse * D.brake * frac
-  if (b > 0.01) safePhysics('dash brake', () => Physics.applyImpulseToPlayer(Vector3.create(-dir.x * b, 0, -dir.z * b)))
+  // No brake impulse at the end: the backward brake (from the Pixelwars lunge) stopped the avatar dead and sometimes
+  // pushed it back. The dash now hands its remaining forward momentum to normal movement, which slows it naturally.
   playRecoveryClick()
   state = 'recovery'; stateLeft = D.recoveryS
 }
+
+/** Ground probe result, shared with the roll. */
+export function isPlayerGrounded(): boolean { return grounded }
 
 export function initDash(): void {
   stickEnt = engine.addEntity()

@@ -28,7 +28,8 @@
  * Deterministic from the level seed.
  */
 import { CONFIG } from '../config'
-import { Placed, GRID_W, GRID_H, STEP, MIN_Y, baseTeamOfTile } from './generator'
+import { stampPeak } from './peakStamp'
+import { Placed, GRID_W, GRID_H, STEP, MIN_Y, baseTeamOfTile, CELL, MAZE_ORIGIN } from './generator'
 import { Dir, S, DX, DZ, OPP, ALL_DIRS, TileType, openingsAt, highDirAt, rotDir } from './tiles'
 
 export const SHIFT_MODELS = {
@@ -46,6 +47,8 @@ export interface ShiftStats {
   shifted: number; ramps: number; under: number
   transA: number; transAMirror: number; transB: number
   loopsTried: number; expansions: number
+  /** Peak-first Layer 1 (CONFIG.peakFirst). */
+  peak?: PeakInfo
 }
 export interface ShiftResult { tiles: Placed[]; main: Placed[]; stats: ShiftStats }
 
@@ -90,11 +93,45 @@ const addE = (m: Map<string, Entry[]>, k: string, e: Entry) => { const l = m.get
 /** Loop search anchor: start cell + height; never open side `forbid`; optional first exit; cell 2 flat; a main cell to keep free. */
 interface Anchor { a: number; b: number; h: number; forbid?: Dir; d0?: Dir; secondFlat?: boolean; avoid?: string }
 
+/**
+ * Dense peak (CONFIG.peak): upper tiers are held inside a shrinking footprint around one centre, so they pile up into
+ * one mass instead of spreading out. The centre is the centre of mass of the tier-0 base network (deterministic per seed).
+ */
+let peakC: { x: number; z: number } | null = null
+let peakR = Infinity
+/** Centre chosen once per stack, at the first capped tier, and reused by the later capped tiers. */
+let fixedPeakC: { x: number; z: number } | null = null
+const cellCentre = (l: Lat, a: number, b: number) => ({ x: (a + 0.5) * CELL + MAZE_ORIGIN + (l === 's' ? CELL / 2 : 0), z: (b + 0.5) * CELL + MAZE_ORIGIN + (l === 's' ? CELL / 2 : 0) })
+const inPeak = (l: Lat, a: number, b: number, slack = 0) => {
+  if (!peakC || peakR === Infinity) return true
+  const c = cellCentre(l, a, b)
+  return Math.hypot(c.x - peakC.x, c.z - peakC.z) <= peakR + slack
+}
+
+/** Centre of the densest cluster of the higher tiles built so far (tiles within 1 level of the highest deck so far);
+ *  falls back to the centre of mass of everything built so far. Deterministic. */
+function denseCentre(all: Placed[]): { x: number; z: number } {
+  const lvl = (p: Placed) => Math.round((p.y - MIN_Y) / STEP) + (p.type === 'ramp' && !p.kind ? 1 : 0)
+  const hi = Math.max(...all.map(lvl))
+  let pool = all.filter(p => lvl(p) >= hi - 1)
+  if (!pool.length) pool = all
+  const cs = pool.map(p => cellCentre(p.lat ? 's' : 'm', p.x, p.z))
+  let best = 0, bestN = -1
+  for (let i = 0; i < cs.length; i++) {
+    let n = 0
+    for (const c of cs) if (Math.hypot(c.x - cs[i].x, c.z - cs[i].z) <= 1.6 * CELL) n++
+    if (n > bestN) { bestN = n; best = i }
+  }
+  // average of the cluster around the densest tile
+  const near = cs.filter(c => Math.hypot(c.x - cs[best].x, c.z - cs[best].z) <= 1.6 * CELL)
+  return { x: near.reduce((s, c) => s + c.x, 0) / near.length, z: near.reduce((s, c) => s + c.z, 0) / near.length }
+}
+
 function* findLoop(l: Lat, occ: Set<string>, arms: Map<string, Entry[]>, lv: number[], rnd: () => number, budget: { n: number }, minUnder: number, needTop: boolean, anchor: Anchor): Generator<void, LoopCell[] | null, void> {
   const C = CONFIG.shift
   const [x0, x1, z0, z1] = BOUNDS[l]
   void x0; void x1; void z0; void z1
-  const free = (a: number, b: number) => inB(l, a, b) && !occ.has(l + ':' + a + ',' + b) && anchor.avoid !== a + ',' + b
+  const free = (a: number, b: number) => inB(l, a, b) && !occ.has(l + ':' + a + ',' + b) && anchor.avoid !== a + ',' + b && inPeak(l, a, b)
   const clash = (k: string, y: number) => has(arms, k, y)
   const a0 = anchor.a, b0 = anchor.b, e0 = anchor.h
   const dirs = ALL_DIRS.filter(d => d !== anchor.forbid)
@@ -161,6 +198,132 @@ function* findLoop(l: Lat, occ: Set<string>, arms: Map<string, Entry[]>, lv: num
   return found
 }
 
+
+// ─── Peak-first Layer 1 (CONFIG.peakFirst, Luke Dec 17) ───────────────
+// A small Layer 1 ABOVE the stack: two 2×2 rings of flat tiles (the upper deck L(top+2), the lower L(top+1)) joined by a ramp,
+// and a ramp down to a landing at the stack's top level. Planned before the tiers grow (its main cells and the shifted cells
+// at both ring centres are reserved, so no pier ever stands in a ring hole and no Layer 2 tile shares a column with it), then
+// joined down to a Layer 2 main tile by a shortest walkway of new tiles (connectPeak). Lives in the ring cells on one side.
+export interface PeakInfo { ok: boolean; note: string; side: number; mirror: boolean; off: number; tiles: number; connectLen: number; connectLevel: number }
+interface PeakPlan { tiles: Placed[]; landing: Placed; landIn: Dir; exits: Dir[]; reserveS: string[]; side: number; mirror: boolean; off: number }
+/** Layer 1 rows sit this many cells outside the tier bounds; the walkway down may use cells up to here. */
+const PEAK_OUT = 2
+const inExt = (a: number, b: number) => a >= BOUNDS.m[0] - PEAK_OUT && a <= BOUNDS.m[1] + PEAK_OUT && b >= BOUNDS.m[2] - PEAK_OUT && b <= BOUNDS.m[3] + PEAK_OUT
+const dirTo = (dx: number, dz: number): Dir => ALL_DIRS.find(d => DX[d] === dx && DZ[d] === dz)!
+
+function planPeak(seed: number, k: number, maxIdx: number): PeakPlan {
+  const rnd = rng(seed * 4099 + 31 + k * 7)
+  const side = Math.floor(rnd() * 4), mirror = rnd() < 0.5
+  const [mx0, mx1, mz0, mz1] = BOUNDS.m
+  const lo0 = side < 2 ? mz0 : mx0, hi0 = side < 2 ? mz1 : mx1
+  const off = lo0 + Math.floor(rnd() * Math.max(1, hi0 - lo0 + 1 - 6))
+  // u runs along the side (0..6), w inward from the outer ring row (0 outer, 1 inner, 2 = first cell toward the grid)
+  const cellOf = (u: number, w: number): [number, number] => {
+    const uu = mirror ? 6 - u : u
+    const ww = w - PEAK_OUT
+    return side === 0 ? [mx0 + ww, off + uu] : side === 1 ? [mx1 - ww, off + uu] : side === 2 ? [off + uu, mz0 + ww] : [off + uu, mz1 - ww]
+  }
+  const land = maxIdx, lo = maxIdx + 1, hi = maxIdx + 2
+  const T: Record<string, [number, number, number]> = {
+    B00: [0, 0, hi], B01: [0, 1, hi], B10: [1, 0, hi], B11: [1, 1, hi], RU: [2, 1, lo],
+    A30: [3, 0, lo], A31: [3, 1, lo], A40: [4, 0, lo], A41: [4, 1, lo], RD: [5, 1, land], LD: [6, 1, land],
+  }
+  const links: Array<[string, string, number]> = [
+    ['B00', 'B01', hi], ['B00', 'B10', hi], ['B01', 'B11', hi], ['B10', 'B11', hi], ['B11', 'RU', hi], ['RU', 'A31', lo],
+    ['A30', 'A31', lo], ['A30', 'A40', lo], ['A31', 'A41', lo], ['A40', 'A41', lo], ['A41', 'RD', lo], ['RD', 'LD', land],
+  ]
+  const open = new Map<string, Map<Dir, number>>()
+  for (const key in T) open.set(key, new Map())
+  for (const [a, b, h] of links) {
+    const [ax, az] = cellOf(T[a][0], T[a][1]), [bx, bz] = cellOf(T[b][0], T[b][1])
+    open.get(a)!.set(dirTo(bx - ax, bz - az), h); open.get(b)!.set(dirTo(ax - bx, az - bz), h)
+  }
+  const tiles: Placed[] = []
+  let landing: Placed | null = null, landIn: Dir = 0 as Dir
+  for (const key in T) {
+    const [u, w, lv] = T[key]; const [x, z] = cellOf(u, w); const o = open.get(key)!
+    const p: Placed = { type: 'straight', r: 0, x, z, y: level(lv), order: 0, tier: CONFIG.levels.count, peak: 1 }
+    if (key === 'RU' || key === 'RD') {
+      const ds = [...o.keys()]
+      p.type = 'ramp'; p.r = o.get(ds[0])! > o.get(ds[1])! ? ds[0] : ds[1]; p.y = level(Math.min(...o.values()))
+    } else if (key === 'LD') { landing = p; landIn = [...o.keys()][0] }
+    else { const tf = tileFor(new Set(o.keys()))!; p.type = tf.t; p.r = tf.r }
+    tiles.push(p)
+  }
+  const L = landing!
+  const exits: Dir[] = []
+  for (const [u, w] of [[6, 2], [7, 1]]) { const [x, z] = cellOf(u, w); if (inExt(x, z)) exits.push(dirTo(x - L.x, z - L.z)) }
+  const reserveS = [['A30', 'A31', 'A40', 'A41'], ['B00', 'B01', 'B10', 'B11']].map(g => {
+    const cs = g.map(n => cellOf(T[n][0], T[n][1]))
+    return Math.min(...cs.map(c => c[0])) + ',' + Math.min(...cs.map(c => c[1]))
+  })
+  return { tiles, landing: L, landIn, exits, reserveS, side, mirror, off }
+}
+
+interface PeakConn { path: Placed[]; exit: Dir; target: Placed; targetOpen: Set<Dir>; level: number }
+/** Shortest walkway of new main tiles (flat, or straight ramps) from the landing to a flat Layer 2 main tile that can take
+ *  one more opening, through free main cells, never sharing a crossing-point height with another arm. */
+function connectPeak(plan: PeakPlan, all: Placed[], occ: Set<string>, arms: Map<string, Entry[]>): PeakConn | null {
+  const PF = CONFIG.peakFirst
+  const lvOf = (y: number) => Math.round((y - MIN_Y) / STEP)
+  const exMain = new Map<string, Placed>()
+  for (const p of all) if (!p.lat && !p.kind) exMain.set(p.x + ',' + p.z, p)
+  const L = plan.landing, land = lvOf(L.y)
+  const own = new Set(plan.tiles.map(p => p.x + ',' + p.z))
+  type Node = { a: number; b: number; din: Dir; ein: number; prev: Node | null; len: number; exit: Dir }
+  const q: Node[] = []
+  const seen = new Set<string>()
+  for (const e of plan.exits) {
+    if (has(arms, mainEdge(L.x, L.z, e), L.y, ['s', 'x'])) continue
+    q.push({ a: L.x + DX[e], b: L.z + DZ[e], din: OPP[e] as Dir, ein: land, prev: null, len: 1, exit: e })
+  }
+  const onPath = (n: Node, a: number, b: number) => { for (let c: Node | null = n; c; c = c.prev) if (c.a === a && c.b === b) return true; return false }
+  let best: { n: Node; T: Placed; open: Set<Dir> } | null = null
+  for (let qi = 0; qi < q.length; qi++) {
+    const n = q[qi]
+    if (best && n.len > best.n.len) break
+    const key = n.a + ',' + n.b
+    const T = exMain.get(key)
+    if (T) {
+      if (T.peak || T.type === 'ramp' || lvOf(T.y) !== n.ein || baseTeamOfTile(T.x, T.z, T.y) !== 0) continue
+      const o = openingsAt(T.type, T.r)
+      if (o.has(n.din) || (T.extra ?? []).includes(n.din)) continue
+      const open = new Set(o); open.add(n.din)
+      if (!tileFor(open)) continue
+      if (!best || n.ein > best.n.ein) best = { n, T, open }
+      continue
+    }
+    if (!inExt(n.a, n.b) || occ.has('m:' + key) || own.has(key) || n.len > PF.maxConnect) continue
+    for (const dout of ALL_DIRS) {
+      if (dout === n.din) continue
+      for (const dy of dout === OPP[n.din] ? [0, -1, 1] : [0]) {
+        const eout = n.ein + dy
+        if (eout < PF.minConnectLevel || eout > land) continue
+        const na = n.a + DX[dout], nb = n.b + DZ[dout]
+        if (own.has(na + ',' + nb) || onPath(n, na, nb)) continue
+        if (has(arms, mainEdge(n.a, n.b, dout), level(eout))) continue
+        const sk = na + ',' + nb + ',' + dout + ',' + eout
+        if (seen.has(sk)) continue
+        seen.add(sk)
+        q.push({ a: na, b: nb, din: OPP[dout] as Dir, ein: eout, prev: n, len: n.len + 1, exit: n.exit })
+      }
+    }
+  }
+  if (!best) return null
+  const chain: Node[] = []
+  for (let c = best.n.prev; c; c = c.prev) chain.unshift(c)
+  const path: Placed[] = []
+  chain.forEach((c, i) => {
+    const nx = i + 1 < chain.length ? chain[i + 1] : best!.n
+    const dout = OPP[nx.din] as Dir, ein = c.ein, eout = nx.ein
+    const p: Placed = { type: 'straight', r: 0, x: c.a, z: c.b, y: level(Math.min(ein, eout)), order: 0, tier: CONFIG.levels.count, peak: 1 }
+    if (ein === eout) { const tf = tileFor(new Set([c.din, dout]))!; p.type = tf.t; p.r = tf.r }
+    else { p.type = 'ramp'; p.r = eout > ein ? dout : c.din }
+    path.push(p)
+  })
+  return { path, exit: best.n.exit, target: best.T, targetOpen: best.open, level: best.n.ein }
+}
+
 /** A tile as the spot finder sees it. */
 interface View { flat: boolean; y: number; open: Set<Dir>; base: boolean; ref?: Placed; cell?: LoopCell }
 interface Spot { kind: 'transition-a' | 'transition-b'; mirror: boolean; i: number; j: number; s: Dir; h: number; n: View; target?: View; side?: Dir; pPrime: string; pRed: string }
@@ -173,6 +336,7 @@ function* buildStack(mainIn: Placed[], seed: number, k: number): Generator<void,
   const tierCount = C.enabled ? Math.max(1, LV.count) : 1
   if (tierCount < 2 || GRID_W + 2 * RING < 3) { stats.reason = C.enabled ? 'one tier' : 'off'; stats.ok = !C.enabled || tierCount < 2; return { tiles: main, main, stats } }
   const rnd = rng(seed * 7919 + 17 + k * 1013)
+  fixedPeakC = null
   const all: Placed[] = [...main]
   const occ = new Set<string>()
   const arms = new Map<string, Entry[]>()
@@ -189,6 +353,7 @@ function* buildStack(mainIn: Placed[], seed: number, k: number): Generator<void,
   // (never above the highest level that tier actually reached, so transitions can always find a shared height).
   const MAXIDX = Math.floor((LV.maxHeight - CONFIG.levelYOffset - MIN_Y) / STEP) - 1
   let base = 0, prevTop = stats.tiers[0].topLevel
+
 
   /** Places a loop could join the existing structure (pre-check of the spot rules below, loop side unknown). */
   function findAnchors(l: Lat, lv: number[]): Anchor[] {
@@ -236,6 +401,13 @@ function* buildStack(mainIn: Placed[], seed: number, k: number): Generator<void,
 
   for (let tier = 1; tier < tierCount; tier++) {
     const l: Lat = tier % 2 ? 's' : 'm'
+    const PK = CONFIG.peak
+    peakC = null; peakR = Infinity
+    if (PK.enabled && tier >= PK.fromTier) {
+      if (!fixedPeakC) fixedPeakC = denseCentre(all)
+      peakC = fixedPeakC
+      peakR = (PK.radiusCells[Math.min(tier - PK.fromTier, PK.radiusCells.length - 1)] ?? 99) * CELL
+    }
     const rise = LV.minRise + Math.floor(rnd() * (LV.maxRise - LV.minRise + 1))
     base = Math.max(0, Math.min(base + rise, prevTop, MAXIDX - LV.span))
     const lv: number[] = []
@@ -244,8 +416,23 @@ function* buildStack(mainIn: Placed[], seed: number, k: number): Generator<void,
     const tierBudget = { n: Math.min(budget.n, C.searchBudget) }
     const minUnder = tier === 1 ? C.minUnder : LV.minUnder
     let anchors: Anchor[] = []
+    // dense peak: pass 0 builds inside the footprint; if no loop fit there, pass 1 rebuilds this tier unconstrained
+    // (rather than losing the tier and the height above it).
+    const capR = peakR
+    for (let pass = 0; pass < 3; pass++) {
+    if (pass > 0) {
+      if (ts.loops || peakR === Infinity || tierBudget.n <= 0) break
+      // pass 1: widen the cap by peak.relaxFactor; pass 2: rebuild this tier unconstrained
+      peakR = pass === 1 ? capR * PK.relaxFactor : Infinity
+      if (pass === 1 && PK.relaxFactor <= 1) continue
+      anchors = []
+    }
     for (let attempt = 0; attempt < C.loopAttempts && tierBudget.n > 0 && ts.loops < LV.loopsPerTier; attempt++) {
-      if (!anchors.length) { anchors = shuffle(findAnchors(l, lv), rnd); if (!anchors.length) break }
+      if (!anchors.length) {
+        anchors = findAnchors(l, lv)
+        if (peakR !== Infinity && anchors.some(q => inPeak(l, q.a, q.b))) anchors = anchors.filter(q => inPeak(l, q.a, q.b))
+        anchors = shuffle(anchors, rnd); if (!anchors.length) break
+      }
       const anchor = anchors.pop()!
       stats.loopsTried++
       const ab = { n: Math.min(tierBudget.n, C.attemptBudget) }
@@ -269,7 +456,7 @@ function* buildStack(mainIn: Placed[], seed: number, k: number): Generator<void,
       for (const [k, v] of arms) loopArms.set(k, [...v])
       for (const c of loop) { addE(loopArms, edgeKey(l, c.a, c.b, c.din), { h: c.ein, lat: l }); addE(loopArms, edgeKey(l, c.a, c.b, c.dout), { h: c.eout, lat: l }) }
       const loopCells = new Set(loop.map(c => c.a + ',' + c.b))
-      const spots: Spot[] = []
+      let spots: Spot[] = []
       const [mx0, mx1, mz0, mz1] = BOUNDS.m
       for (let i = mx0; i <= mx1; i++) for (let j = mz0; j <= mz1; j++) {
         if (occ.has('m:' + i + ',' + j) || (l === 'm' && loopCells.has(i + ',' + j))) continue
@@ -299,6 +486,7 @@ function* buildStack(mainIn: Placed[], seed: number, k: number): Generator<void,
       }
       if (!spots.length) { ts.noSpot = (ts.noSpot ?? 0) + 1; continue }
       shuffle(spots, rnd)
+      if (peakR !== Infinity) spots = [...spots.filter(sp => inPeak('m', sp.i, sp.j, PK.transitionSlack * CELL)), ...spots.filter(sp => !inPeak('m', sp.i, sp.j, PK.transitionSlack * CELL))]
       const chosen: Spot[] = []
       const usedCell = new Set<string>(), usedSide = new Set<View | string>(), usedP = new Set<string>()
       const extraOpen = new Map<View, Set<Dir>>()
@@ -361,6 +549,7 @@ function* buildStack(mainIn: Placed[], seed: number, k: number): Generator<void,
       ts.loops++
       ts.tiles += loop.length
     }
+    }
     budget.n -= Math.min(budget.n, C.searchBudget) - Math.max(0, tierBudget.n)
     if (!ts.loops) { stats.reason = 'tier ' + tier + ' (' + ts.lattice + ') found no loop with a transition spot (loops found ' + (ts.found ?? 0) + ', no spot ' + (ts.noSpot ?? 0) + ', budget left ' + tierBudget.n + ')'; break }
     stats.tiers.push(ts)
@@ -368,6 +557,18 @@ function* buildStack(mainIn: Placed[], seed: number, k: number): Generator<void,
     prevTop = ts.topLevel
     if (l === 's') stats.shifted += ts.tiles
     stats.ramps += ts.ramps; stats.transA += ts.transA; stats.transAMirror += ts.transAMirror; stats.transB += ts.transB
+  }
+  let plan: PeakPlan | null = null, con: PeakConn | null = null
+  if (CONFIG.peakFirst.enabled && stats.tiersBuilt >= 2) for (let t = 0; t < CONFIG.peakFirst.tries && !con; t++) { plan = planPeak(seed, k * 1000 + t, MAXIDX); con = connectPeak(plan, all, occ, arms) }
+  if (plan) {
+    stats.peak = { ok: !!con, note: con ? '' : 'no walkway from the Layer 1 landing to Layer 2', side: plan.side, mirror: plan.mirror, off: plan.off,
+      tiles: plan.tiles.length + (con ? con.path.length : 0), connectLen: con ? con.path.length : -1, connectLevel: con ? con.level : -1 }
+    if (con) {
+      const tf = tileFor(new Set([plan.landIn, con.exit]))!; plan.landing.type = tf.t; plan.landing.r = tf.r
+      const tt = tileFor(con.targetOpen)!; con.target.type = tt.t; con.target.r = tt.r
+      for (const p of [...plan.tiles, ...con.path]) { p.order = order++; all.push(p); addTile(p) }
+      addTile(con.target)
+    }
   }
   stats.expansions = C.searchBudget * (tierCount - 1) - Math.max(0, budget.n)
   stats.ok = stats.tiersBuilt >= 2
@@ -379,10 +580,14 @@ function* buildStack(mainIn: Placed[], seed: number, k: number): Generator<void,
 function* tierSteps(main: Placed[], seed: number): Generator<void, ShiftResult, void> {
   let best: ShiftResult | null = null
   const want = CONFIG.shift.enabled ? Math.max(1, CONFIG.levels.count) : 1
-  for (let k = 0; k < Math.max(1, CONFIG.levels.restarts); k++) {
+  // Peak-first: a stack whose Layer 1 could not be joined is retried with a new Layer 1 placement (up to peakFirst.tries).
+  const PF = CONFIG.peakFirst
+  const good = (r: ShiftResult) => !PF.enabled || !!r.stats.peak?.ok
+  const tries = Math.max(1, CONFIG.levels.restarts)
+  for (let k = 0; k < tries; k++) {
     const r: ShiftResult = yield* buildStack(main, seed, k)
-    if (!best || r.stats.tiersBuilt > best.stats.tiersBuilt || (r.stats.tiersBuilt === best.stats.tiersBuilt && r.tiles.length > best.tiles.length)) best = r
-    if (best.stats.tiersBuilt >= want) break
+    if (!best || (good(r) && !good(best)) || (good(r) === good(best) && (r.stats.tiersBuilt > best.stats.tiersBuilt || (r.stats.tiersBuilt === best.stats.tiersBuilt && r.tiles.length > best.tiles.length)))) best = r
+    if (best.stats.tiersBuilt >= want && good(best)) break
     yield
   }
   return best!
@@ -393,7 +598,14 @@ export function addShiftedLayer(main: Placed[], seed: number): ShiftResult {
   const it = tierSteps(main, seed)
   let r = it.next()
   while (!r.done) r = it.next()
-  return r.value
+  return stampResult(r.value, seed)
+}
+
+/** Peak stamp (CONFIG.peakStamp) on a finished stack. */
+function stampResult(res: ShiftResult, seed: number): ShiftResult {
+  if (!CONFIG.peakStamp.enabled) return res
+  const tiles = stampPeak(res.tiles, seed)
+  return { ...res, tiles, main: tiles.filter(p => !p.lat && !p.kind && (p.tier ?? 0) === 0) }
 }
 
 /** Time-sliced: call step(budgetMs) once per frame until it returns the result. */
@@ -406,7 +618,7 @@ export function startTierJob(main: Placed[], seed: number): TierJob {
     step(budgetMs: number) {
       if (res) return res
       const t0 = Date.now(); slices++
-      while (Date.now() - t0 < budgetMs) { const r = it.next(); if (r.done) { res = r.value; break } }
+      while (Date.now() - t0 < budgetMs) { const r = it.next(); if (r.done) { res = stampResult(r.value, seed); break } }
       ms += Date.now() - t0
       return res
     },

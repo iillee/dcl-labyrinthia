@@ -1,8 +1,10 @@
 /**
  * lilypads.ts — Flagtag's lilypad (assets/models/LilyPad_01) scattered across the whole water.
  *
- * Large, sparse, unclustered version: single pads of 2-4 m diameter (config.lilypads.diameterMin/Max) placed by uniform
- * random sampling with a minimum edge-to-edge gap (config.lilypads.minGap) and random yaw, up to config.lilypads.count.
+ * Mixed-size version (Luke, Dec 17): single pads from 2 m up to 20 m diameter (config.lilypads.diameterMin/Max), drawn from
+ * the size bands in config.lilypads.bands (half stay the old 2-4 m size, the rest are up to 2-5x larger), placed largest
+ * band first by uniform random sampling with a minimum edge-to-edge gap (config.lilypads.minGap) and random yaw, up to
+ * config.lilypads.count. Pads wider than thicknessCapDiameter keep that diameter's Y scale so they stay flat.
  * Each pad is tested on its own against the tile footprints and the water/scene bounds; only pads that overlap are dropped.
  * Each pad is ONE entity loading the real file assets/models/LilyPad_01/LilyPad_01.glb, scaled to its 2-4 m diameter,
  * with random yaw, no collision, and the Flagtag bob.
@@ -18,6 +20,7 @@
 import { engine, Entity, Transform, GltfContainer, Tween, TweenSequence, EasingFunction, TweenLoop } from '@dcl/sdk/ecs'
 import { Quaternion, Vector3 } from '@dcl/sdk/math'
 import { CONFIG } from '../config'
+import { getWaterLevel, getWaterLevelVersion, getBaseWaterLevel } from './water'
 import { CELL, MAZE_ORIGIN, Placed, ROT_OFFSET } from '../level/generator'
 import { TILES } from '../level/tiles'
 
@@ -57,7 +60,7 @@ function modelKey(p: Placed): string {
 function footprintAtWater(p: Placed): Rect | null {
   const table = FOOTPRINTS[modelKey(p)]
   if (!table) return null
-  const depth = p.y - CONFIG.water.y
+  const depth = p.y - getWaterLevel()
   const i = Math.max(0, Math.min(table.length - 1, Math.floor(depth)))
   const [lx0, lx1, lz0, lz1] = table[i]
   const [dx, dz] = ROT_OFFSET[p.r]
@@ -112,7 +115,7 @@ function hitsPier(x: number, z: number, r: number): boolean {
   return false
 }
 
-export type LilyPad = { x: number; z: number; s: number; yaw: number }
+export type LilyPad = { x: number; z: number; s: number; yaw: number; /** Y scale (capped for big pads). */ sy?: number }
 export type LilyChunk = { cx: number; cz: number; pads: LilyPad[] }
 
 /** Region side (m). 768 / 256 = 3, so at most 9 region entities. */
@@ -131,31 +134,44 @@ export function planLilypads(seed: number): LilyChunk[] {
   const L = CONFIG.lilypads
   const rand = rng((seed * 2654435761 + 777) >>> 0)
   const S = sceneSize()
-  const dMin = Math.max(0.5, Math.min(L.diameterMin, L.diameterMax))
-  const dMax = Math.max(dMin, L.diameterMin, L.diameterMax)
-  const sMin = dMin / (2 * PAD_RADIUS)
-  const sMax = dMax / (2 * PAD_RADIUS)
   const gap = Math.max(0, L.minGap)
+  const yCapScale = Math.max(0.1, L.thicknessCapDiameter) / (2 * PAD_RADIUS)
   let target = Math.max(0, Math.round(L.count))
   if (CONFIG.water.shape === 'circle') {
     const circleArea = Math.PI * Math.max(0, waterSize() / 2 - 0.5) ** 2
     target = Math.round(target * Math.min(1, circleArea / (S - 1) ** 2))
   }
   const pads: LilyPad[] = []
-  const maxTries = Math.max(1000, target * 400)
-  for (let tries = 0; pads.length < target && tries < maxTries; tries++) {
-    const s = sMin + rand() * (sMax - sMin)
-    const r = s * PAD_RADIUS
-    const x = rand() * S
-    const z = rand() * S
-    const yaw = rand() * 360
-    if (!insideWater(x, z, r) || hitsPier(x, z, r)) continue
-    let close = false
-    for (const p of pads) {
-      if (Math.hypot(x - p.x, z - p.z) < r + p.s * PAD_RADIUS + gap) { close = true; break }
+  // Size bands, largest first. Each band fills its share of the target; a shortfall carries over to the next (smaller) band.
+  const bands = (L.bands && L.bands.length ? L.bands : [{ diameterMin: L.diameterMin, diameterMax: L.diameterMax, share: 1 }])
+    .map((b) => {
+      const lo = Math.max(0.5, Math.min(b.diameterMin, b.diameterMax)), hi = Math.max(lo, b.diameterMin, b.diameterMax)
+      return { sLo: lo / (2 * PAD_RADIUS), sHi: hi / (2 * PAD_RADIUS), share: Math.max(0, b.share), mid: (lo + hi) / 2 }
+    })
+    .sort((a, b) => b.mid - a.mid)
+  const shareSum = bands.reduce((a, b) => a + b.share, 0) || 1
+  let carry = 0
+  bands.forEach((band, bi) => {
+    const want = bi === bands.length - 1 ? target - pads.length : Math.round((target * band.share) / shareSum) + carry
+    const goal = Math.min(target, pads.length + Math.max(0, want))
+    const before = pads.length
+    const maxTries = Math.max(1000, Math.max(1, goal - before) * 400)
+    for (let tries = 0; pads.length < goal && tries < maxTries; tries++) {
+      const s = band.sLo + rand() * (band.sHi - band.sLo)
+      const r = s * PAD_RADIUS
+      const x = rand() * S
+      const z = rand() * S
+      const yaw = rand() * 360
+      if (!insideWater(x, z, r) || hitsPier(x, z, r)) continue
+      let close = false
+      for (const p of pads) {
+        if (Math.hypot(x - p.x, z - p.z) < r + p.s * PAD_RADIUS + gap) { close = true; break }
+      }
+      if (!close) pads.push({ x, z, s, yaw, sy: Math.min(s, yCapScale) })
     }
-    if (!close) pads.push({ x, z, s, yaw })
-  }
+    carry = Math.max(0, want) - (pads.length - before)
+    if (carry < 0) carry = 0
+  })
   const regions = new Map<string, LilyChunk>()
   const nr = Math.ceil(S / REGION)
   for (const p of pads) {
@@ -182,13 +198,14 @@ function spawn(seed: number): void {
   clear()
   if (!CONFIG.lilypads.enabled || !CONFIG.water.enabled) return
   const pads = planLilypads(seed).flatMap((c) => c.pads)
-  const y = CONFIG.water.y + PAD_ABOVE
+  const y = getWaterLevel() + PAD_ABOVE
   pads.forEach((p, k) => {
     const e = engine.addEntity()
     Transform.create(e, {
+      parent: padRoot ?? engine.RootEntity,
       position: Vector3.create(p.x, y, p.z),
       rotation: Quaternion.fromEulerDegrees(0, p.yaw, 0),
-      scale: Vector3.create(p.s, p.s, p.s),
+      scale: Vector3.create(p.s, p.sy ?? p.s, p.s),
     })
     // Colliders as in Flagtag: the model's LilyPad_01_collider node (physics + pointer) is walkable when enabled.
     GltfContainer.create(e, { src: PAD_SRC, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: CONFIG.lilypads.colliders ? 3 : 0 })
@@ -208,13 +225,24 @@ function spawn(seed: number): void {
 }
 
 let builtVersion = -1
+let builtWaterVersion = -1
+/** Core-loop drain: all pads hang under this root, which follows the live water height (pads keep their own bob tweens). */
+let padRoot: Entity | null = null
 let built = false
 export function setupLilypads(): void {
   if (built || !CONFIG.lilypads.enabled) return
   built = true
+  padRoot = engine.addEntity()
+  Transform.create(padRoot, { position: Vector3.Zero() })
   engine.addSystem(() => {
-    if (levelVersion === builtVersion || levelVersion === 0) return
+    const dy = getWaterLevel() - getBaseWaterLevel()
+    const rt = Transform.getMutableOrNull(padRoot!)
+    if (rt && Math.abs(rt.position.y - dy) > 1e-4) rt.position.y = dy
+  }, 6, 'lilypads-follow-water')
+  engine.addSystem(() => {
+    if ((levelVersion === builtVersion && getWaterLevelVersion() === builtWaterVersion) || levelVersion === 0) return
     builtVersion = levelVersion
+    builtWaterVersion = getWaterLevelVersion()
     spawn(CONFIG.lilypads.seed > 0 ? CONFIG.lilypads.seed : levelSeed)
   }, 7, 'lilypads')
 }

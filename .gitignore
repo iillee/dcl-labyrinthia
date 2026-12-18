@@ -34,3 +34,7 @@ tilework/**/*.jpeg
 
 # Unused baked lilypad chunk GLBs from an earlier attempt
 assets/models/LilyPad_01/chunks/
+
+
+# Creator Hub AI assistant — holds a local MCP token, do not commit
+.cursor/mcp.json

@@ -1,0 +1,11 @@
+﻿const fs=require('fs');const f='src/level/keyOrb.ts';let s=fs.readFileSync(f,'utf8');
+const a="  if (!held && !picking && !dropping) updateProximityPickup(pl)\n";
+if(s.split(a).length!==2) throw new Error('nomatch');
+s=s.replace(a,()=>"  updateDropRearm(pl)\n  if (!held && !picking && !dropping) updateProximityPickup(pl)\n");
+const b="function updateProximityPickup(";
+if(s.split(b).length!==2) throw new Error('nomatch2');
+s=s.replace(b,()=>"/** Re-arm a dropped orb once the player is rearmDistance away from it (every frame, also while carrying / busy). */\nfunction updateDropRearm(pl: { position: { x: number; y: number; z: number } }): void {\n  if (dropping) return // wait until the orb has landed, so the distance is to where it came to rest\n  const px = CONFIG.key.pickup.proximity\n  for (const u of ALL_UNITS()) {\n    if (!u.pickupDisarmed || u.spot === null) continue\n    if (Math.hypot(pl.position.x - u.spot.x, pl.position.z - u.spot.z) >= px.rearmDistance) {\n      u.pickupDisarmed = false\n      console.log('[Key] ' + u.id + ' orb: proximity pickup re-armed (player stepped away)')\n    }\n  }\n}\n\n" + b);
+const c="  for (const u of ALL_UNITS()) {\n    if (!u.pickupDisarmed || u.spot === null) continue\n    if (Math.hypot(pl.position.x - u.spot.x, pl.position.z - u.spot.z) >= px.rearmDistance) {\n      u.pickupDisarmed = false\n      console.log('[Key] ' + u.id + ' orb: proximity pickup re-armed (player stepped away)')\n    }\n  }\n  if (swimState";
+if(s.split(c).length!==2) throw new Error('nomatch3');
+s=s.replace(c,()=>"  if (swimState");
+fs.writeFileSync(f,s);console.log('ok');

@@ -1,0 +1,58 @@
+== #1 def=Group#3 name='' min=[-5.0, 176.0, -99.75] max=[5.0, 208.0, 0.25] xaxis=[1.0, 0.0, 0.0] yaxis=[0.0, 1.0, 0.0]
+  z=0.25 up: x[-5.0,5.0] y[181.0,208.0] a=270.0 mat=M00_Soft_Cloud
+  z=-99.75 down: x[-5.0,5.0] y[187.0,197.0] a=100.0 mat=M00_Soft_Cloud
+  export g1_Group_3 => true
+== #2 def=Group#4 name='' min=[-11.0, 123.0, -99.75] max=[5.0, 160.0, 0.25] xaxis=[1.0, 0.0, 0.0] yaxis=[0.0, 1.0, 0.0]
+  z=0.25 up: x[-11.0,5.0] y[123.0,160.0] a=430.0 mat=M00_Soft_Cloud
+  z=-2.75 down: x[0.0,5.0] y[123.0,128.0] a=25.0 mat=M00_Soft_Cloud
+  z=-99.75 down: x[-5.0,5.0] y[139.0,149.0] a=100.0 mat=M00_Soft_Cloud
+  export g2_Group_4 => true
+== #3 def=Group#1 name='' min=[-16.0, 80.0, -99.75] max=[5.0, 101.0, 0.25] xaxis=[1.0, 0.0, 0.0] yaxis=[0.0, 1.0, 0.0]
+  z=0.25 up: x[-16.0,5.0] y[80.0,101.0] a=320.0 mat=M00_Soft_Cloud
+  z=-99.75 down: x[-5.0,5.0] y[91.0,101.0] a=100.0 mat=M00_Soft_Cloud
+  export g3_Group_1 => true
+== #4 def=Group#6 name='' min=[-5.0, 32.0, -99.75] max=[16.0, 64.0, 0.25] xaxis=[1.0, 0.0, 0.0] yaxis=[0.0, 1.0, 0.0]
+  z=0.25 up: x[-5.0,16.0] y[32.0,64.0] a=430.0 mat=M00_Soft_Cloud
+  z=-99.75 down: x[-5.0,5.0] y[43.0,53.0] a=100.0 mat=M00_Soft_Cloud
+  export g4_Group_6 => true
+== #5 def=Group#7 name='' min=[-16.0, -16.0, -99.75] max=[16.0, 16.0, 0.25] xaxis=[1.0, 0.0, 0.0] yaxis=[0.0, 1.0, 0.0]
+  z=0.25 up: x[-16.0,16.0] y[-16.0,16.0] a=540.0 mat=M00_Soft_Cloud
+  z=-99.75 down: x[-5.0,5.0] y[-5.0,5.0] a=100.0 mat=M00_Soft_Cloud
+  export g5_Group_7 => true
+== #6 def=Group#8 name='' min=[-5.0, -64.0, -99.75] max=[5.0, -32.0, 0.25] xaxis=[1.0, 0.0, 0.0] yaxis=[0.0, 1.0, 0.0]
+  z=0.25 up: x[-5.0,5.0] y[-64.0,-32.0] a=320.0 mat=M00_Soft_Cloud
+  z=-99.75 down: x[-5.0,5.0] y[-53.0,-43.0] a=100.0 mat=M00_Soft_Cloud
+  export g6_Group_8 => true
+== #7 def=Group#9 name='' min=[-5.0, -112.0, -99.75] max=[5.0, -80.0, 11.017] xaxis=[1.0, 0.0, 0.0] yaxis=[0.0, 1.0, 0.0]
+  z=11.017 up: x[-5.0,5.0] y[-112.0,-110.0] a=20.0 mat=M00_Soft_Cloud
+  z=0.25 up: x[-5.0,5.0] y[-82.0,-80.0] a=20.0 mat=M00_Soft_Cloud
+  z=-99.75 down: x[-5.0,5.0] y[-101.0,-91.0] a=100.0 mat=M00_Soft_Cloud
+  export g7_Group_9 => true
+== #8 def=Difference name='Difference' min=[-11.0, 229.147, -13.75] max=[11.0, 250.853, 0.25] xaxis=[1.0, 0.0, 0.0] yaxis=[0.0, 1.0, 0.0]
+  z=0.25 up: x[-11.0,11.0] y[229.147,250.853] a=365.7 mat=M00_Soft_Cloud
+  z=-1.25 up: x[-0.901,0.0] y[239.265,240.0] a=0.1 mat=-; x[-0.735,0.0] y[239.099,240.0] a=0.1 mat=-; x[0.0,0.52] y[238.995,240.0] a=0.1 mat=-; x[-0.52,0.0] y[238.995,240.0] a=0.1 mat=-; x[0.0,0.269] y[238.96,240.0] a=0.1 mat=-; x[-0.269,0.0] y[238.96,240.0] a=0.1 mat=- (+18)
+  export g8_Difference => true
+== #9 def=Group#9 name='' min=[119.311, -112.0, -99.75] max=[129.311, -80.0, 11.017] xaxis=[1.0, 0.0, 0.0] yaxis=[0.0, 1.0, 0.0]
+  z=11.017 up: x[119.311,129.311] y[-112.0,-110.0] a=20.0 mat=M00_Soft_Cloud
+  z=0.25 up: x[119.311,129.311] y[-82.0,-80.0] a=20.0 mat=M00_Soft_Cloud
+  z=-99.75 down: x[119.311,129.311] y[-101.0,-91.0] a=100.0 mat=M00_Soft_Cloud
+  export g9_Group_9 => true
+== #10 def=Group#1 name='' min=[119.311, -133.0, -88.983] max=[140.311, -112.0, 11.017] xaxis=[-1.0, 0.0, 0.0] yaxis=[0.0, -1.0, 0.0]
+  z=11.017 up: x[119.311,140.311] y[-133.0,-112.0] a=320.0 mat=M00_Soft_Cloud
+  z=-88.983 down: x[119.311,129.311] y[-133.0,-123.0] a=100.0 mat=M00_Soft_Cloud
+  export g10_Group_1 => true
+== #11 def=Group#5 name='' min=[140.311, -133.0, -88.983] max=[161.311, -112.0, 11.017] xaxis=[0.0, -1.0, 0.0] yaxis=[1.0, 0.0, 0.0]
+  z=11.017 up: x[140.311,161.311] y[-133.0,-112.0] a=320.0 mat=M00_Soft_Cloud
+  z=-88.983 down: x[151.311,161.311] y[-133.0,-123.0] a=100.0 mat=M00_Soft_Cloud
+  export g11_Group_5 => true
+== #12 def=Group#9 name='' min=[151.311, -112.0, -99.75] max=[161.311, -80.0, 11.017] xaxis=[1.0, 0.0, 0.0] yaxis=[0.0, 1.0, 0.0]
+  z=11.017 up: x[151.311,161.311] y[-112.0,-110.0] a=20.0 mat=M00_Soft_Cloud
+  z=0.25 up: x[151.311,161.311] y[-82.0,-80.0] a=20.0 mat=M00_Soft_Cloud
+  z=-99.75 down: x[151.311,161.311] y[-101.0,-91.0] a=100.0 mat=M00_Soft_Cloud
+  export g12_Group_9 => true
+== #13 def=Difference#1 name='Difference' min=[129.311, -112.147, -58.03] max=[151.311, -101.295, -44.03] xaxis=[-1.0, 0.0, 0.0] yaxis=[0.0, -1.0, 0.0]
+  z=-44.03 up: x[129.311,151.311] y[-112.147,-101.295] a=238.8 mat=M00_Soft_Cloud
+  export g13_Difference_1 => true
+== #14 def=Difference#1 name='Difference' min=[129.311, -123.0, -58.03] max=[151.311, -112.147, -44.03] xaxis=[1.0, 0.0, 0.0] yaxis=[0.0, 1.0, 0.0]
+  z=-44.03 up: x[129.311,151.311] y[-123.0,-112.147] a=238.8 mat=M00_Soft_Cloud
+  export g14_Difference_1 => true

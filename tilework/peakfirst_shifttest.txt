@@ -1,0 +1,5 @@
+﻿seeds 1..60: main built 60/60, shifted layer 60/60, checks failed 0, avg shifted tiles 71.7, avg crossings 25.1, transitions a/a-mirror/b 203/195/122, max shift ms 1647
+tiers reached (seeds): 6 tiers: 60
+failures by kind (error lines): {"unmatched":0,"unreachable":0,"overlap":0,"headroom":0,"column":0}, min crossing headroom 10.13 m, highest deck 196.4 m
+footprint: largest side 832 m (52 parcels), avg bounding area 2387 parcels; scene 100×100
+tiles per level: avg 171.4, max 197; tier step ms avg 383, max 1647

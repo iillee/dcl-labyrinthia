@@ -1,0 +1,578 @@
+{
+ "tile32-cross.glb": {
+  "body": {
+   "type": "MESH",
+   "parent": null,
+   "loc": [
+    -16.0,
+    -16.0,
+    0.0
+   ],
+   "tris": 132,
+   "min": [
+    -31.942,
+    -31.942,
+    -159.692
+   ],
+   "max": [
+    -0.058,
+    -0.058,
+    0.192
+   ],
+   "mats": [
+    "Masonry_cross"
+   ],
+   "uv": 1
+  },
+  "outline": {
+   "type": "MESH",
+   "parent": null,
+   "loc": [
+    -16.0,
+    -16.0,
+    0.0
+   ],
+   "tris": 132,
+   "min": [
+    -32.0,
+    -32.0,
+    -159.75
+   ],
+   "max": [
+    0.0,
+    0.0,
+    0.25
+   ],
+   "mats": [
+    "Outline"
+   ],
+   "uv": 1
+  },
+  "tile_collider": {
+   "type": "MESH",
+   "parent": null,
+   "loc": [
+    -16.0,
+    -16.0,
+    0.0
+   ],
+   "tris": 132,
+   "min": [
+    -32.0,
+    -32.0,
+    -159.75
+   ],
+   "max": [
+    0.0,
+    0.0,
+    0.25
+   ],
+   "mats": [],
+   "uv": 1
+  }
+ },
+ "tile32-fork.glb": {
+  "body": {
+   "type": "MESH",
+   "parent": null,
+   "loc": [
+    -16.0,
+    -16.0,
+    0.0
+   ],
+   "tris": 100,
+   "min": [
+    -20.942,
+    -31.942,
+    -159.692
+   ],
+   "max": [
+    -0.058,
+    -0.058,
+    0.192
+   ],
+   "mats": [
+    "Masonry_fork"
+   ],
+   "uv": 1
+  },
+  "outline": {
+   "type": "MESH",
+   "parent": null,
+   "loc": [
+    -16.0,
+    -16.0,
+    0.0
+   ],
+   "tris": 100,
+   "min": [
+    -21.0,
+    -32.0,
+    -159.75
+   ],
+   "max": [
+    0.0,
+    0.0,
+    0.25
+   ],
+   "mats": [
+    "Outline"
+   ],
+   "uv": 1
+  },
+  "tile_collider": {
+   "type": "MESH",
+   "parent": null,
+   "loc": [
+    -16.0,
+    -16.0,
+    0.0
+   ],
+   "tris": 100,
+   "min": [
+    -21.0,
+    -32.0,
+    -159.75
+   ],
+   "max": [
+    0.0,
+    0.0,
+    0.25
+   ],
+   "mats": [],
+   "uv": 1
+  }
+ },
+ "tile32-ramp.glb": {
+  "body": {
+   "type": "MESH",
+   "parent": null,
+   "loc": [
+    -16.0,
+    -16.0,
+    0.0
+   ],
+   "tris": 76,
+   "min": [
+    -20.942,
+    -31.942,
+    -159.692
+   ],
+   "max": [
+    -11.058,
+    -0.058,
+    10.959
+   ],
+   "mats": [
+    "Masonry_ramp"
+   ],
+   "uv": 1
+  },
+  "outline": {
+   "type": "MESH",
+   "parent": null,
+   "loc": [
+    -16.0,
+    -16.0,
+    0.0
+   ],
+   "tris": 76,
+   "min": [
+    -21.0,
+    -32.0,
+    -159.75
+   ],
+   "max": [
+    -11.0,
+    0.0,
+    11.017
+   ],
+   "mats": [
+    "Outline"
+   ],
+   "uv": 1
+  },
+  "tile_collider": {
+   "type": "MESH",
+   "parent": null,
+   "loc": [
+    -16.0,
+    -16.0,
+    0.0
+   ],
+   "tris": 76,
+   "min": [
+    -21.0,
+    -32.0,
+    -159.75
+   ],
+   "max": [
+    -11.0,
+    0.0,
+    11.017
+   ],
+   "mats": [],
+   "uv": 1
+  }
+ },
+ "tile32-straight.glb": {
+  "body": {
+   "type": "MESH",
+   "parent": null,
+   "loc": [
+    -16.0,
+    -16.0,
+    0.0
+   ],
+   "tris": 68,
+   "min": [
+    -20.942,
+    -31.942,
+    -159.692
+   ],
+   "max": [
+    -11.058,
+    -0.058,
+    0.192
+   ],
+   "mats": [
+    "Masonry_straight"
+   ],
+   "uv": 1
+  },
+  "outline": {
+   "type": "MESH",
+   "parent": null,
+   "loc": [
+    -16.0,
+    -16.0,
+    0.0
+   ],
+   "tris": 68,
+   "min": [
+    -21.0,
+    -32.0,
+    -159.75
+   ],
+   "max": [
+    -11.0,
+    0.0,
+    0.25
+   ],
+   "mats": [
+    "Outline"
+   ],
+   "uv": 1
+  },
+  "tile_collider": {
+   "type": "MESH",
+   "parent": null,
+   "loc": [
+    -16.0,
+    -16.0,
+    0.0
+   ],
+   "tris": 68,
+   "min": [
+    -21.0,
+    -32.0,
+    -159.75
+   ],
+   "max": [
+    -11.0,
+    0.0,
+    0.25
+   ],
+   "mats": [],
+   "uv": 1
+  }
+ },
+ "tile32-transition-a-mirror.glb": {
+  "body": {
+   "type": "MESH",
+   "parent": null,
+   "loc": [
+    -16.0,
+    -16.0,
+    0.0
+   ],
+   "tris": 100,
+   "min": [
+    -20.942,
+    -36.946,
+    -159.692
+   ],
+   "max": [
+    -5.006,
+    -0.058,
+    0.192
+   ],
+   "mats": [
+    "Masonry_transition-a-mirror"
+   ],
+   "uv": 1
+  },
+  "outline": {
+   "type": "MESH",
+   "parent": null,
+   "loc": [
+    -16.0,
+    -16.0,
+    0.0
+   ],
+   "tris": 100,
+   "min": [
+    -21.0,
+    -37.0,
+    -159.75
+   ],
+   "max": [
+    -5.0,
+    0.0,
+    0.25
+   ],
+   "mats": [
+    "Outline"
+   ],
+   "uv": 1
+  },
+  "tile_collider": {
+   "type": "MESH",
+   "parent": null,
+   "loc": [
+    -16.0,
+    -16.0,
+    0.0
+   ],
+   "tris": 100,
+   "min": [
+    -21.0,
+    -37.0,
+    -159.75
+   ],
+   "max": [
+    -5.0,
+    0.0,
+    0.25
+   ],
+   "mats": [],
+   "uv": 1
+  }
+ },
+ "tile32-transition-a.glb": {
+  "body": {
+   "type": "MESH",
+   "parent": null,
+   "loc": [
+    -16.0,
+    -16.0,
+    0.0
+   ],
+   "tris": 100,
+   "min": [
+    -26.994,
+    -36.946,
+    -159.692
+   ],
+   "max": [
+    -11.058,
+    -0.058,
+    0.192
+   ],
+   "mats": [
+    "Masonry_transition-a"
+   ],
+   "uv": 1
+  },
+  "outline": {
+   "type": "MESH",
+   "parent": null,
+   "loc": [
+    -16.0,
+    -16.0,
+    0.0
+   ],
+   "tris": 100,
+   "min": [
+    -27.0,
+    -37.0,
+    -159.75
+   ],
+   "max": [
+    -11.0,
+    0.0,
+    0.25
+   ],
+   "mats": [
+    "Outline"
+   ],
+   "uv": 1
+  },
+  "tile_collider": {
+   "type": "MESH",
+   "parent": null,
+   "loc": [
+    -16.0,
+    -16.0,
+    0.0
+   ],
+   "tris": 100,
+   "min": [
+    -27.0,
+    -37.0,
+    -159.75
+   ],
+   "max": [
+    -11.0,
+    0.0,
+    0.25
+   ],
+   "mats": [],
+   "uv": 1
+  }
+ },
+ "tile32-transition-b.glb": {
+  "body": {
+   "type": "MESH",
+   "parent": null,
+   "loc": [
+    -16.0,
+    -16.0,
+    0.0
+   ],
+   "tris": 76,
+   "min": [
+    -20.942,
+    -31.9,
+    -159.692
+   ],
+   "max": [
+    -11.058,
+    -0.058,
+    0.192
+   ],
+   "mats": [
+    "Masonry_transition-b"
+   ],
+   "uv": 1
+  },
+  "outline": {
+   "type": "MESH",
+   "parent": null,
+   "loc": [
+    -16.0,
+    -16.0,
+    0.0
+   ],
+   "tris": 76,
+   "min": [
+    -21.0,
+    -32.0,
+    -159.75
+   ],
+   "max": [
+    -11.0,
+    0.0,
+    0.25
+   ],
+   "mats": [
+    "Outline"
+   ],
+   "uv": 1
+  },
+  "tile_collider": {
+   "type": "MESH",
+   "parent": null,
+   "loc": [
+    -16.0,
+    -16.0,
+    0.0
+   ],
+   "tris": 76,
+   "min": [
+    -21.0,
+    -32.0,
+    -159.75
+   ],
+   "max": [
+    -11.0,
+    0.0,
+    0.25
+   ],
+   "mats": [],
+   "uv": 1
+  }
+ },
+ "tile32-turn.glb": {
+  "body": {
+   "type": "MESH",
+   "parent": null,
+   "loc": [
+    -16.0,
+    -16.0,
+    0.0
+   ],
+   "tris": 70,
+   "min": [
+    -31.942,
+    -31.942,
+    -159.692
+   ],
+   "max": [
+    -11.058,
+    -11.058,
+    0.192
+   ],
+   "mats": [
+    "Masonry_turn"
+   ],
+   "uv": 1
+  },
+  "outline": {
+   "type": "MESH",
+   "parent": null,
+   "loc": [
+    -16.0,
+    -16.0,
+    0.0
+   ],
+   "tris": 70,
+   "min": [
+    -32.0,
+    -32.0,
+    -159.75
+   ],
+   "max": [
+    -11.0,
+    -11.0,
+    0.25
+   ],
+   "mats": [
+    "Outline"
+   ],
+   "uv": 1
+  },
+  "tile_collider": {
+   "type": "MESH",
+   "parent": null,
+   "loc": [
+    -16.0,
+    -16.0,
+    0.0
+   ],
+   "tris": 70,
+   "min": [
+    -32.0,
+    -32.0,
+    -159.75
+   ],
+   "max": [
+    -11.0,
+    -11.0,
+    0.25
+   ],
+   "mats": [],
+   "uv": 1
+  }
+ }
+}

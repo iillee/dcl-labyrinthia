@@ -1,0 +1,7 @@
+body moved 132 rim_r 6.02 floor -1.350 -> -0.550
+outline moved 132 rim_r 6.00 floor -1.250 -> -0.500
+tile_collider moved 132 rim_r 6.00 floor -1.250 -> -0.500
+body underside under bowl max z -2.670 ; bowl lowest -0.550 ; top 0.192
+outline underside under bowl max z -2.769 ; bowl lowest -0.500 ; top 0.250
+tile_collider underside under bowl max z -2.769 ; bowl lowest -0.500 ; top 0.250
+saved 63320 bytes

@@ -1,5 +1,5 @@
 /**
- * abilityState.ts — HUD state + triggers for the Dash and Burst slots. Pure TS (no runtime-only imports), so ui.tsx can import
+ * abilityState.ts — HUD state + triggers for the Dash, Roll and Burst slots. Pure TS (no runtime-only imports), so ui.tsx can import
  * it statically; the gameplay (client/dash.ts, loaded dynamically because it uses ~system/RestrictedActions) registers itself here.
  */
 import { CONFIG } from '../config'
@@ -17,6 +17,17 @@ export function getDashHud(): Hud {
 }
 export function triggerDash(): void { if (dashHandler) dashHandler() }
 
+/** Roll (F): same shape as the dash. 'active' = the roll window; dash.ts refuses to start while it is true. */
+export const rollState = { cooldownLeft: 0, cooldownTotal: CONFIG.abilities.roll.cooldownS, active: false }
+let rollHandler: (() => void) | null = null
+export function registerRoll(h: () => void): void { rollHandler = h }
+export function getRollHud(): Hud {
+  const enabled = CONFIG.abilities.roll.enabled && rollHandler !== null
+  const cd = Math.max(0, rollState.cooldownLeft)
+  return { show: CONFIG.abilities.roll.enabled, enabled, ready: enabled && cd <= 0 && !rollState.active && !dashState.recovering, cooldown: cd, cooldownFrac: cd / (rollState.cooldownTotal || 1), recovering: rollState.active }
+}
+export function triggerRoll(): void { if (rollHandler) rollHandler() }
+
 /** Burst: UI only. No handler is ever registered (the paint / team effect does not exist here), so the slot stays disabled
  *  and pressing it does nothing. To wire an effect later: call registerBurst(fn) and set CONFIG.abilities.burst.enabled. */
 export const burstState = { cooldownLeft: 0, cooldownTotal: CONFIG.abilities.burst.cooldownS }
@@ -25,7 +36,7 @@ export function registerBurst(h: () => void): void { burstHandler = h }
 export function getBurstHud(): Hud {
   const enabled = CONFIG.abilities.burst.enabled && burstHandler !== null
   const cd = Math.max(0, burstState.cooldownLeft)
-  return { show: true, enabled, ready: enabled && cd <= 0, cooldown: cd, cooldownFrac: cd / (burstState.cooldownTotal || 1) }
+  return { show: CONFIG.abilities.burst.enabled, enabled, ready: enabled && cd <= 0, cooldown: cd, cooldownFrac: cd / (burstState.cooldownTotal || 1) }
 }
 /** Slot press. Inert unless a handler is registered; never bound to a key. */
 export function requestBurst(): void { if (CONFIG.abilities.burst.enabled && burstHandler) burstHandler() }

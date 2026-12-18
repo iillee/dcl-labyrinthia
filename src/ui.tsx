@@ -1,6 +1,6 @@
 /**
- * ui.tsx — debug panel (level stats) + top-centre bar: overview eye, and to its right a gear button whose dropdown holds the
- * seed controls (moved here from the debug panel). Key 1 = random seed while the overview is closed (session.ts, unchanged).
+ * ui.tsx — debug panel (level stats) + top-centre bar: overview eye, and to its right a die button that rerolls the seed
+ * (same randomSeed() as key 1; session.ts, unchanged). The old gear dropdown (seed menu + Stats) is kept below but not shown.
  */
 import ReactEcs, { Button, Input, Label, ReactEcsRenderer, UiEntity } from '@dcl/sdk/react-ecs'
 import { Color4 } from '@dcl/sdk/math'
@@ -12,13 +12,22 @@ import { SKY_PARCELS } from './level/level'
 import { info, nextSeed, prevSeed, randomSeed, resetSeed, requestSeed } from './level/state'
 import { OverviewEye, OverviewRow, TileButton, TOP_BTN, TOP_GAP } from './client/overviewUi'
 import { AbilityHotbar } from './client/abilityHotbar'
+import { getHoldDebugText } from './level/keyOrb'
 import { playUiClick } from './client/audio'
 import { waterState } from './client/water'
+import { DrownBar, DrownDeathOverlay } from './client/drown'
+import { WinModal } from './client/winUi'
+import { DailyTimerHud } from './client/dailyTimerUi'
+import { UI_FONT_BOLD, UI_FONT_BODY, UI_FONT_SYMBOL } from './shared/uiFonts'
+import { DailyLeaderboardPanel } from './client/leaderboardUi'
+import { toggleDailyLeaderboard, isDailyLeaderboardOpen, closeDailyLeaderboard } from './level/daily'
+import { ResetConfirmPanel, isResetConfirmOpen, toggleResetConfirm, closeResetConfirm } from './client/resetConfirmUi'
+import { ScreenMask, initScreenMask } from './client/screenMaskUi'
 
 const INK = Color4.create(0.13, 0.13, 0.15, 1)
 const MENU_OPEN_FILL = Color4.create(1, 0.88, 0.15, 1) // same yellow plate as the eye while overview is on
 const MENU_W = 300
-const CLUSTER_W = TOP_BTN * 2 + TOP_GAP // eye + gap + gear, centred as a group
+const CLUSTER_W = TOP_BTN * 3 + TOP_GAP * 2 // eye + die + leaderboard star, centred as a group
 
 let menuOpen = false
 let seedText = ''
@@ -31,21 +40,28 @@ function seedHead(): string {
         : 'Waiting for seed…'
 }
 
+function dressLine(): string {
+  const d = info.dress
+  return !d.on ? 'dress: off'
+    : `dress ${d.swapped}/${d.eligible} (${Math.round(100 * d.swapped / Math.max(1, d.eligible))}%)${d.byVariant ? ' · ' + d.byVariant : ''}`
+}
+
 /** The old debug panel's lines, as small wrapped text (used by the gear menu's Stats section and the optional old panel). */
 function StatsLines(size: number) {
   const s = info
   const blue = Color4.create(0.6, 0.8, 1, 1)
   return [
-    <Label key="grid" value={`${GRID_W}×${GRID_W} grid · ${SKY_PARCELS}×${SKY_PARCELS} parcels (${SCENE_SIZE} m)`} fontSize={size} color={Color4.White()} textAlign="top-left" />,
-    <Label key="tiles" value={`${s.tiles} tiles · ${s.ramps} ramps · flat tiles L-1/L0/L+1: ${s.levels.join(' / ')}`} fontSize={size} color={Color4.White()} textAlign="top-left" />,
-    <Label key="gen" value={`gen ${s.genMs} ms (${s.slices} slices)${s.fallback ? ' · FALLBACK layout' : ''}`} fontSize={size} color={Color4.White()} textAlign="top-left" />,
+    <Label key="grid" value={`${GRID_W}x${GRID_W} grid · ${SKY_PARCELS}x${SKY_PARCELS} parcels (${SCENE_SIZE} m)`} fontSize={size} {...UI_FONT_BODY} color={Color4.White()} textAlign="top-left" />,
+    <Label key="tiles" value={`${s.tiles} tiles · ${s.ramps} ramps · flat tiles L-1/L0/L+1: ${s.levels.join(' / ')}`} fontSize={size} {...UI_FONT_BODY} color={Color4.White()} textAlign="top-left" />,
+    <Label key="gen" value={`gen ${s.genMs} ms (${s.slices} slices)${s.fallback ? ' · FALLBACK layout' : ''}`} fontSize={size} {...UI_FONT_BODY} color={Color4.White()} textAlign="top-left" />,
     !s.shift.on
-      ? <Label key="tiers" value="tiers: off (main grid only)" fontSize={size} color={blue} textAlign="top-left" />
+      ? <Label key="tiers" value="tiers: off (main grid only)" fontSize={size} {...UI_FONT_BODY} color={blue} textAlign="top-left" />
       : [
-        <Label key="tiers" value={`tiers ${s.shift.tiers}/${CONFIG.levels.count}: ${s.shift.perTier}`} fontSize={size} color={blue} textAlign="top-left" />,
-        <Label key="cross" value={`${s.shift.tiles} tiles total · ${s.shift.under} crossings · ${s.shift.ms} ms`} fontSize={size} color={blue} textAlign="top-left" />,
-        <Label key="trans" value={`transitions a ${s.shift.a} / a-mirror ${s.shift.am} / b ${s.shift.b}${s.shift.note ? ' · ' + s.shift.note : ''}`} fontSize={size} color={blue} textAlign="top-left" />,
+        <Label key="tiers" value={`tiers ${s.shift.tiers}/${CONFIG.levels.count}: ${s.shift.perTier}`} fontSize={size} {...UI_FONT_BODY} color={blue} textAlign="top-left" />,
+        <Label key="cross" value={`${s.shift.tiles} tiles total · ${s.shift.under} crossings · ${s.shift.ms} ms`} fontSize={size} {...UI_FONT_BODY} color={blue} textAlign="top-left" />,
+        <Label key="trans" value={`transitions a ${s.shift.a} / a-mirror ${s.shift.am} / b ${s.shift.b}${s.shift.note ? ' · ' + s.shift.note : ''}`} fontSize={size} {...UI_FONT_BODY} color={blue} textAlign="top-left" />,
       ],
+    <Label key="dress" value={dressLine()} fontSize={size} {...UI_FONT_BODY} color={Color4.White()} textAlign="top-left" />,
   ]
 }
 
@@ -60,7 +76,7 @@ function StatsSection() {
         uiBackground={{ color: Color4.create(1, 1, 1, 0.12) }}
         onMouseDown={() => { playUiClick(); statsOpen = !statsOpen }}
       >
-        <Label value={(statsOpen ? '▾ ' : '▸ ') + 'Stats'} fontSize={13} color={Color4.White()} textAlign="middle-left" uiTransform={{ width: '100%', height: '100%', pointerFilter: 'none' }} />
+        <Label value={(statsOpen ? '▾ ' : '▸ ') + 'Stats'} fontSize={13} color={Color4.White()} {...UI_FONT_SYMBOL} textAlign="middle-left" uiTransform={{ width: '100%', height: '100%', pointerFilter: 'none' }} />
       </UiEntity>
       {statsOpen && (
         <UiEntity uiTransform={{ flexDirection: 'column', margin: { top: 4 }, padding: { left: 4, right: 4 } }}>
@@ -79,35 +95,51 @@ function Panel() {
       uiTransform={{ positionType: 'absolute', position: { top: 70, left: 12 }, width: 380, flexDirection: 'column', padding: 10, pointerFilter: 'none' }}
       uiBackground={{ color: Color4.create(0, 0, 0, 0.55) }}
     >
-      <Label value="Labyrinthia" fontSize={18} color={Color4.White()} textAlign="top-left" />
-      <Label value={seedHead()} fontSize={16} color={Color4.create(0.7, 1, 0.8, 1)} textAlign="top-left" />
+      <Label value="Labyrinthia" fontSize={18} color={Color4.White()} {...UI_FONT_BOLD} textAlign="top-left" />
+      <Label value={seedHead()} fontSize={16} color={Color4.create(0.7, 1, 0.8, 1)} {...UI_FONT_BOLD} textAlign="top-left" />
       <Label
-        value={`${GRID_W}×${GRID_W} grid · ${SKY_PARCELS}×${SKY_PARCELS} parcels (${SCENE_SIZE} m) · ${s.tiles} tiles · ${s.ramps} ramps`}
-        fontSize={12} color={Color4.White()} textAlign="top-left"
+        value={`${GRID_W}x${GRID_W} grid · ${SKY_PARCELS}x${SKY_PARCELS} parcels (${SCENE_SIZE} m) · ${s.tiles} tiles · ${s.ramps} ramps`}
+        fontSize={12} {...UI_FONT_BODY} color={Color4.White()} textAlign="top-left"
       />
       <Label
         value={`flat tiles L-1/L0/L+1: ${s.levels.join(' / ')} · gen ${s.genMs} ms (${s.slices} slices)${s.fallback ? ' · FALLBACK layout' : ''}`}
-        fontSize={12} color={Color4.White()} textAlign="top-left"
+        fontSize={12} {...UI_FONT_BODY} color={Color4.White()} textAlign="top-left"
       />
       <Label
         value={!s.shift.on ? 'tiers: off (main grid only)'
           : `tiers ${s.shift.tiers}/${CONFIG.levels.count}: ${s.shift.perTier}\n${s.shift.tiles} tiles total · ${s.shift.under} crossings · transitions a ${s.shift.a} / a-mirror ${s.shift.am} / b ${s.shift.b} · ${s.shift.ms} ms${s.shift.note ? ' · ' + s.shift.note : ''}`}
-        fontSize={12} color={Color4.create(0.6, 0.8, 1, 1)} textAlign="top-left"
+        fontSize={12} {...UI_FONT_BODY} color={Color4.create(0.6, 0.8, 1, 1)} textAlign="top-left"
       />
+      <Label value={dressLine()} fontSize={12} {...UI_FONT_BODY} color={Color4.White()} textAlign="top-left" />
     </UiEntity>
   )
 }
 
-function GearButton() {
+/** Die button in the gear's old spot, same tile frame and 36 px ink glyph. Click (Luke, Dec 17) opens the
+ *  "Do you want to reset?" YES/NO drop-down (resetConfirmUi.tsx) instead of resetting; YES there runs randomSeed()
+ *  (Retry Daily in daily mode, random reroll otherwise), exactly as the die did before. Yellow plate while it is open. */
+function DieButton() {
   return (
-    <TileButton id="ui_seed_gear" onPress={() => { playUiClick(); menuOpen = !menuOpen }} fill={menuOpen ? MENU_OPEN_FILL : undefined}>
+    <TileButton id="ui_seed_die" onPress={() => { playUiClick(); if (!isResetConfirmOpen()) closeDailyLeaderboard(); toggleResetConfirm() }}
+      fill={isResetConfirmOpen() ? MENU_OPEN_FILL : undefined}>
       <UiEntity uiTransform={{ width: 36, height: 36, pointerFilter: 'none' }}
-        uiBackground={{ textureMode: 'stretch', texture: { src: 'assets/images/gear.png' }, color: INK }} />
+        uiBackground={{ textureMode: 'stretch', texture: { src: 'assets/images/die.png' }, color: Color4.White() }} />
     </TileButton>
   )
 }
 
-/** Top-centre: overview eye, gear to its right. The overview zoom / rotate row opens to the LEFT of the eye.
+/** Star button (Luke, Dec 17): same tile frame as the eye / die, opens the Daily Leaderboard; yellow plate while it is open. */
+function LeaderboardStarButton() {
+  return (
+    <TileButton id="ui_leaderboard_star" onPress={() => { playUiClick(); if (!isDailyLeaderboardOpen()) closeResetConfirm(); toggleDailyLeaderboard() }}
+      fill={isDailyLeaderboardOpen() ? MENU_OPEN_FILL : undefined}>
+      <UiEntity uiTransform={{ width: 40, height: 40, pointerFilter: 'none' }}
+        uiBackground={{ textureMode: 'stretch', texture: { src: 'assets/images/star.png' }, color: Color4.White() }} />
+    </TileButton>
+  )
+}
+
+/** Top-centre: overview eye, die to its right. The overview zoom / rotate row opens to the LEFT of the eye.
  *  The row measures the canvas, so it also fits ultrawide. */
 function TopBar() {
   return (
@@ -119,7 +151,10 @@ function TopBar() {
         <OverviewEye />
       </UiEntity>
       <UiEntity uiTransform={{ width: TOP_BTN, height: TOP_BTN, margin: { left: TOP_GAP } }}>
-        <GearButton />
+        <DieButton />
+      </UiEntity>
+      <UiEntity uiTransform={{ width: TOP_BTN, height: TOP_BTN, margin: { left: TOP_GAP } }}>
+        <LeaderboardStarButton />
       </UiEntity>
     </UiEntity>
   )
@@ -154,7 +189,7 @@ function SeedMenu() {
       }}
       uiBackground={{ color: Color4.create(0.08, 0.08, 0.10, 0.96) }}
     >
-      <Label value={seedHead()} fontSize={16} color={Color4.create(0.7, 1, 0.8, 1)} textAlign="middle-left" uiTransform={{ height: 24 }} />
+      <Label value={seedHead()} fontSize={16} color={Color4.create(0.7, 1, 0.8, 1)} {...UI_FONT_BOLD} textAlign="middle-left" uiTransform={{ height: 24 }} />
       <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center', margin: { top: 6 } }}>
         <Input
           placeholder="Type a seed"
@@ -205,15 +240,29 @@ function Root() {
   return (
     <UiEntity uiTransform={{ width: '100%', height: '100%', positionType: 'absolute', position: { top: 0, left: 0 }, pointerFilter: 'none' }}>
       <UnderwaterTint />
+      <DrownDeathOverlay />
       <Panel />
-      <CloseCatcher />
       <TopBar />
-      <SeedMenu />
+      <DailyTimerHud />
+      <DailyLeaderboardPanel />
       <AbilityHotbar />
+      {getHoldDebugText() !== '' && (
+        <UiEntity uiTransform={{ positionType: 'absolute', position: { top: 70, left: 0 }, width: '100%', justifyContent: 'center', pointerFilter: 'none' }}>
+          <UiEntity uiTransform={{ padding: { top: 6, bottom: 6, left: 14, right: 14 }, borderRadius: 10 }} uiBackground={{ color: Color4.create(0, 0, 0, 0.6) }}>
+            <Label value={getHoldDebugText()} fontSize={18} color={Color4.White()} {...UI_FONT_BOLD} textAlign="middle-center" />
+          </UiEntity>
+        </UiEntity>
+      )}
+      <DrownBar />
+      <ScreenMask />
+      {/* Reset UI drawn above the mask so it stays visible while the mask slides in under it. */}
+      <ResetConfirmPanel />
+      <WinModal />
     </UiEntity>
   )
 }
 
 export function setupUi(): void {
+  initScreenMask()
   ReactEcsRenderer.setUiRenderer(Root)
 }

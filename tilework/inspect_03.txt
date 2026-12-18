@@ -1,0 +1,32 @@
+model C:\Users\luke\AppData\Roaming\creator-hub\Scenes\dcl-labyrinthia\tilework\tiles_03_work.skp
+Group name='' def='Group#3' hidden=false min=[-5.0, 176.0, -99.75] max=[5.0, 208.0, 0.25] origin=[-5.0, 176.0, -99.75] mat=-
+    faces=24 mats=["M00_Soft_Cloud"]
+Group name='' def='Group#4' hidden=false min=[-11.0, 123.0, -99.75] max=[5.0, 160.0, 0.25] origin=[-11.0, 123.0, -99.75] mat=-
+    faces=29 mats=["M00_Soft_Cloud"]
+Group name='' def='Group#1' hidden=false min=[-16.0, 80.0, -99.75] max=[5.0, 101.0, 0.25] origin=[-16.0, 80.0, -99.75] mat=-
+    faces=22 mats=["M00_Soft_Cloud"]
+Group name='' def='Group#6' hidden=false min=[-5.0, 32.0, -99.75] max=[16.0, 64.0, 0.25] origin=[-5.0, 32.0, -99.75] mat=-
+    faces=31 mats=["M00_Soft_Cloud"]
+Group name='' def='Group#7' hidden=false min=[-16.0, -16.0, -99.75] max=[16.0, 16.0, 0.25] origin=[-16.0, -16.0, -99.75] mat=-
+    faces=42 mats=["M00_Soft_Cloud"]
+Group name='' def='Group#8' hidden=false min=[-5.0, -64.0, -99.75] max=[5.0, -32.0, 0.25] origin=[-5.0, -64.0, -99.75] mat=-
+    faces=20 mats=["M00_Soft_Cloud"]
+Group name='' def='Group#9' hidden=false min=[-5.0, -112.0, -99.75] max=[5.0, -80.0, 11.017] origin=[-5.0, -112.0, -99.75] mat=-
+    faces=22 mats=["M00_Soft_Cloud"]
+Group name='Difference' def='Difference' hidden=false min=[-11.0, 229.147, -13.75] max=[11.0, 250.853, 0.25] origin=[-11.0, 229.147, -13.75] mat=-
+    faces=195 mats=["M00_Soft_Cloud", "-"]
+Group name='' def='Group#9' hidden=false min=[119.311, -112.0, -99.75] max=[129.311, -80.0, 11.017] origin=[119.311, -112.0, -99.75] mat=-
+    faces=22 mats=["M00_Soft_Cloud"]
+Group name='' def='Group#1' hidden=false min=[119.311, -133.0, -88.983] max=[140.311, -112.0, 11.017] origin=[140.311, -112.0, -88.983] mat=-
+    faces=22 mats=["M00_Soft_Cloud"]
+Group name='' def='Group#5' hidden=false min=[140.311, -133.0, -88.983] max=[161.311, -112.0, 11.017] origin=[140.311, -112.0, -88.983] mat=-
+    faces=22 mats=["M00_Soft_Cloud"]
+Group name='' def='Group#9' hidden=false min=[151.311, -112.0, -99.75] max=[161.311, -80.0, 11.017] origin=[151.311, -112.0, -99.75] mat=-
+    faces=22 mats=["M00_Soft_Cloud"]
+Group name='Difference' def='Difference#1' hidden=false min=[129.311, -112.147, -58.03] max=[151.311, -101.295, -44.03] origin=[151.311, -101.295, -47.102] mat=-
+    faces=29 mats=["M00_Soft_Cloud", "-"]
+Group name='Difference' def='Difference#1' hidden=false min=[129.311, -123.0, -58.03] max=[151.311, -112.147, -44.03] origin=[129.311, -123.0, -47.102] mat=-
+    faces=29 mats=["M00_Soft_Cloud", "-"]
+loose faces: 0
+definitions: Group#3(1), Group#4(1), Group#6(1), Group#7(1), Group#8(1), Group#9(3), Group#1(2), Difference(1), Group#5(1), Difference#1(2)
+materials: M00_Soft_Cloud

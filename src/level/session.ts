@@ -19,20 +19,91 @@ import { CONFIG } from '../config'
 import { SeedHolder, seedHolder } from './components'
 import { GenJob, applyPlacedTiles, startGenJob, GRID_W, MIN_Y, BASE_Y, STEP, CELL, MAZE_ORIGIN, Placed, TILE_SCALE } from './generator'
 import { buildLevel, installHoldFloor, isSpawnFloorReady, spawnPoint } from './render'
-import { info, randomSeed } from './state'
-import { startTierJob, TierJob } from './shift'
+import { info, randomSeed, setPreparedSeed } from './state'
+import { isDailyMode, getDailySeed, getDailyDateInfo, getRestartNonce, setupDaily, onLevelBuilt, onSpawnTeleport } from './daily'
+import { startTierJob, TierJob, ShiftResult } from './shift'
+import { startPeakJob, PeakJob } from './peak'
+import { dressLevel } from './dress'
+import { findVoids } from './voids'
+import { findLevelVoids, logLevelVoids, LevelVoid } from './levelVoids'
+import { showVoidMarkers, clearVoidMarkers } from './voidMarkers'
+import { pickLayer1Spawn, PinkBox } from './spawn'
+import { layerWaterLevel } from './waterLevel'
+import { placeKeyOrb, clearKeyOrb } from './keyOrb'
+import { placeWinBowl, clearWinGate } from './winGate'
+import { setWaterLevel } from '../client/water'
 import type { GenResult } from './generator'
 
 let job: GenJob | null = null
 let tierJob: TierJob | null = null
+let peakJob: PeakJob | null = null
+let peakShift: ShiftResult | null = null
 let pendingMain: GenResult | null = null
 let jobStarted = 0
+/** Daily mode: last seen Retry Daily counter (daily.ts). */
+let seenNonce = 0
 let wantTeleport = false
+/** Screen mask (screenMaskUi.tsx): counts spawn teleports after a level build, so the mask knows the player is back at Layer 1. */
+let spawnTeleportSerial = 0
+export function getSpawnTeleportSerial(): number { return spawnTeleportSerial }
 let teleportTimer = 0
 let lastRespawn = 0
 let levelTiles: Placed[] = []
+/** Layer 1 spawn for the current level (spawn.ts); null = old fixed spawn. */
+let layer1Spawn: { x: number; y: number; z: number } | null = null
 let sampleT = 0, prevY = 0
+
+// ─── Preloaded next seed (Dec 17) ─────────────────────────────────────────────
+// Once a level is built, pick the next random seed and generate it (main grid + tiers) in the background with the
+// same time-sliced jobs, keeping only the tile data (no entities). The die / key 1 then request that seed, and the
+// swap skips generation. Only the normal path is preloaded (CONFIG.peak retry off).
+interface Preloaded { startSeed: number; res: GenResult; shift: ShiftResult }
+let preSeed = 0
+let preGen: GenJob | null = null
+let preMain: GenResult | null = null
+let preTier: TierJob | null = null
+let preReady: Preloaded | null = null
+let preWanted = false
+
+function dropPreload(): void {
+  preSeed = 0; preGen = null; preMain = null; preTier = null; preReady = null
+  setPreparedSeed(0)
+}
+
+function startPreload(): void {
+  dropPreload()
+  preSeed = 1 + Math.floor(Math.random() * 999999)
+  preGen = startGenJob(preSeed)
+  setPreparedSeed(preSeed)
+}
+
+function stepPreload(): void {
+  if (preReady || !preSeed) return
+  if (preGen) {
+    const res = preGen.step(CONFIG.genBudgetMs)
+    if (preGen.dead) { dropPreload(); return }
+    if (!res) return
+    preGen = null
+    if (res.winning === null) { dropPreload(); preWanted = true; return }
+    preMain = res
+    preTier = startTierJob(res.tiles, res.winning)
+  }
+  if (preTier && preMain) {
+    const sh = preTier.step(CONFIG.genBudgetMs)
+    if (!sh) return
+    const tierMs = preTier.ms
+    preTier = null
+    preReady = { startSeed: preSeed, res: preMain, shift: sh }
+    preMain = null
+    console.log('[Preload] next seed ' + preSeed + ' ready (gen ' + preReady.res.ms + ' ms + tiers ' + tierMs + ' ms, computed ahead)')
+  }
+}
 let stable: { x: number; y: number; z: number } | null = null
+
+/** Key 1: reset behind the sliding screen mask (screenMaskUi.tsx). Falls back to a direct reset if the UI module fails. */
+function maskedResetFromKey(): void {
+  import('../client/screenMaskUi').then(m => m.requestMaskedReset('key')).catch(() => randomSeed())
+}
 
 /** Deck height at a tile's centre (on its pier, always solid). */
 const deckAt = (p: Placed) => p.y + 0.25 * TILE_SCALE + (p.type === 'ramp' ? STEP / 2 : 0)
@@ -52,17 +123,76 @@ function nearestDeck(x: number, y: number, z: number): { x: number; y: number; z
   return best
 }
 
+/** Drowning respawn (client/drown.ts): same teleport as the spawn on load. */
+export function teleportPlayerToSpawn(): void { teleportToSpawn() }
+
 function teleportToSpawn(): void {
-  const s = spawnPoint()
+  const s = layer1Spawn ?? spawnPoint()
   void movePlayerTo({
     newRelativePosition: Vector3.create(s.x, s.y, s.z),
     cameraTarget: Vector3.create(GRID_W * 16, s.y, GRID_W * 16),
   })
 }
 
+/** Pink zones: one void per level (CONFIG.voids.perLevel) or the plain greedy pick; drawn by voidMarkers.ts. */
+let lastVoidMarks: Array<{ center: { x: number; z: number } }> = []
+function placeVoids(tiles: Placed[], seed: number): PinkBox | null {
+  lastVoidMarks = []
+  const cfg = CONFIG.voids
+  if (!cfg.enabled) { clearVoidMarkers(); return null }
+  let layer1: PinkBox | null = null
+  try {
+    const t0 = Date.now()
+    let marks: LevelVoid[] | ReturnType<typeof findVoids>
+    if (cfg.perLevel) {
+      const r = findLevelVoids(tiles, seed, cfg)
+      logLevelVoids(seed, r, Date.now() - t0)
+      marks = r.picks
+      const pz = r.picks.find(v => v.level === 0)
+      if (pz) layer1 = { x: pz.center.x, z: pz.center.z, sx: pz.size.x, sz: pz.size.z }
+    } else {
+      marks = findVoids(tiles, seed, cfg)
+      console.log(`[Voids] seed ${seed}: ${marks.length} voids (plain pick) · ${Date.now() - t0} ms`)
+    }
+    lastVoidMarks = marks
+    showVoidMarkers(marks)
+  } catch (e) {
+    console.error('[Voids] failed:', e)
+    clearVoidMarkers()
+  }
+  return layer1
+}
+
+/** Water under the CONFIG.water.underDeck deck for this seed (src/level/waterLevel.ts), or the fixed CONFIG.water.y. */
+function placeWater(tiles: Placed[], seed: number): void {
+  try {
+    const w = layerWaterLevel(tiles)
+    setWaterLevel(w.y)
+    console.log('[Water] seed ' + seed + ': y ' + w.y.toFixed(2) + ' · gap ' + w.gap.toFixed(2) + ' m · ' + w.note)
+  } catch (e) {
+    console.error('[Water] level failed:', e)
+  }
+}
+
+/** Spawn on a Layer 1 tile near the Layer 1 pink zone (src/level/spawn.ts). */
+function chooseSpawn(tiles: Placed[], seed: number, pink: PinkBox | null): void {
+  layer1Spawn = null
+  try {
+    const t0 = Date.now()
+    const s = pickLayer1Spawn(tiles, seed, pink)
+    if (!s) return
+    layer1Spawn = s.pos
+    console.log('[Spawn] seed ' + seed + ': Layer 1, deck L' + s.deckLevel + ' (top L' + s.topDeckLevel + ') at (' + s.pos.x.toFixed(1) + ', ' + s.pos.y.toFixed(1) + ', ' + s.pos.z.toFixed(1) + ')'
+      + (s.pink ? ' · ' + s.pinkDist.toFixed(1) + ' m from the Layer 1 pink zone, ' + s.idealDist.toFixed(1) + ' m from the ideal spot' : '') + ' · ' + s.note + ' · ' + (Date.now() - t0) + ' ms')
+  } catch (e) {
+    console.error('[Spawn] failed, using the old spawn:', e)
+  }
+}
+
 export function setupLevel(): void {
   console.log(`[Labyrinthia] client start, config seed ${CONFIG.seed}`)
   installHoldFloor()
+  setupDaily()
   // Optional cross-client seed sync. Must never stop the local level from building.
   try {
     syncEntity(seedHolder, [SeedHolder.componentId], 3000)
@@ -72,18 +202,69 @@ export function setupLevel(): void {
 
   engine.addSystem((dt: number) => {
     // Key 1 = random new seed (E is the Dash now). While the overview camera is open, 1 / 2 / 3 are its zoom / rotate keys instead.
-    if (!isOverviewActive() && inputSystem.isTriggered(InputAction.IA_ACTION_3, PointerEventType.PET_DOWN)) randomSeed()
+    if (!isOverviewActive() && inputSystem.isTriggered(InputAction.IA_ACTION_3, PointerEventType.PET_DOWN)) maskedResetFromKey()
 
     // Synced seed if set, otherwise the config seed (built right away, no waiting for the server).
     const synced = SeedHolder.get(seedHolder).seed
-    const want = synced !== 0 ? synced : CONFIG.seed
-    if (want !== info.requestedSeed) {
+    // Daily mode (Luke, Dec 17): the UTC-date seed, ignoring the synced seed so nobody's old reroll changes today's maze.
+    const daily = isDailyMode()
+    const want = daily ? getDailySeed() : synced !== 0 ? synced : CONFIG.seed
+    const nonce = daily ? getRestartNonce() : 0
+    if (want !== info.requestedSeed || nonce !== seenNonce) {
+      if (nonce !== seenNonce && want === info.requestedSeed) console.log('[Daily] restarting seed ' + want)
+      seenNonce = nonce
       info.requestedSeed = want
       info.status = 'generating'
-      job = startGenJob(want)
-      tierJob = null
-      pendingMain = null
+      clearVoidMarkers()
+      clearKeyOrb()
+      clearWinGate()
+      peakJob = null
+      peakShift = null
+      if (preReady && preReady.startSeed === want) {
+        // Preloaded: skip generation, build from the stored result.
+        pendingMain = preReady.res
+        peakShift = preReady.shift
+        job = null
+        tierJob = null
+        dropPreload()
+        console.log('[Preload] seed ' + want + ' was ready, skipping generation')
+      } else if (preSeed === want && (preGen || preTier)) {
+        // Still being preloaded: carry on with that job instead of starting again.
+        job = preGen
+        tierJob = preTier
+        pendingMain = preMain
+        dropPreload()
+        console.log('[Preload] seed ' + want + ' partly ready, continuing it')
+      } else if (CONFIG.peak.enabled && CONFIG.peak.retry) {
+        // dense peak: main generator + tiers + Layer 1 check, retrying seeds (src/level/peak.ts)
+        peakJob = startPeakJob(want)
+        job = null
+        tierJob = null
+        pendingMain = null
+      } else {
+        job = startGenJob(want)
+        tierJob = null
+        pendingMain = null
+      }
       jobStarted = Date.now()
+    }
+
+    if (peakJob) {
+      const pl = peakJob.step(CONFIG.genBudgetMs)
+      if (pl) {
+        peakJob = null
+        if (!pl.res || !pl.shift || pl.winning === null) {
+          info.status = 'failed'
+          info.winningSeed = 0
+          console.log('[Level] no valid level from seed ' + pl.startSeed)
+        } else {
+          const c = pl.check
+          console.log('[Peak] seed ' + pl.startSeed + ' → ' + pl.winning + ': ' + pl.tries + ' seed(s) tried, ' + pl.rejected + ' rejected'
+            + (c ? ' · Layer 1 pieces ' + c.pieces + ' ' + JSON.stringify(c.sizes) + ', top flat ' + c.topFlat + (c.ok ? '' : ' · KEPT BEST, failed: ' + c.reason) : '') + ' · ' + pl.ms + ' ms')
+          pendingMain = pl.res
+          peakShift = pl.shift
+        }
+      }
     }
 
     if (job) {
@@ -105,17 +286,29 @@ export function setupLevel(): void {
       }
     }
 
-    if (tierJob && pendingMain) {
-      const sh = tierJob.step(CONFIG.genBudgetMs)
+    if ((tierJob || peakShift) && pendingMain) {
+      const sh = peakShift ?? tierJob!.step(CONFIG.genBudgetMs)
       if (sh) {
         const res = pendingMain
-        const shiftMs = tierJob.ms, tierSlices = tierJob.slices
-        tierJob = null; pendingMain = null
+        const shiftMs = tierJob ? tierJob.ms : 0, tierSlices = tierJob ? tierJob.slices : 0
+        tierJob = null; pendingMain = null; peakShift = null
         {
           applyPlacedTiles(sh.main, res.fallback)
+          if (CONFIG.dress.enabled) {
+            const t0 = Date.now()
+            const ds = dressLevel(sh.tiles, res.winning ?? res.startSeed)
+            const ms = Date.now() - t0
+            const by = Object.entries(ds.byVariant).map(([k, n]) => `${k} ${n}`).join(', ')
+            info.dress = { on: true, swapped: ds.swapped, eligible: ds.eligible, byVariant: by, ms }
+            console.log(`[Dress] ${ds.swapped}/${ds.eligible} swapped (${Math.round(100 * ds.swapped / Math.max(1, ds.eligible))}%)${by ? ': ' + by : ''} · ${ms} ms`)
+          } else info.dress = { on: false, swapped: 0, eligible: 0, byVariant: '', ms: 0 }
           buildLevel(sh.tiles)
           levelTiles = sh.tiles
+          chooseSpawn(sh.tiles, res.winning ?? res.startSeed, placeVoids(sh.tiles, res.winning ?? res.startSeed))
+          placeWater(sh.tiles, res.winning ?? res.startSeed)
           setLilypadLevel(sh.tiles, res.winning ?? res.startSeed)
+          placeKeyOrb(sh.tiles, res.winning ?? res.startSeed)
+          placeWinBowl(sh.tiles, res.winning ?? res.startSeed, lastVoidMarks)
           stable = null
           const st = sh.stats
           const perTier = st.tiers.map(t => `T${t.tier} ${t.lattice === 'main' ? 'M' : 'S'}:${t.tiles}${t.tier ? `/${t.loops}L/${t.transA + t.transAMirror + t.transB}tr` : ''}`).join(' · ')
@@ -131,7 +324,13 @@ export function setupLevel(): void {
             status: 'built', winningSeed: res.winning, tiles: res.tiles.length, ramps: res.tiles.filter(p => p.type === 'ramp').length,
             fallback: res.fallback, genMs: res.ms, slices: res.slices, levels: lv, totalMs: Date.now() - jobStarted,
           })
-          console.log(`[Level] seed ${res.startSeed} → ${res.winning}: ${res.tiles.length} tiles, gen ${res.ms} ms over ${res.slices} slices`)
+          console.log(`[Level] seed ${res.startSeed} → ${res.winning}: ${res.tiles.length} tiles, gen ${res.ms} ms over ${res.slices} slices · built ${Date.now() - jobStarted} ms after the request`)
+          if (daily) {
+            const dd = getDailyDateInfo()
+            console.log('[Daily] ' + dd.key + ' seed ' + res.startSeed + ' (final ' + (res.winning ?? res.startSeed) + ')')
+          }
+          onLevelBuilt()
+          if (!daily && !(CONFIG.peak.enabled && CONFIG.peak.retry)) preWanted = true
           wantTeleport = true
           teleportTimer = 0
         }
@@ -144,8 +343,14 @@ export function setupLevel(): void {
       if (isSpawnFloorReady() || teleportTimer > 6) {
         wantTeleport = false
         teleportToSpawn()
+        spawnTeleportSerial++
+        onSpawnTeleport(layer1Spawn ?? spawnPoint())
       }
     }
+
+    // Preload the next seed while nothing else is generating.
+    if (preWanted && info.status === 'built' && !job && !tierJob && !peakJob && !pendingMain) { preWanted = false; startPreload() }
+    if (preSeed && !preReady && !job && !tierJob && !peakJob && info.status === 'built') stepPreload()
 
     // Fell off the level.
     const t = Transform.getOrNull(engine.PlayerEntity)
@@ -158,14 +363,14 @@ export function setupLevel(): void {
         if (Math.abs(t.position.y - prevY) < 0.6 && t.position.y > MIN_Y - 2) stable = { x: t.position.x, y: t.position.y, z: t.position.z }
         prevY = t.position.y
       }
-      // Fell more than fallRescue below that deck, or below the lowest level: back onto the nearest tile centre at that height.
-      const fellFar = stable !== null && t.position.y < stable.y - CONFIG.fallRescue
+      // Below the lowest level (actually fell out of the world): back onto the nearest tile centre at that height.
       const belowAll = t.position.y < MIN_Y - CONFIG.respawnDrop
       // Standing in the water above the optional sea bed (config.water.floorCollider) too long counts as fallen as well.
       const wadeStuck = CONFIG.water.floorCollider && getWadeSeconds() > CONFIG.water.wadeRescueS
-      if (lastRespawn > 1 && (fellFar || belowAll || wadeStuck)) {
+      if (lastRespawn > 1 && (belowAll || wadeStuck)) {
         lastRespawn = 0
         resetWade()
+        if (belowAll) console.log('[Rescue] belowAll triggered at y=' + t.position.y.toFixed(2) + ' (threshold=' + (MIN_Y - CONFIG.respawnDrop).toFixed(2) + ')')
         const back = stable ? nearestDeck(stable.x, stable.y - 1.5, stable.z) : null
         if (back) {
           void movePlayerTo({ newRelativePosition: Vector3.create(back.x, back.y, back.z) })

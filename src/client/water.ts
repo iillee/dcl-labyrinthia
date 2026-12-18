@@ -11,17 +11,31 @@
 import {
   engine, Entity, Transform, MeshRenderer, MeshCollider, ColliderLayer, Material, MaterialTransparencyMode,
   Animator, Tween, GltfContainer, GltfNodeModifiers, Billboard, BillboardMode, AudioSource,
-  TextureFilterMode, TextureWrapMode,
+  TextureFilterMode, TextureWrapMode, GltfContainerLoadingState, LoadingState,
 } from '@dcl/sdk/ecs'
 import { Color3, Color4, Vector2, Vector3 } from '@dcl/sdk/math'
 import { isMobile } from '@dcl/sdk/platform'
 import { CONFIG } from '../config'
 import { WATER_SURFACE } from './waterLook'
+import { STEP } from '../level/generator'
 
 const W = WATER_SURFACE
 const WADE_SOUND_SRC = 'assets/sounds/water.mp3'
 /** Pixelwars ocean bed (src/shared/waterLook.ts OCEAN_AMBIENCE_SRC there). */
 const AMBIENCE_SRC = 'assets/sounds/ocean.mp3'
+/** Flagtag's water rise/lower loop (flagtag assets/sounds/waterrise.mp3, 33.7 s, copied untouched). */
+const DRAIN_SOUND_SRC = 'assets/sounds/waterrise.mp3'
+/** Flagtag plays it global + looping at 0.075; the clip itself is quiet (mean ~-47 dB), so raise this if it is hard to hear. */
+// Loudness measured with ffmpeg ebur128: waterrise.mp3 is -42.6 LUFS (peak -13.7 dBFS), the ocean ambience ocean.mp3 is
+// -33.8 LUFS and plays at 0.2. At Flagtag's 0.075 the drain loop lands near -65 LUFS, ~17 LU under the ambience, so it was
+// inaudible. At 1.0 it sits near -42.6 LUFS, ~5 LU above the ambience (peak stays ~-14 dBFS, no clipping).
+const DRAIN_SOUND_VOLUME = 1.0
+/** Cryocene's obelisk ignition grind (dcl-snowdrift assets/sounds/obelisk.mp3, 4.4 s, copied untouched). -12.0 LUFS, peak -0.6 dBFS. */
+const GRIND_SOUND_SRC = 'assets/sounds/obelisk.mp3'
+/** Cryocene plays it at 0.8 on mobile (global); 0.7 here lands near -15 LUFS, clearly above the ocean ambience (~-48 LUFS). */
+const GRIND_SOUND_VOLUME = 0.7
+/** Seconds the grind plays alone before the waterrise loop joins (capped at 35% of a short drain so the loop still plays). */
+const GRIND_LEAD_S = 1.2
 /** Feet this far under the surface still count as wading (deeper = sinking, no wade effects). */
 const WADE_BAND = 2.0
 const HEAD_HEIGHT = 1.7
@@ -77,7 +91,331 @@ function scrollTexture(ent: Entity): void {
   Tween.setTextureMoveContinuous(ent, Vector2.create(x / len, z / len), W.softNormalSpeed)
 }
 
+
+// ─── Pixelwars sea, static (CONFIG.water.pixelwarsSea) ─────────────────────────
+// Pixelwars water without its waves: the same swell meshes (near / mid / far rings, 16 m radial step) shown at their flat
+// base pose (no 'wave' clip, no Animator), the flat rim that fades from the water blue to the pale horizon colour, and
+// Pixelwars' two haze rings just inside the parcel edge (the "fog"). Meshes and textures are copies of Pixelwars assets.
+// Everything hangs under one root at the scene centre, so setWaterLevel() moves the sea and the haze together.
+const SEA = {
+  near: 'assets/models/water-swell-48-near.glb',
+  mid: 'assets/models/water-swell-48-mid.glb',
+  far: 'assets/models/water-swell-48-far.glb',
+  lite: 'assets/models/water-swell-48-lite.glb',
+  /** Calm copies: same vertices, normals, UVs and triangles, but no 'wave' clip and no morph targets at all, so they
+   *  cannot animate. Used when CONFIG.water.seaMotion is 'calm'. */
+  nearCalm: 'assets/models/water-swell-48-near-calm.glb',
+  midCalm: 'assets/models/water-swell-48-mid-calm.glb',
+  farCalm: 'assets/models/water-swell-48-far-calm.glb',
+  liteCalm: 'assets/models/water-swell-48-lite-calm.glb',
+  flat: 'assets/models/water-flat.glb',
+  flatLite: 'assets/models/water-flat-lite.glb',
+  haze: 'assets/models/water-haze.glb',
+  horizon: 'assets/textures/water-horizon.png',
+  horizonGlow: 'assets/textures/water-horizon-glow.png',
+  hazeMask: 'assets/textures/water-haze.png',
+  /** Pixelwars RIM_COLOR / HAZE_COLOR (midday horizon tone). */
+  rim: { r: 0.73, g: 0.83, b: 0.91 },
+  hazeColor: { r: 0.73, g: 0.83, b: 0.91, a: 0.92 },
+  /** Pixelwars haze band: metres under / above the water, and the second ring's gap and edge inset. */
+  hazeBelowM: 24,
+  hazeAboveM: 130,
+  hazeOuterGapM: 4,
+  hazeOuterInsetM: 2,
+  /** Pixelwars WATER.edgeInsetM: the rim stops this far inside the parcel edge. */
+  edgeInsetM: 6,
+  /** The meshes are built for Pixelwars' 80 x 80 parcel scene (1280 m). */
+  builtForM: 1280,
+}
+let seaRoot: Entity = 0 as Entity
+
+type SeaShade = Parameters<typeof Material.setPbrMaterial>[1]
+const seaPending: { e: Entity; shade: SeaShade; scroll: boolean }[] = []
+let seaWatch = false
+
+/** Materials set before a GLB finishes loading may not stick (Pixelwars water.ts), so shade once it is in. */
+function seaPump(): void {
+  for (let i = seaPending.length - 1; i >= 0; i--) {
+    const it = seaPending[i]
+    if (!Transform.getOrNull(it.e)) { seaPending.splice(i, 1); continue }
+    if (GltfContainerLoadingState.getOrNull(it.e)?.currentState !== LoadingState.FINISHED) continue
+    GltfNodeModifiers.createOrReplace(it.e, {
+      modifiers: [{ path: '', castShadows: false, material: { material: { $case: 'pbr', pbr: it.shade } } }],
+    })
+    if (it.scroll) scrollTexture(it.e)
+    seaPending.splice(i, 1)
+  }
+  if (!seaPending.length) { engine.removeSystem(seaPump); seaWatch = false }
+}
+
+function seaMesh(src: string, shade: SeaShade, scroll: boolean, pos = Vector3.Zero(), scale = Vector3.One(), swell = false): Entity {
+  const e = engine.addEntity()
+  Transform.create(e, { parent: seaRoot, position: pos, scale })
+  GltfContainer.create(e, { src, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
+  // Swell GLBs carry a 'wave' clip that the explorer auto-plays when the entity has no Animator, and the clip's first
+  // frame is already a full swell (weights 1,0,1,0,1,0). So always add an Animator: calm = weight 0, which leaves the flat
+  // base mesh (all morph weights 0); waves = Pixelwars' looping clip.
+  if (swell && CONFIG.water.seaMotion === 'waves') {
+    const waves = true
+    Animator.create(e, { states: [{ clip: 'wave', playing: waves, loop: true, speed: 1, weight: waves ? 1 : 0 }] })
+  }
+  seaPending.push({ e, shade, scroll })
+  if (!seaWatch) { seaWatch = true; engine.addSystem(seaPump) }
+  surfaceEnts.push(e)
+  return e
+}
+
+/** Pixelwars swellShade: glossy water blue, scrolling soft normal (bump UVs are baked in metres / 120). */
+function seaSwellShade(): SeaShade {
+  const c = W.color
+  return {
+    albedoColor: Color4.create(c.r, c.g, c.b, 1),
+    metallic: W.metallic,
+    roughness: W.gloss ? W.glossRoughness : W.roughness,
+    specularIntensity: W.gloss ? W.glossSpecular : W.specular,
+    reflectivityColor: W.gloss ? Color3.create(W.glossReflectivity.r, W.glossReflectivity.g, W.glossReflectivity.b) : Color3.create(c.r, c.g, c.b),
+    transparencyMode: MaterialTransparencyMode.MTM_OPAQUE,
+    castShadows: false,
+    texture: repeatTex(W.albedoSrc),
+    bumpTexture: Material.Texture.Common({ src: W.softNormalSrc, wrapMode: TextureWrapMode.TWM_REPEAT, filterMode: TextureFilterMode.TFM_TRILINEAR }),
+  }
+}
+
+/** Pixelwars addFlat: the rim mask multiplies the water colour, the glow mask adds the horizon colour. */
+function seaRimShade(): SeaShade {
+  const c = W.color
+  return {
+    texture: Material.Texture.Common({ src: SEA.horizon }),
+    albedoColor: Color4.create(c.r, c.g, c.b, 1),
+    emissiveTexture: Material.Texture.Common({ src: SEA.horizonGlow }),
+    emissiveColor: Color3.create(SEA.rim.r, SEA.rim.g, SEA.rim.b),
+    emissiveIntensity: 1,
+    metallic: W.metallic,
+    roughness: W.roughness,
+    specularIntensity: W.specular,
+    reflectivityColor: Color3.create(c.r, c.g, c.b),
+    transparencyMode: MaterialTransparencyMode.MTM_OPAQUE,
+    castShadows: false,
+  }
+}
+
+function seaHazeShade(): SeaShade {
+  const c = SEA.hazeColor
+  return {
+    texture: Material.Texture.Common({ src: SEA.hazeMask }),
+    albedoColor: Color4.create(c.r, c.g, c.b, c.a),
+    emissiveTexture: Material.Texture.Common({ src: SEA.hazeMask }),
+    emissiveColor: Color3.create(c.r, c.g, c.b),
+    emissiveIntensity: 0.65,
+    roughness: 1,
+    metallic: 0,
+    specularIntensity: 0,
+    transparencyMode: MaterialTransparencyMode.MTM_ALPHA_BLEND,
+    castShadows: false,
+  }
+}
+
+function buildPixelwarsSea(): void {
+  const S = sceneSize()
+  const k = S / SEA.builtForM
+  seaRoot = engine.addEntity()
+  Transform.create(seaRoot, { position: Vector3.create(S / 2, surfaceY, S / 2), scale: Vector3.create(k, 1, k) })
+  surfaceEnts.push(seaRoot)
+  const swell = seaSwellShade()
+  const desktop: Entity[] = []
+  if (isMobile()) {
+    seaMesh((CONFIG.water.seaMotion === 'waves' ? SEA.lite : SEA.liteCalm), swell, true, Vector3.Zero(), Vector3.One(), true)
+    seaMesh(SEA.flatLite, seaRimShade(), false)
+  } else {
+    desktop.push(seaMesh((CONFIG.water.seaMotion === 'waves' ? SEA.near : SEA.nearCalm), swell, true, Vector3.Zero(), Vector3.One(), true))
+    desktop.push(seaMesh((CONFIG.water.seaMotion === 'waves' ? SEA.mid : SEA.midCalm), swell, true, Vector3.Zero(), Vector3.One(), true))
+    desktop.push(seaMesh((CONFIG.water.seaMotion === 'waves' ? SEA.far : SEA.farCalm), swell, true, Vector3.Zero(), Vector3.One(), true))
+    desktop.push(seaMesh(SEA.flat, seaRimShade(), false))
+    // Swap to the mobile pair if the client turns out to be mobile a moment later (as the old wave mesh did).
+    let age = 0
+    const tick = (dt: number): void => {
+      age += dt
+      if (isMobile()) {
+        for (const d of desktop) { engine.removeEntity(d); const i = surfaceEnts.indexOf(d); if (i >= 0) surfaceEnts.splice(i, 1) }
+        seaMesh((CONFIG.water.seaMotion === 'waves' ? SEA.lite : SEA.liteCalm), swell, true, Vector3.Zero(), Vector3.One(), true)
+        seaMesh(SEA.flatLite, seaRimShade(), false)
+        engine.removeSystem(tick)
+      } else if (age > 5) engine.removeSystem(tick)
+    }
+    engine.addSystem(tick)
+  }
+  // Haze rings (unit cylinder in the GLB; scale = radius, height). Local to the root, so they sit on the water.
+  const half = SEA.builtForM / 2
+  const innerR = Math.max(16, half - 8)
+  const outerR = Math.max(innerR + 1, Math.min(innerR + SEA.hazeOuterGapM, half - SEA.hazeOuterInsetM))
+  const h1 = SEA.hazeBelowM + SEA.hazeAboveM
+  const h2 = h1 * 2
+  const center = -SEA.hazeBelowM + h1 / 2
+  const haze = seaHazeShade()
+  seaMesh(SEA.haze, haze, false, Vector3.create(0, -(h2 / 2 - center), 0), Vector3.create(outerR, h2, outerR))
+  seaMesh(SEA.haze, haze, false, Vector3.create(0, -SEA.hazeBelowM, 0), Vector3.create(innerR, h1, innerR))
+  console.log('[Water] Pixelwars sea, motion ' + CONFIG.water.seaMotion + ', scene ' + S + ' m, scale ' + k.toFixed(3))
+}
+
+
 let surfaceY = 0
+/** Normal (undrained) water height of the current level, set by setWaterLevel. */
+let baseY = 0
+/** The water surface entities (wave mesh or flat plane), moved by setWaterLevel. */
+const surfaceEnts: Entity[] = []
+let levelVersion = 0
+
+/** Current water surface height (world Y). */
+export function getWaterLevel(): number { return built ? surfaceY : CONFIG.water.y }
+/** Alias: the live water surface height, including the core-loop drain animation. */
+export const getWaterY = getWaterLevel
+/** Normal water height of this level before any drain (lilypads ride relative to it). */
+export function getBaseWaterLevel(): number { return built ? baseY : CONFIG.water.y }
+/** Changes whenever the water height changes (lilypads rebuild themselves on it). */
+export function getWaterLevelVersion(): number { return levelVersion }
+
+/** Move the water surface to world height y (no-op if unchanged or water disabled). */
+export function setWaterLevel(y: number): void {
+  if (!CONFIG.water.enabled) return
+  // New level / seed: cancel any drain and snap back to the normal height.
+  const wasDrained = drainOffset !== 0 || drainTo !== 0 || drainActive
+  drainOffset = 0; drainFrom = 0; drainTo = 0; drainT = 0; drainDur = 0; drainActive = false; drainWanted = false; drainStage = 0
+  setDrainSound(false) // instant snap (new level / seed), not a drain: make sure the drain loop is off
+  loopDelayLeft = -1
+  stopGrindSound()
+  baseY = y
+  if (Math.abs(y - surfaceY) < 1e-4 && !wasDrained) return
+  surfaceY = y
+  levelVersion++
+  // Pixelwars sea: only the root moves; its children (meshes, haze) are placed relative to it.
+  const move = seaRoot ? surfaceEnts.filter(e => e === seaRoot) : surfaceEnts
+  for (const e of move) { const t = Transform.getMutableOrNull(e); if (t) t.position.y = y }
+  console.log('[Water] surface moved to y=' + y.toFixed(2))
+}
+function moveSurface(y: number): void {
+  const move = seaRoot ? surfaceEnts.filter(e => e === seaRoot) : surfaceEnts
+  for (const e of move) { const t = Transform.getMutableOrNull(e); if (t) t.position.y = y }
+}
+
+// ─── Core-loop drain (Luke, Dec 17) ───────────────────────────────────────────
+// The magenta orb resting in the magenta bowl drains the water by drainLevels levels; picking the orb up refills it.
+// The offset eases in-out from where the water is now to the target, so putting the orb back mid-animation reverses
+// smoothly from the current height. The live height is surfaceY, so everything reading getWaterLevel() follows it.
+// Does NOT bump levelVersion (that would rebuild the lilypads every frame); the sea root and its haze move together.
+let drainOffset = 0
+let drainFrom = 0
+let drainTo = 0
+let drainT = 0
+let drainDur = 0
+let drainActive = false
+let drainWanted = false
+
+export function drainDistance(): number { return Math.max(0, CONFIG.water.drainLevels) * STEP }
+
+let drainStage = 0
+/** Ask for drain stage 0 (Layer 1 water), 1 (magenta orb seated: down drainLevels), 2 (magenta + yellow seated: down
+ *  2 x drainLevels) or 3 (magenta + yellow + green seated: down 3 x drainLevels, Layer 4 water). The water never goes below
+ *  y = 0. Safe to call every frame. */
+export function setWaterDrainStage(stage: number): void {
+  if (!CONFIG.water.enabled || !built) return
+  const st = Math.max(0, Math.min(3, Math.round(stage)))
+  const target = Math.min(st * drainDistance(), Math.max(0, baseY))
+  if (st === drainStage && Math.abs(target - drainTo) < 1e-6) return
+  const goingDown = target > drainOffset
+  drainStage = st
+  drainWanted = st > 0
+  drainFrom = drainOffset
+  drainTo = target
+  const full = goingDown ? CONFIG.water.drainS : CONFIG.water.refillS
+  const span = drainDistance() || 1
+  drainDur = Math.max(0, full) * Math.abs(drainTo - drainFrom) / span
+  drainT = 0
+  drainActive = drainDur > 1e-3 && Math.abs(drainTo - drainFrom) > 1e-4
+  if (!drainActive) drainOffset = drainTo
+  if (drainActive && goingDown) {
+    // Drain start (Luke, Dec 17): Cryocene obelisk grind first, then the waterrise loop joins after GRIND_LEAD_S.
+    playGrindSound()
+    setDrainSound(false)
+    loopDelayLeft = Math.min(GRIND_LEAD_S, drainDur * 0.35)
+  } else {
+    // Refill (water rising), snap, or a reversal to rising: no grind; waterrise loop as before.
+    loopDelayLeft = -1
+    if (!goingDown) stopGrindSound()
+    setDrainSound(drainActive) // loop while the water moves; off if it snapped straight to the target
+  }
+  applyDrain()
+  console.log('[Drain] stage ' + st + ': water from y ' + (baseY - drainFrom).toFixed(2) + ' to y ' + (baseY - drainTo).toFixed(2) + ' over ' + drainDur.toFixed(1) + ' s')
+}
+export function getWaterDrainStage(): number { return drainStage }
+
+/** Ask for the drained (true = stage 1) or normal (false = stage 0) water. Safe to call every frame. */
+export function setWaterDrained(on: boolean): void { setWaterDrainStage(on ? 1 : 0) }
+export function isWaterDrained(): boolean { return drainWanted }
+
+function applyDrain(): void {
+  const y = baseY - drainOffset
+  if (Math.abs(y - surfaceY) < 1e-5) return
+  surfaceY = y
+  moveSurface(y)
+}
+
+// ─── Water drain / refill sound (Luke, Dec 17) ───────────────────────────────
+// Flagtag's interior water cycle loops assets/sounds/waterrise.mp3 (global, looping, volume 0.075) while its water is
+// rising or lowering and stops it once the water arrives. Same here: the loop runs only while drainActive is true.
+let drainSoundEnt: Entity | null = null
+let drainSoundOn = false
+// Start/stop with a full AudioSource put (createOrReplace), the same restart pattern the working Labyrinthia sounds use
+// (audio.ts, keyOrb.ts), instead of flipping playing on the mutable component.
+function setDrainSound(on: boolean): void {
+  if (!drainSoundEnt || on === drainSoundOn) return
+  drainSoundOn = on
+  AudioSource.createOrReplace(drainSoundEnt, {
+    audioClipUrl: DRAIN_SOUND_SRC, playing: on, loop: true, volume: DRAIN_SOUND_VOLUME, global: true, currentTime: 0
+  })
+  console.log('[Water] drain sound ' + (on ? 'start (volume ' + DRAIN_SOUND_VOLUME + ')' : 'stop'))
+}
+
+// ─── Obelisk grind on drain start (Luke, Dec 17) ─────────────────────────────
+let grindSoundEnt: Entity | null = null
+/** >= 0 while the waterrise loop is waiting for the grind lead-in; counts down in drainSystem. */
+let loopDelayLeft = -1
+function playGrindSound(): void {
+  if (!grindSoundEnt) return
+  AudioSource.createOrReplace(grindSoundEnt, {
+    audioClipUrl: GRIND_SOUND_SRC, playing: true, loop: false, volume: GRIND_SOUND_VOLUME, global: true, currentTime: 0
+  })
+  console.log('[Water] obelisk grind start (volume ' + GRIND_SOUND_VOLUME + ')')
+}
+function stopGrindSound(): void {
+  if (!grindSoundEnt) return
+  const a = AudioSource.getOrNull(grindSoundEnt)
+  if (!a || !a.playing) return
+  AudioSource.createOrReplace(grindSoundEnt, {
+    audioClipUrl: GRIND_SOUND_SRC, playing: false, loop: false, volume: GRIND_SOUND_VOLUME, global: true, currentTime: 0
+  })
+  console.log('[Water] obelisk grind stop')
+}
+
+function drainSystem(dt: number): void {
+  if (!drainActive) return
+  if (loopDelayLeft >= 0) {
+    loopDelayLeft -= dt
+    if (loopDelayLeft <= 0) { loopDelayLeft = -1; setDrainSound(true) }
+  }
+  drainT += dt
+  const u = Math.min(1, drainT / drainDur)
+  const e = u * u * (3 - 2 * u)
+  drainOffset = drainFrom + (drainTo - drainFrom) * e
+  if (u >= 1) {
+    drainOffset = drainTo
+    drainActive = false
+    loopDelayLeft = -1
+    setDrainSound(false)
+    console.log('[Drain] ' + (drainWanted ? 'drained' : 'refilled') + ': water y ' + (baseY - drainOffset).toFixed(2))
+  }
+  applyDrain()
+}
+
 const fullSrc = (): string => (isCircle() ? W.meshSrc : W.squareMeshSrc)
 const liteSrc = (): string => (isCircle() ? W.meshLiteSrc : W.squareMeshLiteSrc)
 
@@ -98,6 +436,7 @@ function addWaveMesh(src: string, playClip: boolean): Entity {
     modifiers: [{ path: '', castShadows: false, material: { material: { $case: 'pbr', pbr: shade() } } }],
   })
   scrollTexture(e)
+  surfaceEnts.push(e)
   return e
 }
 
@@ -112,6 +451,7 @@ function addFlatPlane(): Entity {
   if (isCircle()) MeshRenderer.setCylinder(e, 0.5, 0.5)
   else MeshRenderer.setBox(e)
   Material.setPbrMaterial(e, shade())
+  surfaceEnts.push(e)
   return e
 }
 
@@ -140,6 +480,7 @@ function watchMobile(desktop: Entity): void {
     age += dt
     if (isMobile()) {
       engine.removeEntity(desktop)
+      surfaceEnts.splice(surfaceEnts.indexOf(desktop), 1)
       addWaveMesh(liteSrc(), true)
       engine.removeSystem(tick)
     } else if (age > 5) engine.removeSystem(tick)
@@ -268,14 +609,49 @@ function effects(dt: number): void {
   havePrev = true
 }
 
+// ── Orb splash (Luke, Dec 17: "play the splash sound when the ball falls in the water and also add the splash particles") ──
+/** The player's only water sound: the looped wade clip water.mp3 (2.1 s), played here once as a positional one-shot. */
+const ORB_SPLASH_VOLUME = 0.4 // player wade loop is CONFIG.water.volume (0.5), global; the 0.8 m orb is a bit quieter
+const ORB_SPLASH_POOL = 3
+const orbSplashSnd: Entity[] = []
+let orbSplashIdx = 0
+/**
+ * Splash for a key orb entering the water at (x, z): the player plunge particle burst (spawnSplash), scaled down for the
+ * 0.8 m orb and by its impact speed, plus water.mp3 once at that spot on the surface (positional, so it is heard nearby).
+ * Leaves the player's own splash / wade behaviour untouched.
+ */
+export function orbWaterSplash(x: number, z: number, impactSpeed: number): void {
+  if (!built || !CONFIG.water.enabled) return
+  const y = surfaceY
+  if (CONFIG.water.splashes && pool.length > 0) {
+    // power 0.6 (gentle drop) .. 1.4 (fast throw); the player plunge is 8 particles at power 2, wading 2-3 at power 1.
+    const power = Math.min(1.4, Math.max(0.6, 0.5 + Math.max(0, impactSpeed) * 0.06))
+    const n = Math.round(3 + 2 * power) // 4 .. 6 particles
+    for (let i = 0; i < n; i++) spawnSplash(x, z, y, power)
+  }
+  if (!CONFIG.water.sound) return
+  if (orbSplashSnd.length === 0) {
+    for (let i = 0; i < ORB_SPLASH_POOL; i++) {
+      const e = engine.addEntity()
+      Transform.create(e, { position: { x, y, z } })
+      orbSplashSnd.push(e)
+    }
+  }
+  const e = orbSplashSnd[orbSplashIdx++ % ORB_SPLASH_POOL]
+  Transform.getMutable(e).position = { x, y, z }
+  AudioSource.createOrReplace(e, { audioClipUrl: WADE_SOUND_SRC, playing: true, loop: false, volume: ORB_SPLASH_VOLUME, global: false, currentTime: 0 })
+}
+
 let built = false
 /** Client only (no ~system imports, so it can be a static import). */
 export function setupWater(): void {
   if (built || !CONFIG.water.enabled) return
   built = true
   surfaceY = CONFIG.water.y
+  baseY = surfaceY
   if (CONFIG.water.floorCollider) addSeaBed()
-  if (!CONFIG.water.waves) addFlatPlane()
+  if (CONFIG.water.pixelwarsSea) buildPixelwarsSea()
+  else if (!CONFIG.water.waves) addFlatPlane()
   else if (isMobile()) addWaveMesh(liteSrc(), true)
   else watchMobile(addWaveMesh(fullSrc(), true))
   initPool()
@@ -288,6 +664,13 @@ export function setupWater(): void {
   soundEnt = engine.addEntity()
   Transform.create(soundEnt, { parent: engine.CameraEntity })
   AudioSource.create(soundEnt, { audioClipUrl: WADE_SOUND_SRC, playing: false, loop: true, volume: CONFIG.water.volume, global: true })
+  drainSoundEnt = engine.addEntity()
+  Transform.create(drainSoundEnt, { parent: engine.CameraEntity })
+  AudioSource.create(drainSoundEnt, { audioClipUrl: DRAIN_SOUND_SRC, playing: false, loop: true, volume: DRAIN_SOUND_VOLUME, global: true })
+  grindSoundEnt = engine.addEntity()
+  Transform.create(grindSoundEnt, { parent: engine.CameraEntity })
+  AudioSource.create(grindSoundEnt, { audioClipUrl: GRIND_SOUND_SRC, playing: false, loop: false, volume: GRIND_SOUND_VOLUME, global: true })
   engine.addSystem(effects, 6, 'water-fx')
+  engine.addSystem(drainSystem, 4, 'water-drain')
   console.log('[Water] y=' + surfaceY + ' size=' + waterSize() + ' m shape=' + CONFIG.water.shape + ' waves=' + CONFIG.water.waves + ' floor=' + CONFIG.water.floorCollider)
 }

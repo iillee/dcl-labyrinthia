@@ -79,6 +79,10 @@ export interface Placed {
   model?: string
   /** Stack tier (0 = the normal generator; see shift.ts). */
   tier?: number
+  /** Cosmetic alternate model name set by dress.ts (e.g. 'gate'); absent = base tile. */
+  variant?: string
+  /** Peak-first Layer 1 tile (shift.ts planPeak / connectPeak, CONFIG.peakFirst). */
+  peak?: 1
 }
 
 // ─── Private grid state ─────────────────────────────────────────────

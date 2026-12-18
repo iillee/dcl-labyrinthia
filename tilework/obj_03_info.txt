@@ -1,0 +1,11 @@
+g8_Difference.obj objs=1 verts=219 faces=434 min=[-11.0, -13.75, -250.853] max=[11.0, 0.25, -229.147] mats=['M00_Soft_Cloud', 'FrontColor']
+    z=-229.147 up area=120.10
+    z=-250.853 down area=120.10
+g13_Difference_1.obj objs=1 verts=42 faces=80 min=[129.311, -58.03, 101.295] max=[151.311, -44.03, 112.147] mats=['M00_Soft_Cloud.001', 'FrontColor.001']
+    z=112.147 up area=66.42
+    z=101.295 down area=120.09
+g6_Group_8.obj objs=1 verts=36 faces=68 min=[-5.0, -99.75, 32.0] max=[5.0, 0.25, 64.0] mats=['M00_Soft_Cloud.002']
+    z=64.0 up area=30.00
+    z=53.0 up area=860.00
+    z=43.0 down area=860.00
+    z=32.0 down area=30.00
