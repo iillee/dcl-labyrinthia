@@ -15,7 +15,7 @@ import { Vector3, Quaternion, Color3, Color4 } from '@dcl/sdk/math'
 import { CONFIG } from '../config'
 import { Placed, STEP, TILE_SCALE } from './generator'
 import { tileMaterial } from './render'
-import { layerWaterLevel } from './waterLevel'
+import { drainStageWaters } from './waterLevel'
 import { findVoidCandidates, Void } from './voids'
 import { getWaterY, getWaterDrainStage } from '../client/water'
 import { randomSeed } from './state'
@@ -75,11 +75,8 @@ export function pickWinBowlVoid(
   seed: number,
   existingVoids: Array<{ center: { x: number; z: number } }> = [],
 ): { voidPick: Void | null; bottomCount: number; stage2WaterY: number; usedFallback: boolean; sidesUsed: number; tier: WinBowlTier } {
-  const baseWaterY = layerWaterLevel(tiles).y
-  const drainStep = Math.max(0, CONFIG.water.drainLevels) * STEP
   // Stage 2 water = base − 2 drain steps, never below the lowest water floor CONFIG.water.y (1.58 m, see client/water.ts).
-  const floorY = Math.max(0, CONFIG.water.y)
-  const stage2WaterY = Math.max(floorY, baseWaterY - Math.min(2 * drainStep, Math.max(0, baseWaterY - floorY)))
+  const stage2WaterY = drainStageWaters(tiles)[2]
 
   const isFree = (v: { center: { x: number; z: number } }) => existingVoids.every(o => Math.hypot(v.center.x - o.center.x, v.center.z - o.center.z) > 10)
   const isLow = (v: Void) => v.walkTopY < stage2WaterY

@@ -319,7 +319,8 @@ let drainStage = 0
 export function setWaterDrainStage(stage: number): void {
   if (!CONFIG.water.enabled || !built) return
   const st = Math.max(0, Math.min(3, Math.round(stage)))
-  const target = Math.min(st * drainDistance(), Math.max(0, baseY - CONFIG.water.y))
+  // LAB-71: stage 3 (green orb seated) always drains all the way to CONFIG.water.y (1.58 m) to uncover the white finish bowl.
+  const target = st >= 3 ? Math.max(0, baseY - CONFIG.water.y) : Math.min(st * drainDistance(), Math.max(0, baseY - CONFIG.water.y))
   if (st === drainStage && Math.abs(target - drainTo) < 1e-6) return
   const goingDown = target > drainOffset
   drainStage = st

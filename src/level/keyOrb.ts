@@ -40,7 +40,7 @@ import { walkAdjacency } from './peak'
 import { getBaseWaterLevel } from '../client/water'
 import { swimState } from '../client/swim'
 import { pickLayer1Spawn } from './spawn'
-import { layerWaterLevel } from './waterLevel'
+import { layerWaterLevel, drainStageWaters } from './waterLevel'
 import { startFall, stepFall, FallState } from '../systems/gravity'
 import { getWaterLevel, setWaterDrained, setWaterDrainStage, orbWaterSplash } from '../client/water'
 
@@ -162,7 +162,7 @@ export function pickKeySpot(tiles: Placed[], seed: number, cfg: KeyCfg = CONFIG.
   const ok = (p: Placed) => {
     if (!isFlat(p)) return false
     const deck = p.y + DECK_TOP
-    if (deck <= waterY + cfg.minAboveWater) return false
+    if (deck <= waterY + Math.max(cfg.minAboveWater, ORB_WAVE_CREST)) return false
     const c = centreOf(p)
     // Pink zone: the tile centre within half the pink tile plus a tile's half-cell is "in or next to" it.
     if (pinks.some(b => Math.abs(c.x - b.x) < b.sx / 2 + HALF && Math.abs(c.z - b.z) < b.sz / 2 + HALF)) return false
@@ -171,7 +171,7 @@ export function pickKeySpot(tiles: Placed[], seed: number, cfg: KeyCfg = CONFIG.
   }
   let cands = tiles.map((p, i) => ({ p, i })).filter(c => ok(c.p))
   // Fallback if the spawn clearance removed everything: drop it.
-  if (!cands.length) cands = tiles.map((p, i) => ({ p, i })).filter(c => isFlat(c.p) && c.p.y + DECK_TOP > waterY + cfg.minAboveWater)
+  if (!cands.length) cands = tiles.map((p, i) => ({ p, i })).filter(c => isFlat(c.p) && c.p.y + DECK_TOP > waterY + Math.max(cfg.minAboveWater, ORB_WAVE_CREST))
   if (!cands.length) return null
   const rand = rng((seed * 2654435761) ^ 0x4b455931)
   const k = Math.floor(rand() * cands.length)
@@ -2021,7 +2021,8 @@ export interface Layer2Plan {
  * framing the bowl, not in / next to a pink zone, not the magenta orb spot; nearest to the bowl.
  */
 export function planLayer2(tiles: Placed[], seed: number): Layer2Plan {
-  const drainedWater = getBaseWaterLevelSafe(tiles) - Math.max(0, CONFIG.water.drainLevels) * STEP
+  const swAll = drainStageWaters(tiles)
+  const drainedWater = swAll[1]
   const out: Layer2Plan = { zone: null, neighbors: 0, spot: null, drainedWater, note: '' }
   if (!CONFIG.key.layer2.enabled || !CONFIG.voids.enabled || !CONFIG.voids.perLevel || !tiles.length) { out.note = 'disabled'; return out }
   const picks = findLevelVoids(tiles, seed).picks
@@ -2033,7 +2034,8 @@ export function planLayer2(tiles: Placed[], seed: number): Layer2Plan {
   const floorDrop = 0.75 * pinkScale()
   const cands = picks.filter(v => v !== l1 && v.level > 0
     && v.walkTopY < l1.walkTopY - STEP / 2
-    && v.walkTopY - floorDrop > drainedWater + 0.05
+    && v.walkTopY < swAll[0] // LAB-71: submerged at the start (stage 0), uncovered by the magenta drain
+    && v.walkTopY - floorDrop > drainedWater + ORB_WAVE_CREST
     && lvlOfY(v.walkTopY - DECK_TOP) >= bandLo - 1
     && lvlOfY(v.walkTopY - DECK_TOP) <= top - Math.max(band[0], band[1]) + 1)
   if (!cands.length) { out.note = 'no Layer 2 pink zone below Layer 1 and above the drained water'; return out }
@@ -2049,6 +2051,9 @@ export function planLayer2(tiles: Placed[], seed: number): Layer2Plan {
   out.note = out.spot ? '' : 'no dry reachable Layer 2 tile for the yellow orb'
   return out
 }
+
+/** Wave crest height (m) above the mean water surface; a deck must be above water + this to count as dry (LAB-71). */
+const ORB_WAVE_CREST = 0.1
 
 function getBaseWaterLevelSafe(tiles: Placed[]): number {
   // At placement time the live base level is this seed's level; headless callers get the computed one.
@@ -2077,10 +2082,12 @@ function pickLayer2OrbSpot(tiles: Placed[], seed: number, zone: LevelVoid, picks
       seen.add(n); stack.push(n)
     }
   }
+  const stage0 = drainStageWaters(tiles)[0]
   const ok = (p: Placed, sameLevel: boolean, allowNextTo = false) => {
     if (!isFlat(p)) return false
     const deck = p.y + DECK_TOP
-    if (deck <= drainedWater + 0.05) return false
+    if (deck <= drainedWater + ORB_WAVE_CREST) return false
+    if (deck >= stage0) return false // LAB-71: the yellow orb must be underwater at the start (stage 0)
     const l = lvlOfY(p.y)
     if (sameLevel ? l !== zoneLvl : (l < bandLo - 1 || l > bandHi)) return false
     if (!seen.has(p)) return false
@@ -2296,8 +2303,8 @@ export interface Layer3Plan {
  * a tile framing the bowl, not in / next to a pink zone, not the magenta or yellow orb spot; nearest to the bowl.
  */
 export function planLayer3(tiles: Placed[], seed: number, l2: Layer2Plan = planLayer2(tiles, seed)): Layer3Plan {
-  const base = getBaseWaterLevelSafe(tiles)
-  const drainedWater = Math.max(0, base - 2 * Math.max(0, CONFIG.water.drainLevels) * STEP)
+  const swAll = drainStageWaters(tiles)
+  const drainedWater = swAll[2]
   const out: Layer3Plan = { zone: null, neighbors: 0, spot: null, drainedWater, note: '' }
   if (!CONFIG.key.layer3.enabled || !CONFIG.key.layer2.enabled || !CONFIG.voids.enabled || !CONFIG.voids.perLevel || !tiles.length) { out.note = 'disabled'; return out }
   if (!l2.zone || !l2.spot) { out.note = 'no Layer 2 bowl / yellow orb'; return out }
@@ -2310,7 +2317,8 @@ export function planLayer3(tiles: Placed[], seed: number, l2: Layer2Plan = planL
   const floorDrop = 0.75 * pinkScale()
   const cands = picks.filter(v => v !== l1 && v !== l2z && v.level > 1
     && v.walkTopY < l2z.walkTopY - STEP / 2
-    && v.walkTopY - floorDrop > drainedWater + 0.05
+    && v.walkTopY < swAll[1] // LAB-71: still submerged after the magenta drain (stage 1), uncovered by the yellow drain
+    && v.walkTopY - floorDrop > drainedWater + ORB_WAVE_CREST
     && lvlOfY(v.walkTopY - DECK_TOP) <= top - Math.max(band[0], band[1]) + 1)
   if (!cands.length) { out.note = 'no Layer 3 pink zone below Layer 2 and above the Layer 3 water'; return out }
   const nb = new Map<LevelVoid, number>()
@@ -2348,10 +2356,12 @@ function pickLayer3OrbSpot(tiles: Placed[], seed: number, zone: LevelVoid, picks
       seen.add(n); stack.push(n)
     }
   }
+  const stage1 = drainStageWaters(tiles)[1]
   const ok = (p: Placed, sameLevel: boolean, allowNextTo = false) => {
     if (!isFlat(p)) return false
     const deck = p.y + DECK_TOP
-    if (deck <= drainedWater + 0.05) return false
+    if (deck <= drainedWater + ORB_WAVE_CREST) return false
+    if (deck >= stage1) return false // LAB-71: the green orb must still be underwater after the magenta drain (stage 1)
     const l = lvlOfY(p.y)
     if (sameLevel ? l !== zoneLvl : l > bandHi) return false
     if (!seen.has(p)) return false

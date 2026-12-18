@@ -28,7 +28,8 @@ import { findVoids } from './voids'
 import { findLevelVoids, logLevelVoids, LevelVoid } from './levelVoids'
 import { showVoidMarkers, clearVoidMarkers } from './voidMarkers'
 import { pickLayer1Spawn, PinkBox } from './spawn'
-import { layerWaterLevel } from './waterLevel'
+import { layerWaterLevel, drainStageWaters, BOWL_DRY_CLEARANCE, WAVE_CREST } from './waterLevel'
+import { planLayer2, planLayer3, pickKeySpot } from './keyOrb'
 import { placeKeyOrb, clearKeyOrb } from './keyOrb'
 import { placeWinBowl, clearWinGate, pickWinBowlVoid } from './winGate'
 import { setWaterLevel } from '../client/water'
@@ -100,21 +101,64 @@ function stepPreload(): void {
 }
 let stable: { x: number; y: number; z: number } | null = null
 
-/** White-bowl seed skip (Luke, Dec 17): a seed whose finished level (main grid + tiers) has no real empty low-layer hole
- *  below Stage 2 water for the white bowl (Tier 1 enclosed or Tier 2 relaxed, see winGate.ts) is skipped and the next seed
- *  is tried, like the generator's own rejected seeds. Deterministic: same start seed → same final seed on every client. */
+/** White-bowl seed skip (Luke, Dec 17) + water-stage check (LAB-71, Luke, Dec 18): a seed whose finished level (main grid +
+ *  tiers) fails any of these is skipped and the next seed is tried, like the generator's own rejected seeds:
+ *   - no real empty low-layer hole below Stage 2 water for the white bowl (Tier 1 enclosed or Tier 2 relaxed, see winGate.ts),
+ *     or that hole's bowl floor not dry at Stage 3 (1.58 m + wave crests);
+ *   - findLevelVoids did not place all 3 layer bowls inside their water-stage bounds (Magenta dry at Stage 0; Yellow submerged
+ *     at Stage 0 and dry at Stage 1; Green submerged at Stage 1 and dry at Stage 2);
+ *   - no magenta orb spot, or no yellow / green bowl + orb spot (planLayer2 / planLayer3), where the yellow orb must be
+ *     submerged at Stage 0 and dry at Stage 1, and the green orb submerged at Stage 1 and dry at Stage 2.
+ *  Used by every path (normal, preloaded, peak, daily) at the one build point below.
+ *  Deterministic: same start seed → same final seed on every client. */
 let whiteSkips = 0
 let whiteSkipFrom = 0
-function whiteHoleCheck(tiles: Placed[], seed: number): { ok: boolean; tier: number; y: number | null; stage2: number } {
+function whiteHoleCheck(tiles: Placed[], seed: number): { ok: boolean; tier: number; y: number | null; stage2: number; why: string } {
+  const why: string[] = []
+  const sw = drainStageWaters(tiles)
   let marks: Array<{ center: { x: number; z: number } }> = []
   try {
-    marks = CONFIG.voids.enabled ? (CONFIG.voids.perLevel ? findLevelVoids(tiles, seed, CONFIG.voids).picks : findVoids(tiles, seed, CONFIG.voids)) : []
+    if (CONFIG.voids.enabled && CONFIG.voids.perLevel) {
+      const lv = findLevelVoids(tiles, seed, CONFIG.voids)
+      marks = lv.picks
+      if (lv.missing.length) why.push('layer bowl(s) missing: ' + lv.missing.map(i => i + 1).join('/'))
+      for (const v of lv.picks) {
+        const li = v.level
+        if (li > 0 && !(v.walkTopY < sw[li - 1])) why.push('layer ' + (li + 1) + ' bowl not submerged at stage ' + (li - 1))
+        if (!(v.walkTopY > sw[li] + BOWL_DRY_CLEARANCE)) why.push('layer ' + (li + 1) + ' bowl not dry at stage ' + li)
+      }
+    } else {
+      marks = CONFIG.voids.enabled ? findVoids(tiles, seed, CONFIG.voids) : []
+    }
   } catch (e) {
     console.error('[WinBowl] void lookup for seed check failed:', e)
   }
   const p = pickWinBowlVoid(tiles, seed, marks)
-  const ok = !!p.voidPick && (p.tier === 1 || p.tier === 2) && p.voidPick.walkTopY < p.stage2WaterY
-  return { ok, tier: p.tier, y: p.voidPick ? p.voidPick.walkTopY : null, stage2: p.stage2WaterY }
+  const whiteOk = !!p.voidPick && (p.tier === 1 || p.tier === 2) && p.voidPick.walkTopY < p.stage2WaterY
+  if (!whiteOk) why.push('no real low-layer hole for the white bowl below Stage 2 water (' + p.stage2WaterY.toFixed(2) + ' m)')
+  else if (!(p.voidPick!.walkTopY > sw[3] + BOWL_DRY_CLEARANCE)) why.push('white bowl not dry at stage 3')
+  if (CONFIG.key.enabled && CONFIG.voids.enabled && CONFIG.voids.perLevel) {
+    try {
+      const m = pickKeySpot(tiles, seed)
+      if (!m) why.push('no magenta orb spot')
+      else if (!(m.deck > sw[0] + WAVE_CREST)) why.push('magenta orb not dry at stage 0')
+      if (CONFIG.key.layer2.enabled) {
+        const l2 = planLayer2(tiles, seed)
+        if (!l2.zone) why.push('no yellow bowl')
+        if (!l2.spot) why.push('no yellow orb spot' + (l2.note ? ' (' + l2.note + ')' : ''))
+        else if (!(l2.spot.deck < sw[0] && l2.spot.deck > sw[1] + WAVE_CREST)) why.push('yellow orb outside stage 0/1 water bounds')
+        if (CONFIG.key.layer3.enabled) {
+          const l3 = planLayer3(tiles, seed, l2)
+          if (!l3.zone) why.push('no green bowl')
+          if (!l3.spot) why.push('no green orb spot' + (l3.note ? ' (' + l3.note + ')' : ''))
+          else if (!(l3.spot.deck < sw[1] && l3.spot.deck > sw[2] + WAVE_CREST)) why.push('green orb outside stage 1/2 water bounds')
+        }
+      }
+    } catch (e) {
+      console.error('[WinBowl] orb plan for seed check failed:', e)
+    }
+  }
+  return { ok: why.length === 0, tier: p.tier, y: p.voidPick ? p.voidPick.walkTopY : null, stage2: p.stage2WaterY, why: why.join('; ') }
 }
 
 /** Key 1: reset behind the sliding screen mask (screenMaskUi.tsx). Falls back to a direct reset if the UI module fails. */
@@ -313,12 +357,12 @@ export function setupLevel(): void {
         if (!wc.ok && whiteSkips < CONFIG.gen.maxSeedAttempts) {
           if (whiteSkips === 0) whiteSkipFrom = res.startSeed
           whiteSkips++
-          console.log('[WinBowl] seed ' + wSeed + ': no real low-layer hole for the white bowl below Stage 2 water (' + wc.stage2.toFixed(2) + ' m) → skipping to seed ' + (wSeed + 1))
+          console.log('[WinBowl] seed ' + wSeed + ': ' + wc.why + ' → skipping to seed ' + (wSeed + 1))
           tierJob = null; pendingMain = null; peakShift = null
           job = startGenJob(wSeed + 1)
           return
         }
-        if (whiteSkips > 0) console.log('[WinBowl] seed ' + whiteSkipFrom + ' → ' + wSeed + ': ' + whiteSkips + ' seed(s) skipped for lack of a real low-layer white hole' + (wc.ok ? '' : ' · KEPT, still no hole'))
+        if (whiteSkips > 0) console.log('[WinBowl] seed ' + whiteSkipFrom + ' → ' + wSeed + ': ' + whiteSkips + ' seed(s) skipped (white bowl / water-stage checks)' + (wc.ok ? '' : ' · KEPT, still no hole'))
         whiteSkips = 0
         const shiftMs = tierJob ? tierJob.ms : 0, tierSlices = tierJob ? tierJob.slices : 0
         tierJob = null; pendingMain = null; peakShift = null

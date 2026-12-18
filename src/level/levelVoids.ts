@@ -11,14 +11,20 @@
  *   1. spacing minSpacing → half → 0
  *   2. drop minQuality
  *   3. minSides 3 → 2.5 → 2 (holes framed on fewer sides)
- *   4. widen the band by 1..3 deck levels (with minSides 2)
- *   5. last resort: the unused candidate nearest in height
- * A band that still has nothing is reported as missing (never silently skipped).
+ *   4. widen the band by 1..3 deck levels DOWNWARD only (never up into the layer above; with minSides 2)
+ *   (LAB-71: no "nearest by height" fallback any more.)
+ * LAB-71 (Luke, Dec 18): water-stage bounds. Every candidate must be dry (bowl floor above the water + wave crests) at the
+ * stage that uncovers its band, and bands below the top must be strictly underwater before that drain:
+ *   band 0 Magenta: dry at stage 0
+ *   band 1 Yellow:  deck below stage 0 water, dry at stage 1
+ *   band 2 Green:   deck below stage 1 water, dry at stage 2
+ * A band with no candidate inside its water bounds is reported as missing (session.ts then skips the seed).
  * Pure and deterministic: same tiles + seed → same result.
  */
 import { CONFIG } from '../config'
 import { Placed, STEP, MIN_Y } from './generator'
 import { findVoidCandidates, Void, VoidsCfg } from './voids'
+import { drainStageWaters, BOWL_DRY_CLEARANCE } from './waterLevel'
 
 export interface LevelVoid extends Void {
   /** Pink-zone level: 0 = top band, 1 = next band down, … */
@@ -33,8 +39,10 @@ export interface LevelVoidResult {
   /** Deck level indices used, top first (one per pink-zone level). */
   levels: number[]
   picks: LevelVoid[]
-  /** Bands that got no void at all. */
+  /** Bands that got no void at all (incl. no candidate inside the band's water-stage bounds). */
   missing: number[]
+  /** Water heights at drain stages 0..3 for these tiles (drainStageWaters). */
+  stageWaters: [number, number, number, number]
   lines: string[]
 }
 
@@ -52,7 +60,8 @@ export function findLevelVoids(tiles: Placed[], seed: number, cfg: VoidsCfg = CO
   const bands = cfg.levelBands.slice(0, Math.max(1, cfg.levelCount))
   const top = tiles.length ? topDeckLevel(tiles) : 0
   const levels = bands.map(b => top - b[0])
-  const out: LevelVoidResult = { topDeckLevel: top, levels, picks: [], missing: [], lines: [] }
+  const sw = drainStageWaters(tiles)
+  const out: LevelVoidResult = { topDeckLevel: top, levels, picks: [], missing: [], stageWaters: sw, lines: [] }
   if (!tiles.length) { out.missing = bands.map((_, i) => i); return out }
 
   // Candidate pools: normal framing, then relaxed minSides. Sorted by quality (best first) by the finder.
@@ -70,7 +79,9 @@ export function findLevelVoids(tiles: Placed[], seed: number, cfg: VoidsCfg = CO
   const used = new Set<string>()
   bands.forEach((b, li) => {
     const lo = top - b[1], hi = top - b[0]
-    const inBand = (v: Void, extra: number) => v.deckLevel >= lo - extra && v.deckLevel <= hi + extra
+    // LAB-71: widen downward only, and keep every candidate inside its water-stage bounds.
+    const inBand = (v: Void, extra: number) => v.deckLevel >= lo - extra && v.deckLevel <= hi
+    const inWater = (v: Void) => (li === 0 || v.walkTopY < sw[li - 1]) && v.walkTopY > sw[li] + BOWL_DRY_CLEARANCE
     const spaced = (v: Void, sp: number) => out.picks.every(o => Math.hypot(o.center.x - v.center.x, o.center.z - v.center.z) >= sp)
     type Try = { sides: number; q: number; sp: number; extra: number; note: string }
     const tries: Try[] = []
@@ -83,19 +94,13 @@ export function findLevelVoids(tiles: Placed[], seed: number, cfg: VoidsCfg = CO
 
     let chosen: Void | null = null, note = ''
     for (const t of tries) {
-      const c = pool(t.sides).find(v => !used.has(key(v)) && inBand(v, t.extra) && v.quality >= t.q && spaced(v, t.sp))
+      const c = pool(t.sides).find(v => !used.has(key(v)) && inBand(v, t.extra) && inWater(v) && v.quality >= t.q && spaced(v, t.sp))
       if (c) { chosen = c; note = t.note; break }
-    }
-    if (!chosen) {
-      const mid = (lo + hi) / 2
-      const rest = pool(loosest).filter(v => !used.has(key(v)))
-        .sort((x, y) => Math.abs(x.deckLevel - mid) - Math.abs(y.deckLevel - mid) || y.quality - x.quality)
-      if (rest.length) { chosen = rest[0]; note = `no void in the band even widened: nearest by height, L${chosen.deckLevel}` }
     }
     const band = bandName(lo, hi)
     if (!chosen) {
       out.missing.push(li)
-      out.lines.push(`Layer ${li + 1} (${band}): NO VOID even after relaxing`)
+      out.lines.push(`Layer ${li + 1} (${band}): NO VOID even after relaxing (water bounds: ${li ? 'deck below stage ' + (li - 1) + ' water ' + sw[li - 1].toFixed(2) + ', ' : ''}dry at stage ${li} water ${sw[li].toFixed(2)})`)
       return
     }
     used.add(key(chosen))

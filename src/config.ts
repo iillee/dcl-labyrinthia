@@ -210,8 +210,8 @@ export const CONFIG = {
   altitude: 30,
   /** Lowers the whole level assembly (tiles, colliders, ramps, spawn, hold floor, fall rescue, overview focus) by this many metres.
    *  Measured before: lowest walkable deck top (collider top, tile origin + 0.5) at y 8.97, water at 1.58, i.e. 7.39 m above the water.
-   *  5.886 puts it at y 3.08, 1.5 m above the water. levels.maxHeight is lowered by the same amount so the generated stack is unchanged. */
-  levelYOffset: 5.886,
+   *  5.586 puts it at y 3.38, 1.8 m above the 1.58 m water (clears the L0 white bowl floor at 1.78 m above 1.68 m wave crests). levels.maxHeight is lowered by the same amount so the generated stack is unchanged. */
+  levelYOffset: 5.586,
 
   // ─── Generator tuning (same defaults Pixelwars shipped with) ──────
   gen: {
@@ -300,7 +300,9 @@ export const CONFIG = {
     /** Deck the water sits under, counted down in deck levels from the top deck: water y = that deck's top surface - the gap
      *  the old water (y 1.58) had under the lowest deck top (1.5 m). 3 = bottom deck of Layer 2 (Layer 2 = levelBands[1] [2, 3]);
      *  4 = top deck of Layer 3. Only used when followLayer3 is true. */
-    underDeck: 2,
+    /** LAB-71 (Luke, Dec 18): 1 = under the bottom deck of Layer 1 (top - 1), so at the start only the Magenta band [0, 1] is dry
+     *  and Yellow [2, 3] / Green [4, 5] / the white finish are underwater. Matches peakFirst.waterUnderDeck. */
+    underDeck: 1,
     /** Extra metres the water is lowered on top of the height above (src/level/waterLevel.ts), so it no longer shows inside the
      *  round hollow in the top of the pink-zone tile. The hollow bottom is 1.6 native = 3.2 m under the tile top (a closed bowl,
      *  not a hole); 2.2 puts the water 3.7 m under the deck top, 0.5 m below the hollow bottom. 0 = old height. */
@@ -340,7 +342,10 @@ export const CONFIG = {
     seaMotion: 'calm' as 'calm' | 'waves',
     /** Core loop (Luke, Dec 17): the magenta orb resting in the magenta bowl drains the water by this many deck levels
      *  (1 level = STEP, 21.53 m; 3 = 64.6 m). Removing the orb (pickup) brings it back up. src/client/water.ts. */
-    drainLevels: 3,
+    /** LAB-71 (Luke, Dec 18): 2 = one 2-level layer band per drain, so each drain uncovers exactly the next band
+     *  (Magenta -> Yellow [2, 3], Yellow -> Green [4, 5]). The 3rd (green) drain always goes all the way down to water.y (1.58 m)
+     *  to uncover the white finish bowl (src/client/water.ts setWaterDrainStage). */
+    drainLevels: 2,
     /** Seconds for a full drain (ease in-out). A reversal mid-way scales with the distance left. */
     drainS: 9,
     /** Seconds for a full refill back to the normal height (ease in-out). */

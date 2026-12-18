@@ -43,3 +43,24 @@ export function layerWaterLevel(tiles: Placed[]): WaterLevel {
   return { y: deckTopY(deck) - gap - CONFIG.water.extraDrop, gap, deck, note }
 }
 
+/**
+ * Water heights at the four drain stages (LAB-71, Luke Dec 18), same rule as src/client/water.ts setWaterDrainStage:
+ * stage 0 = start (layerWaterLevel), stage k = base - k x drainLevels levels (never below CONFIG.water.y), and
+ * stage 3 (green orb seated) = always the bottom water CONFIG.water.y (1.58 m), whatever 3 x drainLevels would give.
+ * [stage0, stage1, stage2, stage3]. Pure and deterministic.
+ */
+export function drainStageWaters(tiles: Placed[]): [number, number, number, number] {
+  const base = layerWaterLevel(tiles).y
+  const floorY = Math.max(0, CONFIG.water.y)
+  const step = Math.max(0, CONFIG.water.drainLevels) * STEP
+  const at = (k: number) => Math.max(floorY, base - Math.min(k * step, Math.max(0, base - floorY)))
+  return [at(0), at(1), at(2), floorY]
+}
+
+/** Bowl recess: the bowl floor sits this far below the bowl's deck top (white bowl: 3.38 - 1.78 = 1.60 m), plus 0.10 m wave crests. */
+export const BOWL_FLOOR_DROP = 1.6
+export const WAVE_CREST = 0.1
+/** A bowl is dry when its floor is above the water (crests included): walkTopY > water + BOWL_DRY_CLEARANCE. */
+export const BOWL_DRY_CLEARANCE = BOWL_FLOOR_DROP + WAVE_CREST
+
+
