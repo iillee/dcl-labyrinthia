@@ -2,9 +2,8 @@
  * config.ts — every level-gen / scene-size knob in one place.
  *
  * Pure constants, no engine imports, so the scripts in /scripts can import it
- * under tsx. After changing gridSize / parcels / altitude run:
- *
- *     npm run write-scene      (rewrites scene.json parcels + spawn point)
+ * under tsx. If you change gridSize / parcels / altitude, edit scene.json by
+ * hand — do NOT run `npm run write-scene`, which strips navmapThumbnail.
  *
  * Changing only `seed` (or anything under `gen`) needs no scene.json change.
  * In-scene you can also press E (or click "New seed") to re-roll without a rebuild.

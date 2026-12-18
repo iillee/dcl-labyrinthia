@@ -1,40 +1,81 @@
 # Labyrinthia
 
-A Decentraland SDK7 test bed for **level generation and large-scale scene options**. World: `labyrinthia.dcl.eth`.
+Labyrinthia is a Decentraland SDK7 procedural 3D maze: a daily speedrun puzzle set in a flooded, layered terracotta city. It is deployed to the World `labyrinthia.dcl.eth`.
 
-It reuses the Pixelwars maze generator (seeded, three floating levels L-1 / L0 / L+1 joined by ramps) with no paint, bots, lobby or rounds. You spawn on the SW corner tile and walk the level. A small panel shows the seed and level stats.
+It grew out of a level-generation test bed built on the Pixelwars maze generator (seeded, deterministic). It is now a playable core loop: find glowing orbs, put each one in its matching recessed bowl, and watch the water drain to reveal the layers below, down to a white finish bowl.
 
-## In scene
+## How it plays
 
-- **E** or **Random seed**: new random level for everyone in the scene (the seed is synced).
-- **Next seed / Prev seed / Config seed**: step through seeds or go back to `config.seed`.
-- Falling off the level teleports you back to the spawn tile.
+- **Seeded, multi-layer maze.** Each level is generated from a seed, so the same seed always builds the same maze, orbs, bowls, finish bowl and lilypads on every client. Generation runs in slices across frames so big levels don't freeze the scene.
+- **Layers 1–4.** Players spawn on the top level, **Layer 1**. As the water drains, **Layer 2**, **Layer 3** and **Layer 4** are revealed below it.
+- **Colored orbs and bowls.** Walking over an orb picks it up, and the avatar carries it overhead. Tap **F** to drop it, or hold **F** to charge and throw it; starting a glide while carrying drops the orb. An orb only counts when it rests in the bowl of the same color.
+  - **Layer 1:** the magenta orb goes in the magenta bowl, and the water drains to Layer 2.
+  - **Layer 2:** the yellow orb and yellow bowl appear, and seating the orb drains the water to Layer 3.
+  - **Layer 3:** the green orb and green bowl appear, and seating the orb drains the water to Layer 4.
+  - Tall colored light beams mark the orbs and bowls.
+- **White finish bowl.** After the last drain, a white bowl with a white beacon is revealed at the bottom. It is only placed in a real empty low-layer hole below the Stage 2 water level, never on top of a walkway tile. If a seed has no such hole, generation deterministically moves on to the next seed, so every client ends up on the same maze. Walking into the bowl ends the run.
+- **Movement.** Walk, jump, double jump and glide, dash with **E**, and swim in the water. Swimming drains an air meter, and running out of air respawns you at the spawn tile. You can climb out at a deck edge by jumping.
+- **Overview camera.** **4** (or the eye button) switches to an angled overhead view. While it is open, **1** zooms in, **2** zooms out and **3** rotates it 90°.
+- **UI and audio.** A top-centre bar holds the overview eye, a die that asks "Do you want to reset?", and a star that opens the Daily Leaderboard. The ability hotbar sits at the bottom centre. Resets play a sliding screen mask. All UI text uses Interstate (`src/shared/uiFonts.ts`). Sounds cover UI clicks, the dash, orb pickup, drop and throw, the water and the win.
+- **Daily puzzle.** In daily mode (the default, `CONFIG.daily`), the seed comes from the UTC date, so everyone gets the same maze each day. A hidden run timer starts on the first movement and stops in the finish bowl. The finish popup shows "DAILY PUZZLE COMPLETE!", your time and today's best. The die, key **1**, or "Yes" on the finish popup restarts today's daily with fresh orbs and water. The daily leaderboard is **session-local** for now: it shows only this player's finished runs today, kept in memory. A saved, server-side leaderboard and the planned daily Credits prize are not built yet.
 
-## Tweak the level: `src/config.ts`
+## Repo layout
 
-| Knob | What it does |
-| --- | --- |
-| `seed` | First seed tried (the generator walks seed, seed+1, … until one validates) |
-| `gridSize` | Play grid N×N, 32 m cells. 5, 6, 7 work; 8 needs the two `gen.require*` rules off; 4 and 9+ find no level |
-| `symmetric` | 180° mirrored layout vs. asymmetric with a fairness check |
-| `parcels` | Scene is parcels×parcels (16 m). Must be ≥ 2×gridSize |
-| `altitude` | World Y of L0 (L-1 is 10.77 m lower, L+1 10.77 m higher) |
-| `gen.*` | Net attempts, candidates, thinning, coverage, verticality gates, teleporter/fairness rules |
-| `reveal` | Tiles grow in one by one |
-| `respawnDrop`, `genBudgetMs` | Fall-rescue depth, per-frame generation time budget |
+```
+src/
+  config.ts            all level, scene and gameplay tuning knobs (pure constants)
+  index.ts             entry point; the server branch only relays the synced seed
+  ui.tsx               top-centre bar (eye, die, leaderboard star) and debug stats
+  level/               generator, tiles, shifted tiers, voids, dressing, spawn,
+                       session (seed -> generate -> build), daily puzzle + timer,
+                       orbs/bowls (keyOrb.ts), water level, white finish bowl (winGate.ts)
+  client/              water, lilypads, swim + drowning, dash, overview camera,
+                       touch controls, audio, hotbar, leaderboard, win popup,
+                       reset confirm, screen mask
+  shared/              Interstate UI fonts (uiFonts.ts), safe systems
+  systems/             gravity
+assets/
+  models/              tiles (tiles32_tall is the live "plain" set), pink-zone bowls, water, lilypads
+  textures/            masonry and water textures
+  images/              UI icons, beacon textures, navmap thumbnail (images/labyrinthia.png)
+  sounds/              UI, dash, orb, water and win sounds
+  animations/          orb pickup/hold/put-down and swim emotes
+  fonts/               Interstate Regular/Bold + NOTICE
+  scene/               main.composite
+scripts/               headless checks and asset builders (gen-test, shift-test, voids-test,
+                       dress-test, dump-layout, build-water, build-lilypads, write-scene, emotes)
+design/
+  gdd.md               Creator Success GDD (work in progress)
+  decisions.md         append-only decision log
+  hypothesis-log.md    index of play hypotheses
+  implementation-notes.md  engineering companion notes
+  archive/             earlier GDD and decisions drafts
+docs/, tilework/       material previews and tile/masonry experiments
+scene.json             scene metadata, 100x100 parcels, World labyrinthia.dcl.eth
+```
 
-After changing `gridSize`, `parcels` or `altitude`: `npm run write-scene` (rewrites `scene.json` parcels and spawn), then rebuild.
+## Local development
 
-## Run
+Requires Node.js 16+ and npm.
 
 ```bash
 npm install
-npm run gen-test        # headless: generate seeds 1..40 with the current config (no engine)
-npm run typecheck
-npm run build           # bundles to bin/index.js
 npm start               # local preview
+npm run build           # bundles to bin/index.js
+npm run typecheck       # tsc --noEmit
 ```
 
-`npx tsx scripts/gen-test.ts 1 20 grid=7 sym=1 rules=0` overrides config values for a quick experiment.
+You can also preview from **Creator Hub**.
 
-Deploy is done by the owner from Creator Hub (or `npm run deploy`).
+- **SDK:** `@dcl/sdk` 7.35.3 `auth-server` build, with `@dcl/ecs` pinned to the same version through `overrides` in `package.json`. `npm run upgrade-sdk` reinstalls the `auth-server` tag.
+- **Type checks:** keep `npx tsc --noEmit` passing before building.
+- **Headless checks:** `npm run gen-test` generates seeds 1–40 with the current config, and `npm run shift-test` checks the shifted tiers. `npm run smoke` runs the built bundle headless.
+- **Asset builders:** `npm run build-water` bakes the water wave meshes, and `npm run build-lilypads` bakes lilypad chunks.
+- **Deploy:** done by the owner from Creator Hub (or `npm run deploy`).
+
+> **Do not run `npm run write-scene`.** It rewrites `scene.json` from `src/config.ts` without `display.navmapThumbnail`, so it strips the navmap thumbnail (`assets/images/labyrinthia.png`). If `parcels`, `gridSize` or `altitude` change, edit `scene.json` by hand and keep the thumbnail.
+
+## Assets
+
+- Keep textures and sprite sheets at **1024×1024 or smaller**, as powers of two (256, 512, 1024). Decentraland will not display larger images.
+- Work on **copies** of `.skp`, `.blend` and `.glb` source files, and keep the originals untouched.

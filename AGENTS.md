@@ -1,6 +1,6 @@
 # Agent notes — Labyrinthia
 
-SDK7 scene for the World `labyrinthia.dcl.eth` (SDK 7.32.1 auth-server build). Purpose: test the Pixelwars level generator and large-scale scene options. No paint, bots, lobby, rounds or sea. Luke's Pixelwars scene (`dcl-pixelwars`) is the origin of `src/level/generator.ts`, `tiles.ts`, `rng.ts`; do not edit that folder from here.
+SDK7 scene for the World `labyrinthia.dcl.eth` (SDK 7.35.3 auth-server build (with `@dcl/ecs` override pinned)). Purpose: test the Pixelwars level generator and large-scale scene options. No paint, bots, lobby, rounds or sea. Luke's Pixelwars scene (`dcl-pixelwars`) is the origin of `src/level/generator.ts`, `tiles.ts`, `rng.ts`; do not edit that folder from here.
 
 ## Structure
 
@@ -13,13 +13,13 @@ SDK7 scene for the World `labyrinthia.dcl.eth` (SDK 7.32.1 auth-server build). P
 - `src/level/components.ts` — `SeedHolder` (CRDT-synced seed).
 - `src/ui.tsx` — debug panel and buttons.
 - `src/index.ts` — entry. The build forces `authoritativeMultiplayer` so this bundle also runs on the server; the server branch only relays the seed. Client modules are dynamic imports.
-- `scripts/write-scene.ts` — regenerates `scene.json` from config. `scripts/gen-test.ts` — headless generation check.
+- `scripts/write-scene.ts` — legacy script; do not run (it strips `navmapThumbnail` from `scene.json`). `scripts/gen-test.ts` — headless generation check.
 - `assets/models/tile-*_mass01.glb` — the six tile models (ramp file renamed without the comma).
 
 ## Rules
 
 - Keep `npx tsc --noEmit` passing. Build with `npm run build`.
-- After changing `gridSize`, `parcels` or `altitude` in config run `npm run write-scene`; scene.json parcels and spawn are generated, not hand-edited.
+- Never run `npm run write-scene` (it strips `navmapThumbnail` from `scene.json`). Edit `scene.json` by hand when parcels or spawn points change.
 - Textures stay ≤ 1024×1024 (Decentraland will not show larger).
 - Do not deploy or push unless the owner asks.
 - Generator grid support: 5–7 as shipped; 8 only with `gen.requireTeleporterPair` and `gen.requireFairness` off; 4 and 9+ fail the verticality / apron gates. Check with `npm run gen-test` before trusting a new size.
