@@ -17,7 +17,7 @@ import { Placed, STEP, TILE_SCALE } from './generator'
 import { tileMaterial } from './render'
 import { layerWaterLevel } from './waterLevel'
 import { findVoidCandidates, Void } from './voids'
-import { getWaterY } from '../client/water'
+import { getWaterY, getWaterDrainStage } from '../client/water'
 import { randomSeed } from './state'
 import { onWinGateEntered } from './daily'
 
@@ -61,55 +61,75 @@ function seededIndex(seed: number, n: number): number {
 }
 
 /**
- * Pure & deterministic: picks one bottom-layer void (below Stage 2 water, revealed when Stage 3 drains)
- * that does not overlap any of the Layer 1–3 pink-zone voids. Relaxes minSides 3 → 2.5 → 2 if needed,
- * and falls back to the lowest unused void if a seed has none below Stage 2 water.
+ * Pure & deterministic: picks one bottom-layer spot (below Stage 2 water, revealed when Stage 3 drains)
+ * that does not overlap any of the Layer 1–3 pink-zone voids. Every tier strictly requires walkTopY < stage2WaterY,
+ * so the white bowl is never placed at or above Stage 2 water (never on the green / Layer 3 deck or higher).
+ *  Tier 1: enclosed low holes, relaxing minSides 3 → 2.5 → 2 (current ideal behavior).
+ *  Tier 2: relaxed low holes — any unused hole with fewer framing sides and/or fewer same-level neighbours.
+ *  No walkway-tile fallback: if neither tier finds a real empty low hole, no bowl is picked and the seed is skipped
+ *  (session.ts rerolls to the next seed).
  */
+export type WinBowlTier = 1 | 2 | 0
 export function pickWinBowlVoid(
   tiles: Placed[],
   seed: number,
   existingVoids: Array<{ center: { x: number; z: number } }> = [],
-): { voidPick: Void | null; bottomCount: number; stage2WaterY: number; usedFallback: boolean; sidesUsed: number } {
+): { voidPick: Void | null; bottomCount: number; stage2WaterY: number; usedFallback: boolean; sidesUsed: number; tier: WinBowlTier } {
   const baseWaterY = layerWaterLevel(tiles).y
   const drainStep = Math.max(0, CONFIG.water.drainLevels) * STEP
-  const stage2WaterY = Math.max(0, baseWaterY - Math.min(2 * drainStep, Math.max(0, baseWaterY)))
+  // Stage 2 water = base − 2 drain steps, never below the lowest water floor CONFIG.water.y (1.58 m, see client/water.ts).
+  const floorY = Math.max(0, CONFIG.water.y)
+  const stage2WaterY = Math.max(floorY, baseWaterY - Math.min(2 * drainStep, Math.max(0, baseWaterY - floorY)))
 
-  const isFree = (v: Void) => existingVoids.every(o => Math.hypot(v.center.x - o.center.x, v.center.z - o.center.z) > 10)
+  const isFree = (v: { center: { x: number; z: number } }) => existingVoids.every(o => Math.hypot(v.center.x - o.center.x, v.center.z - o.center.z) > 10)
+  const isLow = (v: Void) => v.walkTopY < stage2WaterY
   const sideSteps = [CONFIG.voids.minSides, ...CONFIG.voids.relaxSides.filter(s => s < CONFIG.voids.minSides)]
+  const search = (sides: number) => findVoidCandidates(tiles, seed, {
+    ...CONFIG.voids,
+    minSides: sides,
+    minQuality: -1,
+    bonusQuality: -1,
+    targetCount: 999,
+    maxCount: 999,
+    minSpacing: 0,
+    waterClear: -10, // bottom-layer voids sit close to y = 0 once Stage 3 drains
+  }).filter(isFree).filter(isLow)
+  const order = (a: Void, b: Void) => (a.walkTopY - b.walkTopY) || (a.center.x - b.center.x) || (a.center.z - b.center.z)
 
-  let allUnused: Array<{ v: Void; sides: number }> = []
+  // Tier 1: preferred enclosed low holes.
   for (const sides of sideSteps) {
-    const cands = findVoidCandidates(tiles, seed, {
-      ...CONFIG.voids,
-      minSides: sides,
-      minQuality: -1,
-      bonusQuality: -1,
-      targetCount: 999,
-      maxCount: 999,
-      minSpacing: 0,
-      waterClear: -10, // bottom-layer voids sit close to y = 0 once Stage 3 drains
-    }).filter(isFree)
-
-    const bottom = cands.filter(v => v.walkTopY < stage2WaterY)
+    const bottom = search(sides)
     if (bottom.length > 0) {
-      bottom.sort((a, b) => (a.walkTopY - b.walkTopY) || (a.center.x - b.center.x) || (a.center.z - b.center.z))
+      bottom.sort(order)
       const pick = bottom[seededIndex(seed, bottom.length)]
-      return { voidPick: pick, bottomCount: bottom.length, stage2WaterY, usedFallback: false, sidesUsed: sides }
-    }
-    if (!allUnused.length && cands.length) {
-      allUnused = cands.map(v => ({ v, sides }))
+      return { voidPick: pick, bottomCount: bottom.length, stage2WaterY, usedFallback: false, sidesUsed: sides, tier: 1 }
     }
   }
 
-  if (allUnused.length > 0) {
-    const minY = Math.min(...allUnused.map(x => x.v.walkTopY))
-    const lowest = allUnused.filter(x => Math.abs(x.v.walkTopY - minY) < 1.0)
-    lowest.sort((a, b) => (a.v.walkTopY - b.v.walkTopY) || (a.v.center.x - b.v.center.x) || (a.v.center.z - b.v.center.z))
-    const chosen = lowest[seededIndex(seed, lowest.length)]
-    return { voidPick: chosen.v, bottomCount: 0, stage2WaterY, usedFallback: true, sidesUsed: chosen.sides }
+  // Tier 2: relaxed low holes (still strictly below Stage 2 water). Temporarily relax the pink-zone same-level rule.
+  const savedSame = CONFIG.pinkzone.minSameLevelNeighbors
+  try {
+    const sameSteps = [savedSame, 2, 1, 0].filter((s, i, arr) => s <= savedSame && arr.indexOf(s) === i)
+    const minSide = Math.min(...sideSteps)
+    const looseSides = [minSide, 1.5, 1, 0.5, 0].filter((s, i, arr) => s <= minSide && arr.indexOf(s) === i)
+    for (const same of sameSteps) {
+      ;(CONFIG.pinkzone as { minSameLevelNeighbors: number }).minSameLevelNeighbors = same
+      for (const sides of looseSides) {
+        if (same === savedSame && sideSteps.includes(sides)) continue // already tried in Tier 1
+        const bottom = search(sides)
+        if (bottom.length > 0) {
+          bottom.sort(order)
+          const pick = bottom[seededIndex(seed, bottom.length)]
+          return { voidPick: pick, bottomCount: bottom.length, stage2WaterY, usedFallback: true, sidesUsed: sides, tier: 2 }
+        }
+      }
+    }
+  } finally {
+    ;(CONFIG.pinkzone as { minSameLevelNeighbors: number }).minSameLevelNeighbors = savedSame
   }
 
-  return { voidPick: null, bottomCount: 0, stage2WaterY, usedFallback: false, sidesUsed: CONFIG.voids.minSides }
+  // No Tier 3: never place the white bowl on top of an existing walkway tile (its deck would slice the bowl).
+  return { voidPick: null, bottomCount: 0, stage2WaterY, usedFallback: false, sidesUsed: CONFIG.voids.minSides, tier: 0 }
 }
 
 export function isWinModalOpen(): boolean {
@@ -215,7 +235,8 @@ function winGateTriggerSystem(dt: number): void {
   pumpWinTileCollider()
   if (!activeGate) return
 
-  const drained = getWaterY() <= activeGate.deckTopY + 1.5
+  // Win only after the final drain (stage 3 = magenta + yellow + green orbs all seated) and once that water is below the bowl.
+  const drained = getWaterDrainStage() >= 3 && getWaterY() <= activeGate.deckTopY + 1.5
 
   // White vertical beacon: hidden while underwater, fades in and pulses gently once Stage 3 drains.
   if (CONFIG.key.beacon.enabled && beaconInner !== null && beaconOuter !== null) {
@@ -270,7 +291,7 @@ export function placeWinBowl(
   clearWinGate()
   const pick = pickWinBowlVoid(tiles, seed, existingVoids)
   if (!pick.voidPick) {
-    console.log(`[WinBowl] seed ${seed}: no bottom-layer void candidate found`)
+    console.log(`[WinBowl] seed ${seed}: no real low-layer hole below Stage 2 water; no white bowl placed`)
     return null
   }
 
@@ -302,7 +323,7 @@ export function placeWinBowl(
   beaconInner = makeWhiteBeaconPlane(true, root)
   beaconOuter = makeWhiteBeaconPlane(false, root)
 
-  console.log(`[WinBowl] seed ${seed}: placed white bowl at (${v.center.x.toFixed(1)}, ${topY.toFixed(2)}, ${v.center.z.toFixed(1)}) L${v.deckLevel} (bottom candidates=${pick.bottomCount}, sides=${pick.sidesUsed}, stage2Water=${pick.stage2WaterY.toFixed(2)}m${pick.usedFallback ? ', fallback' : ''})`)
+  console.log(`[WinBowl] seed ${seed}: placed white bowl at (${v.center.x.toFixed(1)}, ${topY.toFixed(2)}, ${v.center.z.toFixed(1)}) L${v.deckLevel} (tier=${pick.tier}, bottom candidates=${pick.bottomCount}, sides=${pick.sidesUsed}, stage2Water=${pick.stage2WaterY.toFixed(2)}m${pick.usedFallback ? ', fallback' : ''})`)
 
   if (!systemAdded) {
     systemAdded = true

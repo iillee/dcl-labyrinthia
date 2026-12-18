@@ -315,11 +315,11 @@ export function drainDistance(): number { return Math.max(0, CONFIG.water.drainL
 let drainStage = 0
 /** Ask for drain stage 0 (Layer 1 water), 1 (magenta orb seated: down drainLevels), 2 (magenta + yellow seated: down
  *  2 x drainLevels) or 3 (magenta + yellow + green seated: down 3 x drainLevels, Layer 4 water). The water never goes below
- *  y = 0. Safe to call every frame. */
+ *  CONFIG.water.y (1.58 m) so swimmers still sink shoulder-deep above the y = 0 world ground. Safe to call every frame. */
 export function setWaterDrainStage(stage: number): void {
   if (!CONFIG.water.enabled || !built) return
   const st = Math.max(0, Math.min(3, Math.round(stage)))
-  const target = Math.min(st * drainDistance(), Math.max(0, baseY))
+  const target = Math.min(st * drainDistance(), Math.max(0, baseY - CONFIG.water.y))
   if (st === drainStage && Math.abs(target - drainTo) < 1e-6) return
   const goingDown = target > drainOffset
   drainStage = st

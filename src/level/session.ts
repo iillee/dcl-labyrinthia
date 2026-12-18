@@ -30,7 +30,7 @@ import { showVoidMarkers, clearVoidMarkers } from './voidMarkers'
 import { pickLayer1Spawn, PinkBox } from './spawn'
 import { layerWaterLevel } from './waterLevel'
 import { placeKeyOrb, clearKeyOrb } from './keyOrb'
-import { placeWinBowl, clearWinGate } from './winGate'
+import { placeWinBowl, clearWinGate, pickWinBowlVoid } from './winGate'
 import { setWaterLevel } from '../client/water'
 import type { GenResult } from './generator'
 
@@ -99,6 +99,23 @@ function stepPreload(): void {
   }
 }
 let stable: { x: number; y: number; z: number } | null = null
+
+/** White-bowl seed skip (Luke, Dec 17): a seed whose finished level (main grid + tiers) has no real empty low-layer hole
+ *  below Stage 2 water for the white bowl (Tier 1 enclosed or Tier 2 relaxed, see winGate.ts) is skipped and the next seed
+ *  is tried, like the generator's own rejected seeds. Deterministic: same start seed → same final seed on every client. */
+let whiteSkips = 0
+let whiteSkipFrom = 0
+function whiteHoleCheck(tiles: Placed[], seed: number): { ok: boolean; tier: number; y: number | null; stage2: number } {
+  let marks: Array<{ center: { x: number; z: number } }> = []
+  try {
+    marks = CONFIG.voids.enabled ? (CONFIG.voids.perLevel ? findLevelVoids(tiles, seed, CONFIG.voids).picks : findVoids(tiles, seed, CONFIG.voids)) : []
+  } catch (e) {
+    console.error('[WinBowl] void lookup for seed check failed:', e)
+  }
+  const p = pickWinBowlVoid(tiles, seed, marks)
+  const ok = !!p.voidPick && (p.tier === 1 || p.tier === 2) && p.voidPick.walkTopY < p.stage2WaterY
+  return { ok, tier: p.tier, y: p.voidPick ? p.voidPick.walkTopY : null, stage2: p.stage2WaterY }
+}
 
 /** Key 1: reset behind the sliding screen mask (screenMaskUi.tsx). Falls back to a direct reset if the UI module fails. */
 function maskedResetFromKey(): void {
@@ -220,6 +237,7 @@ export function setupLevel(): void {
       clearWinGate()
       peakJob = null
       peakShift = null
+      whiteSkips = 0
       if (preReady && preReady.startSeed === want) {
         // Preloaded: skip generation, build from the stored result.
         pendingMain = preReady.res
@@ -290,6 +308,18 @@ export function setupLevel(): void {
       const sh = peakShift ?? tierJob!.step(CONFIG.genBudgetMs)
       if (sh) {
         const res = pendingMain
+        const wSeed = res.winning ?? res.startSeed
+        const wc = whiteHoleCheck(sh.tiles, wSeed)
+        if (!wc.ok && whiteSkips < CONFIG.gen.maxSeedAttempts) {
+          if (whiteSkips === 0) whiteSkipFrom = res.startSeed
+          whiteSkips++
+          console.log('[WinBowl] seed ' + wSeed + ': no real low-layer hole for the white bowl below Stage 2 water (' + wc.stage2.toFixed(2) + ' m) → skipping to seed ' + (wSeed + 1))
+          tierJob = null; pendingMain = null; peakShift = null
+          job = startGenJob(wSeed + 1)
+          return
+        }
+        if (whiteSkips > 0) console.log('[WinBowl] seed ' + whiteSkipFrom + ' → ' + wSeed + ': ' + whiteSkips + ' seed(s) skipped for lack of a real low-layer white hole' + (wc.ok ? '' : ' · KEPT, still no hole'))
+        whiteSkips = 0
         const shiftMs = tierJob ? tierJob.ms : 0, tierSlices = tierJob ? tierJob.slices : 0
         tierJob = null; pendingMain = null; peakShift = null
         {
