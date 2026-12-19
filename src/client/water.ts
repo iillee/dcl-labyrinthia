@@ -313,14 +313,20 @@ let drainWanted = false
 export function drainDistance(): number { return Math.max(0, CONFIG.water.drainLevels) * STEP }
 
 let drainStage = 0
-/** Ask for drain stage 0 (Layer 1 water), 1 (magenta orb seated: down drainLevels), 2 (magenta + yellow seated: down
- *  2 x drainLevels) or 3 (magenta + yellow + green seated: down 3 x drainLevels, Layer 4 water). The water never goes below
+/** Optional explicit water height per drain stage (used by vertical 4-stage prototype); null = normal 0..3 formula. */
+let stageTargets: number[] | null = null
+export function setWaterStageTargets(targets: number[] | null): void {
+  stageTargets = targets && targets.length ? [...targets] : null
+}
+/** Ask for drain stage = number of orbs seated in their bowls (per-orb volume, Luke Dec 18): 0 (Layer 1 water), 1 (one orb
+ *  seated: down drainLevels), 2 (two orbs seated: down 2 x drainLevels) or 3 (all three orbs seated: Layer 4 water). The water never goes below
  *  CONFIG.water.y (1.58 m) so swimmers still sink shoulder-deep above the y = 0 world ground. Safe to call every frame. */
 export function setWaterDrainStage(stage: number): void {
   if (!CONFIG.water.enabled || !built) return
-  const st = Math.max(0, Math.min(3, Math.round(stage)))
-  // LAB-71: stage 3 (green orb seated) always drains all the way to CONFIG.water.y (1.58 m) to uncover the white finish bowl.
-  const target = st >= 3 ? Math.max(0, baseY - CONFIG.water.y) : Math.min(st * drainDistance(), Math.max(0, baseY - CONFIG.water.y))
+  const maxSt = stageTargets ? stageTargets.length - 1 : 3
+  const st = Math.max(0, Math.min(maxSt, Math.round(stage)))
+  // LAB-71: stage 3 (all three orbs seated) always drains all the way to CONFIG.water.y (1.58 m) to uncover the white finish bowl.
+  const target = stageTargets ? Math.max(0, baseY - stageTargets[st]) : (st >= 3 ? Math.max(0, baseY - CONFIG.water.y) : Math.min(st * drainDistance(), Math.max(0, baseY - CONFIG.water.y)))
   if (st === drainStage && Math.abs(target - drainTo) < 1e-6) return
   const goingDown = target > drainOffset
   drainStage = st

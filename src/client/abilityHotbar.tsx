@@ -29,14 +29,15 @@ export const PANEL_LIGHT = WHITE
 export const TILE_RING = 6
 const DIM = Color4.create(1, 1, 1, 0.35)
 const CHIP_BG = Color4.create(0.1, 0.1, 0.1, 0.92) // = COUNTDOWN_BG in ui.tsx
-/** Orb icon shown in the F slot while an orb is held (Luke, Dec 17), colour-matched to the held orb: magenta / yellow / green. */
+/** Orb icon shown in the F slot while an orb is held (Luke, Dec 17), colour-matched to the held orb: magenta / blue / yellow / green. */
 const ORB_ICON = 'assets/images/orb-icon.png'
-const ORB_ICONS: Record<'magenta' | 'yellow' | 'green', string> = {
+const ORB_ICONS: Record<'magenta' | 'blue' | 'yellow' | 'green', string> = {
+  blue: 'assets/images/orb-icon-yellow.png',
   magenta: ORB_ICON,
   yellow: 'assets/images/orb-icon-yellow.png',
   green: 'assets/images/orb-icon-green.png',
 }
-const isOrbIcon = (src: string | undefined) => src !== undefined && (src === ORB_ICONS.magenta || src === ORB_ICONS.yellow || src === ORB_ICONS.green)
+const isOrbIcon = (src: string | undefined) => src !== undefined && (src === ORB_ICONS.magenta || src === ORB_ICONS.blue || src === ORB_ICONS.yellow || src === ORB_ICONS.green)
 
 export const RADIUS = 18
 const RADIUS_SM = 12

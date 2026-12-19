@@ -783,6 +783,13 @@ export const CONFIG = {
       fadeIn: 0.5,
     },
   },
+
+  // ─── Hand-placed puzzle prototype (LAB-74, Luke Dec 18) ──────────────────────
+  /** enabled: true = build the fixed hand-placed 4-layer prototype arena (src/level/prototypeLayout.ts) instead of the
+   *  procedural maze, for playtesting the per-orb water drain + spatial puzzle. enabled: false = normal procedural generation. */
+  prototypeLayout: {
+    enabled: true,
+  },
 }
 
 

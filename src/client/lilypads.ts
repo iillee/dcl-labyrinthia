@@ -72,8 +72,22 @@ function footprintAtWater(p: Placed): Rect | null {
   return { x0: Math.min(...xs) - gap, x1: Math.max(...xs) + gap, z0: Math.min(...zs) - gap, z1: Math.max(...zs) + gap }
 }
 
+export interface FixedLilyPad { x: number; z: number; diameter: number; yaw?: number; yOffset?: number }
+let fixedPads: FixedLilyPad[] | null = null
+/** Prototype: keep the natural ambient field and ADD the fixed guaranteed pads on top of it. */
+let keepAmbient = false
+
+/** Prototype mode: spawn explicit walkable lily pads under padRoot so they rise/fall with live water. */
+export function setPrototypeLilypads(pads: FixedLilyPad[] | null, ambient = false): void {
+  fixedPads = pads ? pads.map(p => ({ ...p })) : null
+  keepAmbient = !!pads && ambient
+  levelVersion++
+}
+
 /** Called by session.ts whenever a level is built. */
 export function setLilypadLevel(tiles: Placed[], seed: number): void {
+  fixedPads = null
+  keepAmbient = false
   obstacles = []
   for (const p of tiles) {
     const r = footprintAtWater(p)
@@ -197,6 +211,33 @@ function clear(): void {
 function spawn(seed: number): void {
   clear()
   if (!CONFIG.lilypads.enabled || !CONFIG.water.enabled) return
+  if (fixedPads !== null && !keepAmbient) {
+    const yCapScale = Math.max(0.1, CONFIG.lilypads.thicknessCapDiameter) / (2 * PAD_RADIUS)
+    const baseY = getWaterLevel() + PAD_ABOVE
+    fixedPads.forEach((fp, k) => {
+      const sc = fp.diameter / (2 * PAD_RADIUS)
+      const sy = Math.min(sc, yCapScale)
+      const py = baseY + (fp.yOffset ?? 0)
+      const e = engine.addEntity()
+      Transform.create(e, {
+        parent: padRoot ?? engine.RootEntity,
+        position: Vector3.create(fp.x, py, fp.z),
+        rotation: Quaternion.fromEulerDegrees(0, fp.yaw ?? (k * 113) % 360, 0),
+        scale: Vector3.create(sc, sy, sc),
+      })
+      GltfContainer.create(e, { src: PAD_SRC, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: CONFIG.lilypads.colliders ? 3 : 0 })
+      if (CONFIG.lilypads.bob) {
+        const up = (k % 2) === 0
+        const start = Vector3.create(fp.x, up ? py - BOB_AMOUNT : py + BOB_AMOUNT, fp.z)
+        const end = Vector3.create(fp.x, up ? py + BOB_AMOUNT : py - BOB_AMOUNT, fp.z)
+        Tween.create(e, { mode: Tween.Mode.Move({ start, end }), duration: BOB_MS, easingFunction: EasingFunction.EF_EASESINE })
+        TweenSequence.create(e, { sequence: [{ mode: Tween.Mode.Move({ start: end, end: start }), duration: BOB_MS, easingFunction: EasingFunction.EF_EASESINE }], loop: TweenLoop.TL_YOYO })
+      }
+      spawned.push(e)
+    })
+    console.log('[Lilypads] prototype: ' + fixedPads.length + ' bridge pad entities')
+    return
+  }
   const pads = planLilypads(seed).flatMap((c) => c.pads)
   const y = getWaterLevel() + PAD_ABOVE
   pads.forEach((p, k) => {
@@ -221,7 +262,44 @@ function spawn(seed: number): void {
     }
     spawned.push(e)
   })
-  console.log('[Lilypads] seed ' + seed + ': ' + pads.length + ' pad entities (' + CONFIG.water.shape + ' water)')
+  let extra = 0
+  if (fixedPads !== null && keepAmbient) {
+    // Guaranteed prototype crossing pads, on top of the ambient field. Ambient pads overlapping a guaranteed pad are
+    // removed so the guaranteed chain stays clean; everything else in the field is untouched.
+    const yCapScale = Math.max(0.1, CONFIG.lilypads.thicknessCapDiameter) / (2 * PAD_RADIUS)
+    const baseY = getWaterLevel() + PAD_ABOVE
+    const fixed = fixedPads
+    spawned = spawned.filter((e, idx) => {
+      const p = pads[idx]
+      if (!p) return true
+      const hit = fixed.some(fp => Math.hypot(fp.x - p.x, fp.z - p.z) < fp.diameter / 2 + p.s * PAD_RADIUS + 1.0)
+      if (hit) engine.removeEntity(e)
+      return !hit
+    })
+    fixed.forEach((fp, k) => {
+      const sc = fp.diameter / (2 * PAD_RADIUS)
+      const sy = Math.min(sc, yCapScale)
+      const py = baseY + (fp.yOffset ?? 0)
+      const e = engine.addEntity()
+      Transform.create(e, {
+        parent: padRoot ?? engine.RootEntity,
+        position: Vector3.create(fp.x, py, fp.z),
+        rotation: Quaternion.fromEulerDegrees(0, fp.yaw ?? (k * 113) % 360, 0),
+        scale: Vector3.create(sc, sy, sc),
+      })
+      GltfContainer.create(e, { src: PAD_SRC, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: CONFIG.lilypads.colliders ? 3 : 0 })
+      if (CONFIG.lilypads.bob) {
+        const up = (k % 2) === 0
+        const start = Vector3.create(fp.x, up ? py - BOB_AMOUNT : py + BOB_AMOUNT, fp.z)
+        const end = Vector3.create(fp.x, up ? py + BOB_AMOUNT : py - BOB_AMOUNT, fp.z)
+        Tween.create(e, { mode: Tween.Mode.Move({ start, end }), duration: BOB_MS, easingFunction: EasingFunction.EF_EASESINE })
+        TweenSequence.create(e, { sequence: [{ mode: Tween.Mode.Move({ start: end, end: start }), duration: BOB_MS, easingFunction: EasingFunction.EF_EASESINE }], loop: TweenLoop.TL_YOYO })
+      }
+      spawned.push(e)
+      extra++
+    })
+  }
+  console.log('[Lilypads] seed ' + seed + ': ' + spawned.length + ' pad entities (' + CONFIG.water.shape + ' water)' + (extra ? ', incl. ' + extra + ' guaranteed prototype crossing pads' : ''))
 }
 
 let builtVersion = -1

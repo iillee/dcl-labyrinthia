@@ -32,7 +32,7 @@ export function getDailyDate(now: Date = new Date()): DailyDate {
 
 /** Fixed 32-bit hash (murmur3 finalizer) of the YYYYMMDD number -> start seed in 1..999999. */
 export function dailySeedFor(ymd: number): number {
-  let h = ymd >>> 0
+  let h = (ymd ^ 0x4d92b7a1) >>> 0
   h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0
   h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0
   h = (h ^ (h >>> 16)) >>> 0

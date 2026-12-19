@@ -47,6 +47,7 @@ let beaconShown = false
 let beaconClock = 0
 
 let activeGate: ActiveWinBowl | null = null
+let requiredDrainStage = 3
 let winModalOpen = false
 let suppressedUntilExit = false
 let systemAdded = false
@@ -145,6 +146,7 @@ export function confirmWinReset(): void {
 }
 
 export function clearWinGate(): void {
+  requiredDrainStage = 3
   if (tileEntity !== null) { engine.removeEntity(tileEntity); tileEntity = null }
   if (beaconInner !== null) { engine.removeEntity(beaconInner); beaconInner = null }
   if (beaconOuter !== null) { engine.removeEntity(beaconOuter); beaconOuter = null }
@@ -232,8 +234,8 @@ function winGateTriggerSystem(dt: number): void {
   pumpWinTileCollider()
   if (!activeGate) return
 
-  // Win only after the final drain (stage 3 = magenta + yellow + green orbs all seated) and once that water is below the bowl.
-  const drained = getWaterDrainStage() >= 3 && getWaterY() <= activeGate.deckTopY + 1.5
+  // Win only after the final drain (stage 3 = all three orbs seated, per-orb volume) and once that water is below the bowl.
+  const drained = getWaterDrainStage() >= requiredDrainStage && getWaterY() <= activeGate.deckTopY + 1.5
 
   // White vertical beacon: hidden while underwater, fades in and pulses gently once Stage 3 drains.
   if (CONFIG.key.beacon.enabled && beaconInner !== null && beaconOuter !== null) {
@@ -277,6 +279,39 @@ function winGateTriggerSystem(dt: number): void {
     onWinGateEntered()
     console.log(`[WinBowl] player entered white finish bowl at (${x.toFixed(1)}, ${y.toFixed(2)}, ${z.toFixed(1)})`)
   }
+}
+
+/** Hand-placed prototype (prototypeLayout.ts): the real white finish bowl + beacon at a fixed spot. */
+export function placePrototypeWinBowl(cx: number, cz: number, topY: number, deckLevel: number, requiredStage = 3): ActiveWinBowl {
+  clearWinGate()
+  requiredDrainStage = requiredStage
+  const s = TILE_SCALE * CONFIG.voids.pinkTileScale
+  activeGate = { cx, cz, deckTopY: topY, deckLevel }
+  const te = engine.addEntity()
+  Transform.create(te, {
+    position: Vector3.create(cx, topY - 0.25 * TILE_SCALE, cz),
+    rotation: Quaternion.fromEulerDegrees(0, CONFIG.voids.pinkTileRotation * 90, 0),
+    scale: Vector3.create(s, s, s),
+  })
+  GltfContainer.create(te, { src: WIN_BOWL_MODEL, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
+  GltfNodeModifiers.create(te, {
+    modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, CONFIG.pinkzone.magentaTileSrc) }],
+  })
+  tileEntity = te
+  tileColliderDone = false
+  tileSeals = 1
+  beaconH = Math.max(10, CONFIG.key.beacon.topY - topY)
+  const root = engine.addEntity()
+  Transform.create(root, { position: Vector3.create(cx, topY, cz) })
+  beaconRoot = root
+  beaconInner = makeWhiteBeaconPlane(true, root)
+  beaconOuter = makeWhiteBeaconPlane(false, root)
+  if (!systemAdded) {
+    systemAdded = true
+    engine.addSystem(winGateTriggerSystem, 0, 'win-gate-trigger')
+  }
+  console.log('[Prototype] white finish bowl at (' + cx.toFixed(1) + ', ' + topY.toFixed(2) + ', ' + cz.toFixed(1) + ')')
+  return activeGate
 }
 
 /** Spawns the white-bowl pink-zone tile flush in a bottom-layer void, plus its pulsing white vertical beacon. */

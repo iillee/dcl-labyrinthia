@@ -46,7 +46,7 @@ export function layerWaterLevel(tiles: Placed[]): WaterLevel {
 /**
  * Water heights at the four drain stages (LAB-71, Luke Dec 18), same rule as src/client/water.ts setWaterDrainStage:
  * stage 0 = start (layerWaterLevel), stage k = base - k x drainLevels levels (never below CONFIG.water.y), and
- * stage 3 (green orb seated) = always the bottom water CONFIG.water.y (1.58 m), whatever 3 x drainLevels would give.
+ * stage 3 (all three orbs seated) = always the bottom water CONFIG.water.y (1.58 m), whatever 3 x drainLevels would give.
  * [stage0, stage1, stage2, stage3]. Pure and deterministic.
  */
 export function drainStageWaters(tiles: Placed[]): [number, number, number, number] {

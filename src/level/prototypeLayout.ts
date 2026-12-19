@@ -1,0 +1,162 @@
+/**
+ * prototypeLayout.ts — seed-driven vertical 3-orb + White Finish procedural puzzle builder (real tiles32 GLBs).
+ *
+ * Turned on by CONFIG.prototypeLayout.enabled (src/config.ts). While enabled, session.ts runs
+ * generateVerticalPrototype(seed) instead of the legacy generator (which stays untouched when enabled: false).
+ *
+ * Uses 100% real modular tiles32 GLB blocks (via render.ts buildLevel), real pink-zone bowl GLB tiles
+ * (Magenta, Blue recolored to Pixel Wars #6A99FC, Green, White finish), real 3 orbs with underwater beacon
+ * hiding + inter-layer carry/throw (keyOrb.ts), live-water 4-stage drain (water.ts), real walkable
+ * LilyPad_01.glb bridge pads floating on the live water (lilypads.ts), and clean terracotta stone end-caps
+ * on intentional terrace ends so no walkway cuts off abruptly.
+ */
+import {
+  engine, Entity, Transform, ColliderLayer, GltfContainer, GltfContainerLoadingState,
+  GltfNodeModifiers, LoadingState, MeshRenderer, MeshCollider, Material,
+} from '@dcl/sdk/ecs'
+import { Color3, Color4, Quaternion, Vector3 } from '@dcl/sdk/math'
+import { CONFIG } from '../config'
+import { TILE_SCALE, Placed } from './generator'
+import { E, W } from './tiles'
+import { buildLevel, tileMaterial } from './render'
+import { placePrototypeKeyOrbs, PrototypeOrbLayout } from './keyOrb'
+import { placePrototypeWinBowl } from './winGate'
+import { setWaterLevel, setWaterStageTargets } from '../client/water'
+import { setLilypadLevel, setPrototypeLilypads } from '../client/lilypads'
+import { generateVerticalPrototype, protoDeckTopY, VerticalPrototypePlan } from './prototypeGen'
+
+export { protoDeckTopY }
+
+export function prototypeEnabled(): boolean {
+  return !!CONFIG.prototypeLayout?.enabled
+}
+
+/** Pixel Wars blue #6A99FC for the Layer 2 Blue bowl (recolors pinkzone-tile-magenta.glb 'bowl' node at runtime). */
+const PW_BLUE: [number, number, number] = [106 / 255, 153 / 255, 252 / 255]
+
+const blueBowlMaterial = (): ReturnType<typeof tileMaterial> => ({
+  material: {
+    $case: 'pbr',
+    pbr: {
+      albedoColor: Color4.create(PW_BLUE[0], PW_BLUE[1], PW_BLUE[2], 1),
+      roughness: 1,
+      metallic: 0,
+      specularIntensity: 0,
+      emissiveColor: Color3.create(PW_BLUE[0], PW_BLUE[1], PW_BLUE[2]),
+      emissiveIntensity: 0.25,
+    },
+  },
+})
+
+function bowlModifiers(recolorBlue: boolean) {
+  const mods: { path: string; material: ReturnType<typeof tileMaterial> }[] = [
+    { path: CONFIG.tileNodePath, material: tileMaterial(0, CONFIG.pinkzone.magentaTileSrc) },
+  ]
+  if (recolorBlue) mods.push({ path: 'bowl', material: blueBowlMaterial() })
+  return mods
+}
+
+let ents: Entity[] = []
+let pendingBowls: { e: Entity; blue: boolean }[] = []
+let pumpOn = false
+const MASK = ColliderLayer.CL_PHYSICS | ColliderLayer.CL_POINTER
+
+function pumpBowls(): void {
+  pendingBowls = pendingBowls.filter(({ e, blue }) => {
+    const g = GltfContainer.getOrNull(e)
+    if (!g) return false
+    const st = GltfContainerLoadingState.getOrNull(e)?.currentState
+    if (st === LoadingState.FINISHED) {
+      const m = GltfContainer.getMutable(e)
+      m.visibleMeshesCollisionMask = 0
+      m.invisibleMeshesCollisionMask = CONFIG.voids.pinkTileCollider ? MASK : 0
+      GltfNodeModifiers.createOrReplace(e, { modifiers: bowlModifiers(blue) })
+      return false
+    }
+    return st !== LoadingState.NOT_FOUND && st !== LoadingState.FINISHED_WITH_ERROR
+  })
+  if (!pendingBowls.length) {
+    engine.removeSystem('prototype-bowl-colliders')
+    pumpOn = false
+  }
+}
+
+function spawnBowl(src: string, x: number, top: number, z: number, blue = false): void {
+  const s = TILE_SCALE * CONFIG.voids.pinkTileScale
+  const e = engine.addEntity()
+  Transform.create(e, {
+    position: Vector3.create(x, top - 0.25 * TILE_SCALE, z),
+    rotation: Quaternion.fromEulerDegrees(0, CONFIG.voids.pinkTileRotation * 90, 0),
+    scale: Vector3.create(s, s, s),
+  })
+  GltfContainer.create(e, { src, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
+  GltfNodeModifiers.create(e, { modifiers: bowlModifiers(blue) })
+  ents.push(e)
+  pendingBowls.push({ e, blue })
+  if (!pumpOn) {
+    pumpOn = true
+    engine.addSystem(pumpBowls, 1, 'prototype-bowl-colliders')
+  }
+}
+
+function stoneColor(): Color4 {
+  const m = tileMaterial(0, CONFIG.pinkzone.magentaTileSrc).material as { pbr?: { albedoColor?: Color4 } }
+  return m.pbr?.albedoColor ?? Color4.create(0.86, 0.45, 0.3, 1)
+}
+
+
+
+export function clearPrototypeLayout(): void {
+  for (const e of ents) if (Transform.getOrNull(e)) engine.removeEntity(e)
+  ents = []
+  pendingBowls = []
+}
+
+export function buildPrototypeLayout(seed = CONFIG.seed): {
+  spawn: { x: number; y: number; z: number }
+  tiles: Placed[]
+  ramps: number
+  plan: VerticalPrototypePlan
+} {
+  clearPrototypeLayout()
+  const plan = generateVerticalPrototype(seed)
+
+  // 1. Spawn the real modular tiles32 GLBs via render.ts
+  buildLevel(plan.tiles)
+
+  // 3. Configure 4-stage water (0..3 bowls occupied) and the 7 walkable bridge lily pads
+  setWaterLevel(plan.stageWaters[0])
+  setWaterStageTargets(plan.stageWaters)
+  // Natural ambient lily pad field (avoids tile footprints) + the guaranteed natural-sized Green crossing chain.
+  setLilypadLevel(plan.tiles, seed)
+  setPrototypeLilypads(plan.lilypads, true)
+
+  // 4. Spawn the 3 real colored bowl GLBs + White finish bowl (unlocked at Stage 3)
+  const { magenta, blue, green, white } = plan.bowls
+  spawnBowl(CONFIG.pinkzone.magentaTileSrc, magenta.x, magenta.top, magenta.z, false)
+  spawnBowl(CONFIG.key.layer2.yellowTileSrc, blue.x, blue.top, blue.z, false)
+  spawnBowl(CONFIG.key.layer3.greenTileSrc, green.x, green.top, green.z, false)
+  placePrototypeWinBowl(white.x, white.z, white.top, white.deckLevel, 3)
+
+  // 6. Place all 3 real orbs + register all 3 bowls for inter-layer carry/throw + 3-stage drain
+  const orbLayout: PrototypeOrbLayout = {
+    magentaBowl: { x: magenta.x, z: magenta.z, top: magenta.top },
+    magentaOrb: { x: plan.orbs.magenta.x, z: plan.orbs.magenta.z, deck: plan.orbs.magenta.deck },
+    blueBowl: { x: blue.x, z: blue.z, top: blue.top },
+    blueOrb: { x: plan.orbs.blue.x, z: plan.orbs.blue.z, deck: plan.orbs.blue.deck },
+    greenBowl: { x: green.x, z: green.z, top: green.top },
+    greenOrb: { x: plan.orbs.green.x, z: plan.orbs.green.z, deck: plan.orbs.green.deck },
+    stageWaters: plan.stageWaters,
+  }
+  placePrototypeKeyOrbs(orbLayout, plan.tiles)
+
+  const lc = plan.metrics.layerCounts
+  console.log(
+    `[Prototype] vertical 3-orb procedural seed ${seed} (attempt ${plan.attempt}) · ${plan.tiles.length} tiles (${plan.ramps} ramps)`
+    + ` · L1=${lc.layer1}, L1G=${lc.layer1Green}, L2=${lc.layer2Blue + lc.layer2Throw} (${lc.layer2Blue}B+${lc.layer2Throw}T), L3=${lc.layer3}, Fin=${lc.finish}`
+    + ` · greenClear=${plan.metrics.greenMinClearanceFromUpperM}m (glideMargin=+${plan.metrics.greenMinGlideMarginM}m), blueGap=${plan.metrics.blueThrowGapM}m, overlays=${plan.metrics.verticalOverlayPairs}`
+    + ` · water stages ${plan.stageWaters.map(w => w.toFixed(2)).join(' / ')}`
+  )
+
+  return { spawn: plan.spawn, tiles: plan.tiles, ramps: plan.ramps, plan }
+}

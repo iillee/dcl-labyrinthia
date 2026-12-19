@@ -109,7 +109,7 @@ export function buildLevel(tiles: Placed[]): void {
   spawnQueue = []
   spawnClock = 0
   spawnTileEntity = null
-  const spawnTile_ = baseSpawnTile(1, tiles)
+  const spawnTile_ = baseSpawnTile(1, tiles) ?? tiles[0]
   for (const p of tiles) {
     // The spawn tile is always placed at full size so the avatar can land on it straight away.
     if (!CONFIG.reveal || p === spawnTile_) {

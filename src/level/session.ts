@@ -32,7 +32,8 @@ import { layerWaterLevel, drainStageWaters, BOWL_DRY_CLEARANCE, WAVE_CREST } fro
 import { planLayer2, planLayer3, pickKeySpot } from './keyOrb'
 import { placeKeyOrb, clearKeyOrb } from './keyOrb'
 import { placeWinBowl, clearWinGate, pickWinBowlVoid } from './winGate'
-import { setWaterLevel } from '../client/water'
+import { setWaterLevel, setWaterStageTargets } from '../client/water'
+import { buildPrototypeLayout, prototypeEnabled } from './prototypeLayout'
 import type { GenResult } from './generator'
 
 let job: GenJob | null = null
@@ -227,6 +228,7 @@ function placeVoids(tiles: Placed[], seed: number): PinkBox | null {
 /** Water under the CONFIG.water.underDeck deck for this seed (src/level/waterLevel.ts), or the fixed CONFIG.water.y. */
 function placeWater(tiles: Placed[], seed: number): void {
   try {
+    setWaterStageTargets(null)
     const w = layerWaterLevel(tiles)
     setWaterLevel(w.y)
     console.log('[Water] seed ' + seed + ': y ' + w.y.toFixed(2) + ' · gap ' + w.gap.toFixed(2) + ' m · ' + w.note)
@@ -250,6 +252,48 @@ function chooseSpawn(tiles: Placed[], seed: number, pink: PinkBox | null): void 
   }
 }
 
+/** Prototype mode: same spawn teleport + fall rescue as the normal frame (preload skipped). */
+function prototypeFrame(dt: number): void {
+    // Put the player on the new spawn tile once its collider is in (or after a 6 s cap).
+    if (wantTeleport) {
+      teleportTimer += dt
+      if (isSpawnFloorReady() || teleportTimer > 6) {
+        wantTeleport = false
+        teleportToSpawn()
+        spawnTeleportSerial++
+        onSpawnTeleport(layer1Spawn ?? spawnPoint())
+      }
+    }
+
+
+    // Fell off the level.
+    const t = Transform.getOrNull(engine.PlayerEntity)
+    lastRespawn += dt
+    if (t && !wantTeleport && info.status === 'built') {
+      // Remember where you last stood still-ish on a deck (sampled 4× a second; a fall moves > 0.6 m per sample).
+      sampleT += dt
+      if (sampleT >= 0.25) {
+        sampleT = 0
+        if (Math.abs(t.position.y - prevY) < 0.6 && t.position.y > MIN_Y - 2) stable = { x: t.position.x, y: t.position.y, z: t.position.z }
+        prevY = t.position.y
+      }
+      // Below the lowest level (actually fell out of the world): back onto the nearest tile centre at that height.
+      const belowAll = t.position.y < MIN_Y - CONFIG.respawnDrop
+      // Standing in the water above the optional sea bed (config.water.floorCollider) too long counts as fallen as well.
+      const wadeStuck = CONFIG.water.floorCollider && getWadeSeconds() > CONFIG.water.wadeRescueS
+      if (lastRespawn > 1 && (belowAll || wadeStuck)) {
+        lastRespawn = 0
+        resetWade()
+        if (belowAll) console.log('[Rescue] belowAll triggered at y=' + t.position.y.toFixed(2) + ' (threshold=' + (MIN_Y - CONFIG.respawnDrop).toFixed(2) + ')')
+        const back = stable ? nearestDeck(stable.x, stable.y - 1.5, stable.z) : null
+        if (back) {
+          void movePlayerTo({ newRelativePosition: Vector3.create(back.x, back.y, back.z) })
+          stable = back; prevY = back.y
+        } else teleportToSpawn()
+      }
+    }
+}
+
 export function setupLevel(): void {
   console.log(`[Labyrinthia] client start, config seed ${CONFIG.seed}`)
   installHoldFloor()
@@ -262,10 +306,39 @@ export function setupLevel(): void {
   }
 
   engine.addSystem((dt: number) => {
-    // Key 1 = random new seed (E is the Dash now). While the overview camera is open, 1 / 2 / 3 are its zoom / rotate keys instead.
-    if (!isOverviewActive() && inputSystem.isTriggered(InputAction.IA_ACTION_3, PointerEventType.PET_DOWN)) maskedResetFromKey()
+    // Key 1 reseed hotkey disabled for deployed daily build (overview camera still uses 1/2/3 when open).
 
     // Synced seed if set, otherwise the config seed (built right away, no waiting for the server).
+    // Hand-placed prototype (LAB-74): fixed arena instead of the generator. Built once; seed buttons / daily restarts rebuild it.
+    if (prototypeEnabled()) {
+      const syncedP = SeedHolder.get(seedHolder).seed
+      const dailyP = isDailyMode()
+      const wantP = dailyP ? getDailySeed() : (syncedP > 0 ? syncedP : CONFIG.seed)
+      const nonceP = dailyP ? getRestartNonce() : 0
+      if (info.status !== 'built' || wantP !== info.winningSeed || nonceP !== seenNonce) {
+        seenNonce = nonceP
+        info.requestedSeed = wantP
+        clearVoidMarkers()
+        clearKeyOrb()
+        clearWinGate()
+        job = null; tierJob = null; peakJob = null; pendingMain = null; peakShift = null
+        try {
+          const pb = buildPrototypeLayout(wantP)
+          levelTiles = pb.tiles
+          layer1Spawn = pb.spawn
+          stable = null
+          Object.assign(info, { status: 'built', winningSeed: wantP, tiles: pb.tiles.length, ramps: pb.ramps, fallback: false })
+        } catch (e) {
+          console.error('[Prototype] build failed:', e)
+          info.status = 'failed'
+        }
+        onLevelBuilt()
+        wantTeleport = true
+        teleportTimer = 0
+      }
+      prototypeFrame(dt)
+      return
+    }
     const synced = SeedHolder.get(seedHolder).seed
     // Daily mode (Luke, Dec 17): the UTC-date seed, ignoring the synced seed so nobody's old reroll changes today's maze.
     const daily = isDailyMode()

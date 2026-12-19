@@ -454,16 +454,12 @@
           "json": {
             "name": "Labyrinthia",
             "description": "Level-generation and large-scale scene test bed. A seeded maze of floating tiles across three levels.",
-            "thumbnail": "assets/Images/labyrinthia.png",
+            "thumbnail": "assets/images/labyrinthia.png",
             "categories": [],
             "author": "ile",
             "email": "",
             "tags": [],
             "layout": {
-              "base": {
-                "x": 0,
-                "y": 0
-              },
               "parcels": [
                 {
                   "x": 0,
@@ -40465,7 +40461,11 @@
                   "x": 99,
                   "y": 0
                 }
-              ]
+              ],
+              "base": {
+                "x": 0,
+                "y": 0
+              }
             },
             "silenceVoiceChat": false,
             "disablePortableExperiences": false,
@@ -40477,29 +40477,29 @@
                   "x": {
                     "$case": "range",
                     "value": [
-                      670,
-                      674
+                      734,
+                      738
                     ]
                   },
                   "y": {
                     "$case": "range",
                     "value": [
-                      31.5,
-                      31.5
+                      176.5,
+                      176.5
                     ]
                   },
                   "z": {
                     "$case": "range",
                     "value": [
-                      670,
-                      674
+                      734,
+                      738
                     ]
                   }
                 },
                 "cameraTarget": {
-                  "x": 800,
-                  "y": 31.5,
-                  "z": 800
+                  "x": 736,
+                  "y": 176.5,
+                  "z": 768
                 }
               }
             ],
