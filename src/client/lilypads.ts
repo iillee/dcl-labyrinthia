@@ -204,6 +204,34 @@ export function planLilypads(seed: number): LilyChunk[] {
 
 const PAD_SRC = 'assets/models/LilyPad_01/LilyPad_01.glb'
 
+/** Pads that stay on a local water height (cisterns). Not parented to the level-water root, so a drain leaves them. */
+export function spawnFloatingPads(pads: Array<{ x: number; z: number; diameter: number; yaw: number }>, waterY: number): Entity[] {
+  const out: Entity[] = []
+  if (!CONFIG.lilypads.enabled) return out
+  const yCapScale = Math.max(0.1, CONFIG.lilypads.thicknessCapDiameter) / (2 * PAD_RADIUS)
+  const y = waterY + PAD_ABOVE
+  pads.forEach((p, k) => {
+    const sc = p.diameter / (2 * PAD_RADIUS)
+    const sy = Math.min(sc, yCapScale)
+    const e = engine.addEntity()
+    Transform.create(e, {
+      position: Vector3.create(p.x, y, p.z),
+      rotation: Quaternion.fromEulerDegrees(0, p.yaw, 0),
+      scale: Vector3.create(sc, sy, sc),
+    })
+    GltfContainer.create(e, { src: PAD_SRC, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: CONFIG.lilypads.colliders ? 3 : 0 })
+    if (CONFIG.lilypads.bob) {
+      const up = (k % 2) === 0
+      const start = Vector3.create(p.x, up ? y - BOB_AMOUNT : y + BOB_AMOUNT, p.z)
+      const end = Vector3.create(p.x, up ? y + BOB_AMOUNT : y - BOB_AMOUNT, p.z)
+      Tween.create(e, { mode: Tween.Mode.Move({ start, end }), duration: BOB_MS, easingFunction: EasingFunction.EF_EASESINE })
+      TweenSequence.create(e, { sequence: [{ mode: Tween.Mode.Move({ start: end, end: start }), duration: BOB_MS, easingFunction: EasingFunction.EF_EASESINE }], loop: TweenLoop.TL_YOYO })
+    }
+    out.push(e)
+  })
+  return out
+}
+
 let spawned: Entity[] = []
 function clear(): void {
   for (const e of spawned) engine.removeEntity(e)
@@ -307,7 +335,7 @@ function spawn(seed: number): void {
 
 let builtVersion = -1
 let builtWaterVersion = -1
-/** Core-loop drain: all pads hang under this root, which follows the live water height (pads keep their own bob tweens). */
+/** Core-loop drain: ambient pads hang under this root, which follows the live water height (pads keep their own bob tweens). */
 let padRoot: Entity | null = null
 let built = false
 export function setupLilypads(): void {

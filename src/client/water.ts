@@ -91,6 +91,30 @@ function scrollTexture(ent: Entity): void {
   Tween.setTextureMoveContinuous(ent, Vector2.create(x / len, z / len), W.softNormalSpeed)
 }
 
+// Fixed pools share the sea's swim depth. The sea wins while a pool is submerged.
+export const SWIM_DEPTH = 1.45
+type Surface = { x: number; z: number; y: number; sx: number; sz: number }
+let pools: Surface[] = []
+export function setPoolSurfaces(next: Surface[]): void { pools = next }
+export function waterAt(x: number, z: number): number {
+  let y = getWaterLevel()
+  for (const p of pools) {
+    if (p.y > y && Math.abs(x - p.x) <= p.sx / 2 && Math.abs(z - p.z) <= p.sz / 2) y = p.y
+  }
+  return y
+}
+
+/** A still patch of the same water as the level sea. Not moved by the level drain. */
+export function spawnStillWater(x: number, y: number, z: number, sizeX: number, sizeZ = sizeX): Entity {
+  const e = engine.addEntity()
+  Transform.create(e, { position: Vector3.create(x, y, z), scale: Vector3.create(sizeX, 0.02, sizeZ) })
+  MeshRenderer.setBox(e)
+  const look = CONFIG.water.pixelwarsSea ? seaSwellShade() : shade()
+  Material.setPbrMaterial(e, look)
+  scrollTexture(e)
+  return e
+}
+
 
 // ─── Pixelwars sea, static (CONFIG.water.pixelwarsSea) ─────────────────────────
 // Pixelwars water without its waves: the same swell meshes (near / mid / far rings, 16 m radial step) shown at their flat
@@ -589,28 +613,29 @@ function effects(dt: number): void {
     ? Math.hypot(p.x - c, p.z - c) <= half
     : Math.abs(p.x - c) <= half && Math.abs(p.z - c) <= half
 
-  waterState.underwater = CONFIG.water.underwaterTint && inZone && p.y + HEAD_HEIGHT < surfaceY - 0.05
+  const localY = waterAt(p.x, p.z)
+  waterState.underwater = CONFIG.water.underwaterTint && inZone && p.y + HEAD_HEIGHT < localY - 0.05
 
-  const wading = inZone && p.y <= surfaceY && p.y > surfaceY - WADE_BAND
+  const wading = inZone && p.y <= localY && p.y > localY - WADE_BAND
   const planar = havePrev ? Math.hypot(p.x - lastX, p.z - lastZ) : 0
   const moving = dt > 0 && planar / dt > 0.4
 
   if (CONFIG.water.splashes && inZone) {
-    if (havePrev && lastY > surfaceY && p.y <= surfaceY) {
-      for (let i = 0; i < 8; i++) spawnSplash(p.x, p.z, surfaceY, 2)
+    if (havePrev && lastY > localY && p.y <= localY) {
+      for (let i = 0; i < 8; i++) spawnSplash(p.x, p.z, localY, 2)
     }
     if (wading && moving) {
       spawnTimer += dt
       if (spawnTimer >= SPLASH_INTERVAL) {
         spawnTimer = 0
         const n = 2 + Math.floor(Math.random() * 2)
-        for (let i = 0; i < n; i++) spawnSplash(p.x, p.z, surfaceY)
+        for (let i = 0; i < n; i++) spawnSplash(p.x, p.z, localY)
       }
     } else spawnTimer = wading ? SPLASH_INTERVAL * 0.8 : 0
   }
   setSound(CONFIG.water.sound && wading && moving)
 
-  wadeS = CONFIG.water.floorCollider && inZone && p.y <= surfaceY + 0.1 ? wadeS + dt : 0
+  wadeS = CONFIG.water.floorCollider && inZone && p.y <= localY + 0.1 ? wadeS + dt : 0
 
   lastX = p.x; lastY = p.y; lastZ = p.z
   havePrev = true
@@ -629,7 +654,7 @@ let orbSplashIdx = 0
  */
 export function orbWaterSplash(x: number, z: number, impactSpeed: number): void {
   if (!built || !CONFIG.water.enabled) return
-  const y = surfaceY
+  const y = waterAt(x, z)
   if (CONFIG.water.splashes && pool.length > 0) {
     // power 0.6 (gentle drop) .. 1.4 (fast throw); the player plunge is 8 particles at power 2, wading 2-3 at power 1.
     const power = Math.min(1.4, Math.max(0.6, 0.5 + Math.max(0, impactSpeed) * 0.06))

@@ -7,10 +7,13 @@
  * Magenta tutorial on Layer 1. Yellow and the Green destination share
  * Layer 2. Carry the Green pickup up from Layer 3, then descend to White.
  */
+import { cellCenter, tileWalkBoxes, cisternIsClear, WalkBox } from './walkBoxes'
+export { tileWalkBoxes, cisternIsClear, WalkBox } from './walkBoxes'
+import { CisternPick, carvedPool, pickCisterns } from './cisternPick'
 import { expedition, Court, Cistern, CisternShape, cisternTemplates } from './expedition'
 import { CONFIG } from '../config'
 import { CELL, MAZE_ORIGIN, MIN_Y, Placed, STEP, TILE_SCALE } from './generator'
-import { ALL_DIRS, DX, DZ, Dir, E, N, OPP, S, W, openingsAt, rotDir } from './tiles'
+import { ALL_DIRS, DX, DZ, Dir, E, N, OPP, S, W, rotDir } from './tiles'
 import { SHIFT_MODELS, tileFor } from './shift'
 import { BOWL_DRY_CLEARANCE, WAVE_CREST } from './waterLevel'
 
@@ -30,13 +33,13 @@ export function maxDropDashGlideReachM(dropM: number): number {
 export interface BowlSpot { x: number; z: number; top: number; deckLevel: number }
 export interface OrbSpot { x: number; z: number; deck: number; deckLevel: number }
 export interface BridgeLilyPad { x: number; z: number; diameter: number; yaw: number; yOffset: number }
-export interface WalkBox { x0: number; x1: number; z0: number; z1: number }
 
 export interface VerticalPrototypePlan {
   seed: number
   recipe?: ReturnType<typeof expedition>
   courts?: Court[]
   cistern?: Cistern
+  pools?: CisternPick[]
   fallbackSeed?: number
   attempt: number
   tiles: Placed[]
@@ -119,30 +122,9 @@ function shuffled<T>(arr: readonly T[], rand: () => number): T[] {
   return a
 }
 
-function cellCenter(lat: Lat, gx: number, gz: number): { x: number; z: number } {
-  const off = lat === 1 ? CELL : HALF_CELL
-  return { x: MAZE_ORIGIN + gx * CELL + off, z: MAZE_ORIGIN + gz * CELL + off }
-}
-
 function cornerWorld(lat: Lat, vx: number, vz: number): { x: number; z: number } {
   const off = lat === 1 ? HALF_CELL : 0
   return { x: MAZE_ORIGIN + vx * CELL + off, z: MAZE_ORIGIN + vz * CELL + off }
-}
-
-export function tileWalkBoxes(p: Placed): WalkBox[] {
-  const lat: Lat = p.lat ? 1 : 0
-  const { x: cx, z: cz } = cellCenter(lat, p.x, p.z)
-  const boxes: WalkBox[] = [{ x0: cx - PIER_HALF, x1: cx + PIER_HALF, z0: cz - PIER_HALF, z1: cz + PIER_HALF }]
-  const dirs: Dir[] = p.kind === 'transition-b'
-    ? [OPP[p.r as Dir], p.r as Dir]
-    : [...openingsAt(p.type, p.r)]
-  for (const d of dirs) {
-    if (d === N) boxes.push({ x0: cx - PIER_HALF, x1: cx + PIER_HALF, z0: cz + PIER_HALF, z1: cz + HALF_CELL })
-    else if (d === S) boxes.push({ x0: cx - PIER_HALF, x1: cx + PIER_HALF, z0: cz - HALF_CELL, z1: cz - PIER_HALF })
-    else if (d === E) boxes.push({ x0: cx + PIER_HALF, x1: cx + HALF_CELL, z0: cz - PIER_HALF, z1: cz + PIER_HALF })
-    else if (d === W) boxes.push({ x0: cx - HALF_CELL, x1: cx - PIER_HALF, z0: cz - PIER_HALF, z1: cz + PIER_HALF })
-  }
-  return boxes
 }
 
 export function boxDistXZ(a: WalkBox, b: WalkBox): number {
@@ -495,6 +477,7 @@ function carveCistern(b: Builder, entry: CellNode, pickup: CellNode, preferred: 
     const path = cisternTemplates[shape].map(([a,c]) => ({
       vx: origin.vx + DX[d]*a + DX[side]*c, vz: origin.vz + DZ[d]*a + DZ[side]*c
     }))
+    if (path.length > CONFIG.cisterns.maxHoles) continue
     if (!path.every(p => bays.has(key(p.vx,p.vz)))) continue
     const cells = path.map(p => cornerWorld(lat,p.vx,p.vz))
     const openings = cells.slice(0,1).map(p => ({x0:p.x-22,z0:p.z-22,x1:p.x+22,z1:p.z+22}))
@@ -1155,7 +1138,7 @@ function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expe
     }
   }
   if (!whiteBowl) return null
-  const cistern = recipe ? carveCistern(b, l3Seed, greenOrbTile, recipe.cistern,
+  const cistern = recipe && CONFIG.cisterns.enabled && CONFIG.cisterns.count > 0 ? carveCistern(b, l3Seed, greenOrbTile, recipe.cistern,
     makeRng(seed ^ 0x713b), [magentaBowl, blueBowl, greenBowl, whiteBowl, ...lilypads!]) : undefined
 
   // ── 9. FINAL INVARIANT & METRIC VERIFICATION ──
@@ -1311,11 +1294,15 @@ function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expe
       courts.push(choices[0])
     }
   }
+  if (cistern && !cisternIsClear(cistern.openings, protoDeckTopY(L3), tiles,
+    [magentaBowl, blueBowl, greenBowl, whiteBowl, ...courts])) return null
+  const primary = cistern && carvedPool(cistern.cells, l3Seed.lat, L3, protoDeckTopY(L3), tiles)
+  if (cistern && !primary) return null
   const ramps = tiles.filter(t => t.type === 'ramp').length
 
   return {
     seed,
-    ...(recipe ? { recipe, courts, cistern } : {}),
+    ...(recipe ? { recipe, courts, cistern, pools: primary ? [primary] : [] } : {}),
     attempt,
     tiles,
     ramps,
@@ -1388,13 +1375,22 @@ export function generateExpedition(seed: number): VerticalPrototypePlan {
     if (score > bestScore) { best = plan; bestScore = score }
     if (++valid >= 4 || attempt >= 8) break
   }
-  if (best) return best
+  if (best) return completePools(best)
   // Use a validated reference layout if the search budget is exhausted.
   const fallbackSeed = 890246
   const backup = expedition(fallbackSeed)
   for (let attempt = 0; attempt < 120; attempt++) {
     const plan = tryBuild(fallbackSeed, attempt, backup)
-    if (plan) return { ...plan, seed, fallbackSeed }
+    if (plan) return completePools({ ...plan, seed, fallbackSeed })
   }
   throw new Error('Expedition reference layout failed validation')
+}
+
+// Only search for extra framed pools on the winning layout. The carved
+// opening already has priority, even when it has no internal walkways.
+function completePools(plan: VerticalPrototypePlan): VerticalPrototypePlan {
+  plan.pools = pickCisterns(plan.tiles, plan.seed,
+    [...Object.values(plan.bowls), ...(plan.courts ?? []), ...plan.lilypads],
+    plan.stageWaters, plan.pools)
+  return plan
 }

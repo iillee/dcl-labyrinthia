@@ -45,7 +45,7 @@ function setReducedControl(on: boolean): void {
   try {
     if (on) {
       InputModifier.createOrReplace(engine.PlayerEntity, {
-        mode: InputModifier.Mode.Standard({ disableJump: true, disableRun: true, disableJog: true, disableDoubleJump: true }),
+        mode: InputModifier.Mode.Standard({ disableJump: true, disableRun: true, disableJog: true, disableDoubleJump: true, disableGliding: isCarryingKey() }),
       })
     } else if (InputModifier.has(engine.PlayerEntity)) {
       InputModifier.deleteFrom(engine.PlayerEntity)

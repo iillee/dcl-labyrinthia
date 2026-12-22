@@ -44,7 +44,7 @@ import { pickLayer1Spawn } from './spawn'
 import { layerWaterLevel, drainStageWaters } from './waterLevel'
 import { startFall, stepFall, FallState } from '../systems/gravity'
 import { buildSolidMeshes, sphereContact, bowlContact, meshTopAt, BowlShape, SolidMesh } from './orbSolids'
-import { getWaterLevel, setWaterDrained, setWaterDrainStage, getWaterDrainStage, orbWaterSplash } from '../client/water'
+import { waterAt, getWaterLevel, setWaterDrained, setWaterDrainStage, getWaterDrainStage, orbWaterSplash } from '../client/water'
 
 export type KeyCfg = typeof CONFIG.key
 
@@ -104,8 +104,7 @@ let blueBowl: PinkBowl | null = null
 let yellowBowl: PinkBowl | null = null
 /** The Layer 3 green bowl while Layer 3 is active (null = inactive: that pink zone is a flat tile). */
 let greenBowl: PinkBowl | null = null
-/** Water height used by the orb: the live level, which follows the core-loop drain (falls back to the spawn-time height). */
-function waterNow(): number { return getWaterLevel() }
+
 /** Collider height relative to the tile top (native), by radius from the centre (native, 0..6 step 0.5). */
 const BOWL_PROFILE = [-0.75, -0.74, -0.73, -0.7, -0.67, -0.621, -0.569, -0.5, -0.426, -0.334, -0.238, -0.12, 0.0]
 const BOWL_HALF_NATIVE = 11
@@ -279,7 +278,12 @@ function keySystem(dt: number): void {
   const cfg = CONFIG.key
   updateWaterSplashHolds(dt) // respawn orbs whose water splash delay is over
   updateCarryJump() // before the early return, so the halved jumps are always restored
-  updateCarryGlideDrop(dt)
+  const feet = Transform.getOrNull(engine.PlayerEntity)?.position.y
+  if (feet !== undefined && dt > 0) {
+    if (prevFeetY !== undefined) playerVyNow = (feet - prevFeetY) / dt
+    prevFeetY = feet
+  }
+  updateCarryGlideLock()
   updateKeyCharge()
   // Idle: the current unit goes back to the magenta orb, so U is only the yellow / green orb while it is picked / carried / dropped / thrown.
   if (!picking && !held && !dropping && !throwing && U !== magentaU) U = magentaU
@@ -535,7 +539,7 @@ function attachHeld(): void {
 }
 
 /**
- * While carrying the orb (Luke, Dec 17, changed his mind): double jump and glide stay available, but jump and double jump
+ * While carrying, glide is disabled and jump and double jump
  * are half height. AvatarLocomotionSettings on the player (SDK 7.35.3: jumpHeight, runJumpHeight, doubleJumpHeight; defaults
  * 1 / 1.5 / 2 m). swim.ts owns the same component while swimming (it sets its own jump and deletes the component on leaving
  * the water), so in water nothing is changed here, and the halved values are re-applied whenever the component is missing
@@ -571,39 +575,20 @@ function updateCarryJump(): void {
   } catch (err) { console.log('[Key] carry jump settings failed:', err) }
 }
 
-/**
- * Glide while carrying (Luke, Dec 17): starting a glide auto-drops the orb like F. The SDK has no gliding state, so it is
- * detected from the motion: gliding caps the descent at glidingFallingSpeed (default 1 m/s), while a normal fall keeps
- * speeding up (~9.8 m/s per second). Glide = airborne, jump held, and the downward speed staying near 1 m/s for 0.2 s after
- * having fallen faster (or after the double jump). Heuristic: see report.
- */
-let lastFeetY = NaN
-let airborneFor = 0
-let glideSlowFor = 0
-let fellFast = false
-let prevFeetY = NaN
-function updateCarryGlideDrop(dt: number): void {
-  const pl = Transform.getOrNull(engine.PlayerEntity)
-  if (!pl || dt <= 0) return
-  const y = pl.position.y
-  if (Number.isNaN(prevFeetY)) { prevFeetY = y; return }
-  const vy = (y - prevFeetY) / dt
-  prevFeetY = y
-  playerVyNow = vy
-  if (!(held || picking) || swimState.swimming) { airborneFor = 0; glideSlowFor = 0; fellFast = false; return }
-  const grounded = Math.abs(vy) < 0.15
-  if (grounded) { airborneFor = 0; glideSlowFor = 0; fellFast = false; return }
-  airborneFor += dt
-  if (vy < -2.2) fellFast = true
-  const jumpHeld = inputSystem.isPressed(InputAction.IA_JUMP)
-  if (jumpHeld && airborneFor > 0.25 && vy < -0.5 && vy > -1.6 && (fellFast || airborneFor > 0.6)) glideSlowFor += dt
-  else glideSlowFor = 0
-  if (glideSlowFor >= 0.2) {
-    airborneFor = 0; glideSlowFor = 0; fellFast = false
-    console.log('[Key] glide started while carrying' + (picking ? ' (mid jump-to-hands pickup)' : '') + ': auto drop (vy ' + vy.toFixed(2) + ')')
-    cancelKeyCharge()
-    if (picking) { picking = false; held = true } // mid-jump: finish into the carry state, then drop from the hands
-    startDrop(false, true)
+// Stronger movement locks already disable glide. Only remove our own modifier.
+let carryGlideLock: ReturnType<typeof InputModifier.createOrReplace> | undefined
+function updateCarryGlideLock(): void {
+  const player = engine.PlayerEntity
+  if (held || picking) {
+    if (!InputModifier.has(player)) {
+      carryGlideLock = InputModifier.createOrReplace(player, {
+        mode: InputModifier.Mode.Standard({ disableGliding: true })
+      })
+    }
+  } else if (carryGlideLock) {
+    // getOrNull returns a read-only wrapper. Compare the underlying component.
+    if (InputModifier.getMutableOrNull(player) === carryGlideLock) InputModifier.deleteFrom(player)
+    carryGlideLock = undefined
   }
 }
 
@@ -722,7 +707,8 @@ function keyInput(): void {
   debugCycleInput()
 }
 
-/** Player vertical speed from the last frame (updateCarryGlideDrop), m/s. Used to skip proximity pickup in the air. */
+/** Player vertical speed from the last frame, m/s. Used to skip proximity pickup in the air. */
+let prevFeetY: number | undefined
 let playerVyNow = 0
 /** Airborne heuristic: feet moving vertically faster than this (walking / running up the steepest ramp is ~3 m/s). */
 const PROX_AIRBORNE_VY = 3.5
@@ -805,7 +791,7 @@ function orbDiameterScale(): { x: number; y: number; z: number } {
 /** Orb reached the water: splash (sound + particles) once, hide the orb, and respawn it WATER_SPLASH_DELAY_S later. */
 function beginWaterSplash(kind: 'throw' | 'drop', x: number, z: number, speed: number): void {
   if (waterHolds.some(h => h.unit === U)) return
-  const water = waterNow()
+  const water = waterAt(x, z)
   orbWaterSplash(x, z, speed)
   if (U.orb !== null) {
     // Sink it out of sight under the surface while the splash plays (scale 0 = hidden, see orbVisible).
@@ -886,7 +872,7 @@ function probeGround(x: number, y: number, z: number, feet: number): void {
         // A hit on the player's own body (feet - 0.3 .. feet + 2.0) is ignored when the player is in the air, i.e. more than
         // 0.6 m above the expected floor (or above the water if there is no floor). From a glide, landing on the player's
         // feet left the orb hanging in the air. Standing on the floor, the feet are on it, so nothing changes.
-        const exp = expectedFloorY ?? (U.spot !== null ? waterNow() : -1e9)
+        const exp = expectedFloorY ?? (U.spot !== null ? waterAt(x, z) : -1e9)
         const playerInAir = feet - exp > 0.6
         let bestY: number | null = null
         let ny = 1
@@ -906,7 +892,7 @@ function probeGround(x: number, y: number, z: number, feet: number): void {
           else console.log('[Key] ground probe: no floor hit, using tile data')
           return
         }
-        if (bestY <= (U.spot !== null ? waterNow() : -1e9)) {
+        if (bestY <= (U.spot !== null ? waterAt(x, z) : -1e9)) {
           if (highDrop && pinkBowlAt(x, z) === null) toWaterHighDrop('only floor under water')
           else console.log('[Key] ground probe: floor under water, keeping ' + (fallToWater ? 'water respawn' : 'tile data'))
           return
@@ -941,8 +927,8 @@ function probeGround(x: number, y: number, z: number, feet: number): void {
 function toWaterHighDrop(why: string): void {
   if (fall === null) return
   fallToWater = true
-  dropDeck = waterNow()
-  fall.targetY = Math.min(dropFrom.y, waterNow())
+  dropDeck = waterAt(dropFrom.x, dropFrom.z)
+  fall.targetY = Math.min(dropFrom.y, waterAt(dropFrom.x, dropFrom.z))
   fall.landed = fall.y <= fall.targetY
   console.log('[Key] ground probe: ' + why + ' under a high drop, falls to water then respawns')
 }
@@ -971,20 +957,20 @@ function startDrop(silent = false, fromGlide = false, atFeet = false): void {
   // On a ramp slope the sphere touches the slope below its centre line: centre sits radius / cos(slope) above the surface.
   const slopeCos = tile !== null && tile.type === 'ramp' && !tile.kind && deck !== null && deck > tile.y + DECK_TOP + 1e-3 && deck < tile.y + DECK_TOP + STEP - 1e-3
     ? (CELL * 28 / 32) / Math.hypot(CELL * 28 / 32, STEP) : 1
-  fallToWater = deck === null || Math.abs(deck - feet) > pk.dropDeckReach || deck <= waterNow()
+  fallToWater = deck === null || Math.abs(deck - feet) > pk.dropDeckReach || deck <= waterAt(dropFrom.x, dropFrom.z)
   // Glide auto-drop, or any drop from well above the floor: the floor under the orb can be far below the feet. Land on it
   // (tile data now, corrected by the probe) instead of treating it as water / void.
   highDrop = fromGlide || (deck !== null && feet - deck > pk.dropDeckReach)
   // LAB-75 prototype: no tile data (levelTiles is empty), so let a drop fall onto whatever real floor is below (a lower layer).
   if (prototypeAlwaysActive) highDrop = true
   expectedFloorY = deck
-  if (highDrop && deck !== null && deck > waterNow()) fallToWater = false
+  if (highDrop && deck !== null && deck > waterAt(dropFrom.x, dropFrom.z)) fallToWater = false
   dropRestY = 0
   // Pink-zone bowl: the tile data sees the flat deck of the surrounding cell, so land on the bowl shape instead.
   const bowl = pinkBowlAt(dropFrom.x, dropFrom.z)
   const bowlY = bowl !== null ? bowlSurfaceY(bowl, dropFrom.x, dropFrom.z) : null
   if (bowl !== null && bowlY !== null) expectedFloorY = bowlY
-  if (bowl !== null && bowlY !== null && bowlY > waterNow() && (highDrop ? bowlY < dropFrom.y : Math.abs(bowlY - feet) <= pk.dropDeckReach + 0.75 * pinkScale() + 0.4)) {
+  if (bowl !== null && bowlY !== null && bowlY > waterAt(dropFrom.x, dropFrom.z) && (highDrop ? bowlY < dropFrom.y : Math.abs(bowlY - feet) <= pk.dropDeckReach + 0.75 * pinkScale() + 0.4)) {
     fallToWater = false
     dropDeck = bowlY
     dropRestY = bowlY - (DECK_TOP - VISIBLE_TOP) + cfg.diameter / 2 + cfg.hover
@@ -995,9 +981,9 @@ function startDrop(silent = false, fromGlide = false, atFeet = false): void {
   } else if (!fallToWater && deck !== null && highDrop) {
     // High drop (glide): the tile data sees the whole cell as deck, but the walkway covers only part of it, and the probe
     // answers a frame or more later. Start towards the water; the probe raises the target to the real floor if it hits one.
-    dropDeck = waterNow()
+    dropDeck = waterAt(dropFrom.x, dropFrom.z)
     fallToWater = true
-    fall = startFall(dropFrom.x, dropFrom.y, dropFrom.z, Math.min(dropFrom.y, waterNow()))
+    fall = startFall(dropFrom.x, dropFrom.y, dropFrom.z, Math.min(dropFrom.y, waterAt(dropFrom.x, dropFrom.z)))
     probeGround(dropFrom.x, dropFrom.y, dropFrom.z, feet)
   } else if (!fallToWater && deck !== null) {
     dropDeck = deck
@@ -1007,8 +993,8 @@ function startDrop(silent = false, fromGlide = false, atFeet = false): void {
     probeGround(dropFrom.x, dropFrom.y, dropFrom.z, feet)
   } else {
     // No walkable deck below (water / void): fall to the water surface, then respawn at the last valid spot.
-    dropDeck = waterNow()
-    fall = startFall(dropFrom.x, dropFrom.y, dropFrom.z, Math.min(dropFrom.y, waterNow()))
+    dropDeck = waterAt(dropFrom.x, dropFrom.z)
+    fall = startFall(dropFrom.x, dropFrom.y, dropFrom.z, Math.min(dropFrom.y, waterAt(dropFrom.x, dropFrom.z)))
     probeGround(dropFrom.x, dropFrom.y, dropFrom.z, feet)
   }
   detachToWorld(dropFrom)
@@ -1037,7 +1023,7 @@ function startDrop(silent = false, fromGlide = false, atFeet = false): void {
           if (top !== null && Math.abs(top - feet) <= pk.dropDeckReach && (floor === null || Math.abs(top - feet) < Math.abs(floor - feet))) floor = top
         }
       }
-      if (floor !== null && floor > waterNow() && Math.abs(floor - feet) <= pk.dropDeckReach + 0.75 * pinkScale() + 0.4) { fx = ax; fz = az }
+      if (floor !== null && floor > waterAt(ax, az) && Math.abs(floor - feet) <= pk.dropDeckReach + 0.75 * pinkScale() + 0.4) { fx = ax; fz = az }
     }
     const fTile = tileUnder(fx, fz, feet)
     const fDeck = fTile === null ? null : surfaceTop(fTile, fx, fz)
@@ -1045,10 +1031,10 @@ function startDrop(silent = false, fromGlide = false, atFeet = false): void {
     const fBowlY = fBowl !== null ? bowlSurfaceY(fBowl, fx, fz) : null
     let restY: number | null = null
     let restDeck = 0
-    if (fBowl !== null && fBowlY !== null && fBowlY > waterNow() && Math.abs(fBowlY - feet) <= pk.dropDeckReach + 0.75 * pinkScale() + 0.4) {
+    if (fBowl !== null && fBowlY !== null && fBowlY > waterAt(fx, fz) && Math.abs(fBowlY - feet) <= pk.dropDeckReach + 0.75 * pinkScale() + 0.4) {
       restY = fBowlY - (DECK_TOP - VISIBLE_TOP) + cfg.diameter / 2 + cfg.hover
       restDeck = fBowlY
-    } else if (fDeck !== null && fDeck > waterNow() && Math.abs(fDeck - feet) <= pk.dropDeckReach) {
+    } else if (fDeck !== null && fDeck > waterAt(fx, fz) && Math.abs(fDeck - feet) <= pk.dropDeckReach) {
       const fSlope = fTile !== null && fTile.type === 'ramp' && !fTile.kind && fDeck > fTile.y + DECK_TOP + 1e-3 && fDeck < fTile.y + DECK_TOP + STEP - 1e-3
         ? (CELL * 28 / 32) / Math.hypot(CELL * 28 / 32, STEP) : 1
       restY = fDeck - (DECK_TOP - VISIBLE_TOP) + (cfg.diameter / 2 + cfg.hover) / fSlope
@@ -1125,7 +1111,7 @@ function dropStep(dt: number): void {
     probeWait += dt
     return
   }
-  if (landed && fallToWater && fall.y <= waterNow() + 0.05) {
+  if (landed && fallToWater && fall.y <= waterAt(fall.x, fall.z) + 0.05) {
     beginWaterSplash('drop', fall.x, fall.z, fallSpeed)
     return
   }
@@ -1626,7 +1612,7 @@ function throwStep(dt: number): void {
   const rc = cfg.roll
   const r = cfg.diameter / 2
   const stepDt = Math.min(dt, 0.05)
-  const water = waterNow()
+  let water = waterAt(thrown.x, thrown.z)
   thrown.elapsed += stepDt
 
   if (thrown.mode === 'airborne') {
@@ -1774,6 +1760,7 @@ function throwStep(dt: number): void {
 
   // Water / out-of-bounds / safety timeout check.
   const outOfBounds = thrown.x < -4 || thrown.x > SCENE_SIZE + 4 || thrown.z < -4 || thrown.z > SCENE_SIZE + 4 || thrown.y < -2
+  water = waterAt(thrown.x, thrown.z)
   if (thrown.y <= water + r * 0.5 || outOfBounds) {
     // Splash only when it actually reached the water (not when it flew out of the scene bounds).
     if (thrown.y <= water + r * 0.5) {

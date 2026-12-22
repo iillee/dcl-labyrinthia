@@ -1,14 +1,6 @@
 /**
- * prototypeLayout.ts — seed-driven vertical 3-orb + White Finish procedural puzzle builder (real tiles32 GLBs).
- *
- * Turned on by CONFIG.prototypeLayout.enabled (src/config.ts). While enabled, session.ts runs
- * generateVerticalPrototype(seed) instead of the legacy generator (which stays untouched when enabled: false).
- *
- * Uses 100% real modular tiles32 GLB blocks (via render.ts buildLevel), real pink-zone bowl GLB tiles
- * (Magenta, Blue recolored to Pixel Wars #6A99FC, Green, White finish), real 3 orbs with underwater beacon
- * hiding + inter-layer carry/throw (keyOrb.ts), live-water 4-stage drain (water.ts), real walkable
- * LilyPad_01.glb bridge pads floating on the live water (lilypads.ts), and clean terracotta stone end-caps
- * on intentional terrace ends so no walkway cuts off abruptly.
+ * Build the selected expedition or legacy vertical layout. Register the
+ * bowls, item courts and fixed pools from the same plan as the tile mesh.
  */
 import {
   engine, Entity, Transform, ColliderLayer, GltfContainer, GltfContainerLoadingState,
@@ -23,6 +15,7 @@ import { placePrototypeKeyOrbs, PrototypeOrbLayout } from './keyOrb'
 import { placePrototypeWinBowl } from './winGate'
 import { setWaterLevel, setWaterStageTargets } from '../client/water'
 import { setLilypadLevel, setPrototypeLilypads } from '../client/lilypads'
+import { clearCisterns, placeCisterns } from './cisterns'
 import { treasure } from './treasure'
 import { resetEquipment } from '../client/abilityState'
 import { generateExpedition, generateVerticalPrototype, protoDeckTopY, VerticalPrototypePlan } from './prototypeGen'
@@ -115,6 +108,7 @@ export function clearPrototypeLayout(): void {
   for (const e of ents) if (Transform.getOrNull(e)) engine.removeEntity(e)
   ents = []
   pendingBowls = []
+  clearCisterns()
 }
 
 export function buildPrototypeLayout(seed = CONFIG.seed): {
@@ -160,6 +154,9 @@ export function buildPrototypeLayout(seed = CONFIG.seed): {
     stageWaters: plan.stageWaters,
   }
   placePrototypeKeyOrbs(orbLayout, plan.tiles)
+
+  // 7. Wall a few framed holes as cisterns. Their water does not follow the level drain.
+  placeCisterns(plan.pools ?? [], seed)
 
   const lc = plan.metrics.layerCounts
   console.log(

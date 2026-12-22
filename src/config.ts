@@ -789,6 +789,30 @@ export const CONFIG = {
     expedition: true, // false replays the original daily layout with Dash available at spawn
     enabled: true,
   },
+
+  // ─── Cisterns (arch-infill walls, Dec 20) ──────────────────────────────────
+  /** Fully framed deck holes walled with assets/models/archinfill/arch-infill.glb. Sites are checked against all
+   *  decks, piers and landmarks before the plan is accepted. Neighbouring holes on the same deck join into one
+   *  larger cistern, up to maxHoles, with walls only on the outer arches. Each keeps its own water plane when the level
+   *  water drains. Bowl holes are skipped. Body colour is CONFIG.tileColor (terracotta), same as the tiles. */
+  cisterns: {
+    enabled: true,
+    /** How many cisterns to wall in the current layout. A cistern may cover several joined holes. */
+    count: 3,
+    /** Most holes one cistern may join. Larger clusters stay split so a whole deck does not become one pool. */
+    maxHoles: 4,
+    /** Metres between cistern centres, so two pools do not share a wall. */
+    minSpacing: 96,
+    /** Skip a hole whose centre is this close to a bowl. */
+    bowlClear: 48,
+    /** Cistern water sits this far under the walkway rim. */
+    waterDrop: 1.2,
+    /** Pool side, metres. 44 fills the hole pier face to pier face. */
+    waterSize: 44,
+    /** Lily pads scattered on each hole of a cistern, at most 16 pads in one pool. */
+    padCount: 8,
+    src: 'assets/models/archinfill/arch-infill.glb',
+  },
 }
 
 

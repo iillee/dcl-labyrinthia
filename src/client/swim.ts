@@ -23,7 +23,7 @@ import {
 } from '@dcl/sdk/ecs'
 import { Vector3 } from '@dcl/sdk/math'
 import { CONFIG } from '../config'
-import { getWaterLevel, getWaterLevelVersion } from './water'
+import { SWIM_DEPTH as SHOULDER_DEPTH, waterAt, getWaterLevel, getWaterLevelVersion } from './water'
 import { setupDrown } from './drown'
 import { dashState } from './abilityState'
 import { AvatarMask } from '@dcl/sdk/ecs'
@@ -31,8 +31,6 @@ import { stopEmote, triggerSceneEmote } from '~system/RestrictedActions'
 import { isCarryingKey } from '../level/keyOrb'
 
 const ENABLED = true
-/** Swim floor top this far below the water surface (avatar ~1.8 m -> water at the shoulders). */
-const SHOULDER_DEPTH = 1.45
 const FLOOR_THICKNESS = 1
 /** Feet deeper than this under the surface = in the water. */
 const IN_WATER_DEPTH = 0.5
@@ -254,7 +252,7 @@ export function setupSwim(): void {
     if (!t) return
     const p = t.position
     trackSpeed(p, dt)
-    const waterY = getWaterLevel()
+    const waterY = waterAt(p.x, p.z)
     const floorTop = waterY - SHOULDER_DEPTH
     const swimming = inWaterArea(p.x, p.z) && p.y < waterY - IN_WATER_DEPTH && p.y > floorTop - 0.6 && p.y < floorTop + NEAR_FLOOR
     if (swimming !== swimState.swimming) console.log('[Swim] ' + (swimming ? 'swimming' : 'left the water') + ' at feet y=' + p.y.toFixed(2) + ', water ' + waterY.toFixed(2))

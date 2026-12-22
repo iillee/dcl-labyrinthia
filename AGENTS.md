@@ -11,6 +11,7 @@ SDK7 scene for the World `labyrinthia.dcl.eth` (SDK 7.35.3 auth-server build (wi
 - `src/level/render.ts` — tiles → GLB entities, collider arming, teardown, spawn point + hidden hold floor.
 - `src/level/session.ts` — synced seed → time-sliced generation job → build → teleport to spawn; fall rescue; E key.
 - `src/level/components.ts` — `SeedHolder` (CRDT-synced seed).
+- `src/level/cisternPick.ts` — pure cistern sites; neighbouring holes may join up to `cisterns.maxHoles`. `src/level/cisterns.ts` places the walls, still water and lily pads.
 - `src/ui.tsx` — debug panel and buttons.
 - `src/index.ts` — entry. The build forces `authoritativeMultiplayer` so this bundle also runs on the server; the server branch only relays the seed. Client modules are dynamic imports.
 - `scripts/write-scene.ts` — legacy script; do not run (it strips `navmapThumbnail` from `scene.json`). `scripts/gen-test.ts` — headless generation check.

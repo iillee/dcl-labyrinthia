@@ -40,7 +40,8 @@ let built = false
 function setInputLocked(lock: boolean): void {
   if (lock === inputLocked) return
   try {
-    InputModifier.createOrReplace(engine.PlayerEntity, { mode: InputModifier.Mode.Standard({ disableAll: lock }) })
+    if (lock) InputModifier.createOrReplace(engine.PlayerEntity, { mode: InputModifier.Mode.Standard({ disableAll: true }) })
+    else if (InputModifier.getOrNull(engine.PlayerEntity)?.mode?.standard?.disableAll) InputModifier.deleteFrom(engine.PlayerEntity)
     inputLocked = lock
   } catch (err) { console.log('[Drown] input lock failed:', err) }
 }
