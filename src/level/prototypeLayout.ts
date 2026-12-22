@@ -17,7 +17,7 @@ import { setWaterLevel, setWaterStageTargets } from '../client/water'
 import { setLilypadLevel, setPrototypeLilypads } from '../client/lilypads'
 import { clearCisterns, placeCisterns } from './cisterns'
 import { chestsEnabled } from './expedition'
-import { outlineSquare, treasure } from './treasure'
+import { treasure } from './treasure'
 import { resetEquipment } from '../client/abilityState'
 import { generateExpedition, generateVerticalPrototype, protoDeckTopY, VerticalPrototypePlan } from './prototypeGen'
 
@@ -138,12 +138,6 @@ export function buildPrototypeLayout(seed = CONFIG.seed): {
   spawnBowl(CONFIG.key.layer2.yellowTileSrc, blue.x, blue.top, blue.z, false)
   spawnBowl(CONFIG.key.layer3.greenTileSrc, green.x, green.top, green.z, false)
   placePrototypeWinBowl(white.x, white.z, white.top, white.deckLevel, 3)
-
-  // The GLB body is inset from its collider by 0.1/sqrt(3) native units.
-  // Bridge the two recessed body edges with one continuous, square joint.
-  for (const site of [magenta, blue, green, white, ...(plan.courts ?? [])]) {
-    cleanup.push(outlineSquare(site.x, site.top - TILE_SCALE * 0.1 / Math.sqrt(3), site.z, 22 * TILE_SCALE))
-  }
 
   // 6. Place all 3 real orbs + register all 3 bowls for inter-layer carry/throw + 3-stage drain
   for (const c of plan.courts ?? []) {
