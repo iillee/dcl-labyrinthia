@@ -210,12 +210,12 @@ class Builder {
 
   // Each closed ring has four edges. A perpendicular upper walkway
   // crosses an edge at its midpoint, 32m clear of the lower pier axis.
-  crossings(vx: number, vz: number, level: number): number {
-    const upper = this.get(1, vx - 1, vz - 1)
+  crossings(lat: Lat, vx: number, vz: number, level: number): number {
+    const upper = this.get(lat ? 0 : 1, lat ? vx : vx-1, lat ? vz : vz-1)
     if (!upper || upper.level <= level) return 0
     let count = 0
     for (const d of upper.open) {
-      const other = this.get(1, upper.gx + DX[d], upper.gz + DZ[d])
+      const other = this.get(upper.lat, upper.gx + DX[d], upper.gz + DZ[d])
       if (other && other.level > level && other.open.has(OPP[d])) count++
     }
     return count
@@ -336,7 +336,7 @@ class Builder {
           }
           const score = (preferOverlay ? ov * (opts?.overlayW ?? 1.8) : 0) + (biasDir !== undefined ? bias * 1.4 : 0)
             + pull * (opts?.attractW ?? 0) + rand() * (opts?.jitter ?? 3.0) - Math.abs(add.length - 2) * 0.4
-          const cover = this.weave && tag === 'layer3' ? this.crossings(vx, vz, level) * 25 : 0
+          const cover = this.weave ? this.crossings(lat, vx, vz, level) * (lat ? 6 : 25) : 0
           cands.push({ vx, vz, add, score: score + cover })
         }
       }
@@ -505,32 +505,83 @@ function carveCistern(b: Builder, entry: CellNode, pickup: CellNode, preferred: 
   return undefined
 }
 
-/** Add a high walk between neighbouring low tiles. Both ends use actual
- * ramp meshes. Reserve the upper space as well as the lower approach. */
+/** Join separate ground approaches with a raised path. Ramps need both
+ * floors clear, while the span can pass beneath a higher, offset street.
+ * Search before mutating the graph so failed paths leave no open arms. */
 function highWalk(b: Builder, bases: CellNode[], rand: () => number): { top: CellNode; base: CellNode } | undefined {
-  for (const a of bases) for (const edge of shuffled([...a.open],rand)) {
-    const {lat,level,tier,tag} = a
-    const next = b.get(lat,a.gx+DX[edge],a.gz+DZ[edge])
-    if (!next || next.kind !== 'flat' || next.tag !== tag || next.level !== level) continue
-    for (const d of shuffled([rotDir(edge,1),rotDir(edge,3)],rand)) {
-      if (a.open.has(d) || next.open.has(d)) continue
-      const pair = [a,next]
-      if (!pair.every(n => [1,2].every(k => {
-        const x = n.gx+k*DX[d], z = n.gz+k*DZ[d]
-        return b.isFree(lat,x,z) && b.cellCrossOk(lat,x,z,level) && b.cellCrossOk(lat,x,z,level+1)
-      }))) continue
-      const tops = pair.map(n => {
-        n.open.add(d)
-        const ramp = b.addRamp(lat,n.gx+DX[d],n.gz+DZ[d],level,d,tier,tag)
-        const top = b.addFlat(lat,ramp.gx+DX[d],ramp.gz+DZ[d],level+1,tier,tag)
-        top.open.add(OPP[d])
-        return top
-      })
-      b.linkFlat(tops[0],tops[1],edge)
-      return { top: tops[0], base: a }
-    }
+  if (!bases.length) return undefined
+  const {lat,level,tier,tag} = bases[0]
+  type Point = { x: number; z: number }
+  type Approach = { base: CellNode; dir: Dir; foot: Point; crest: Point }
+  const step = (p: Point, d: Dir) => ({ x:p.x+DX[d], z:p.z+DZ[d] })
+  const same = (a: Point, c: Point) => a.x === c.x && a.z === c.z
+  // All candidates see the same graph until the winning span is installed.
+  const clearance = new Map<string,boolean>()
+  const clear = (p: Point) => {
+    const key = b.k(lat,p.x,p.z)
+    const cached = clearance.get(key)
+    if (cached !== undefined) return cached
+    const ok = b.isFree(lat,p.x,p.z) && b.cellCrossOk(lat,p.x,p.z,level+1)
+    clearance.set(key,ok)
+    return ok
   }
-  return undefined
+  const starts: Approach[] = []
+  for (const base of bases) for (const dir of shuffled(ALL_DIRS,rand)) {
+    if (base.open.has(dir)) continue
+    const foot = step({x:base.gx,z:base.gz},dir), crest = step(foot,dir)
+    if (clear(foot) && b.cellCrossOk(lat,foot.x,foot.z,level) && clear(crest))
+      starts.push({base,dir,foot,crest})
+  }
+  const target = 3 + Math.floor(rand()*3)
+  const limit = tier === 2 ? 6 : 5
+  const dirs = shuffled(ALL_DIRS,rand)
+  let best: { path: Point[]; ends: Approach[]; score: number } | undefined
+  for (let i=0; i<starts.length; i++) {
+    const start = starts[i]
+    const ends = starts.filter(e => e.base !== start.base && !same(e.foot,start.foot) &&
+      !same(e.crest,start.foot) && !same(e.foot,start.crest))
+    const path = [start.crest]
+    function extend(p: Point) {
+      const reachable = ends.filter(e => Math.abs(e.crest.x-p.x)+Math.abs(e.crest.z-p.z) <= limit-path.length &&
+        !path.some(q => same(q,e.foot)))
+      for (const end of reachable) {
+        if (!same(p,end.crest)) continue
+        const extra = ends.find(e => e.base !== end.base && !same(e.foot,end.foot) &&
+          path.some(q => same(q,e.crest)) && !path.some(q => same(q,e.foot)))
+        const separation = Math.abs(start.base.gx-end.base.gx)+Math.abs(start.base.gz-end.base.gz)
+        const overlap = path.reduce((s,q) => s+b.overlayScore(lat,q.x,q.z,level+1),0)/path.length
+        const score = Math.min(4,separation)*1.4 + (extra ? 3 : 0) + overlap*.8
+          - Math.abs(path.length-target)*1.6 + rand()*3
+        if (!best || score > best.score)
+          best = { path:path.slice(), ends:extra ? [start,end,extra] : [start,end], score }
+      }
+      if (path.length === limit || !reachable.length) return
+      for (const d of dirs) {
+        const q = step(p,d)
+        if (!reachable.some(e => Math.abs(e.crest.x-q.x)+Math.abs(e.crest.z-q.z) < limit-path.length)) continue
+        if (same(q,start.foot) || path.some(v => same(q,v)) || !clear(q)) continue
+        path.push(q)
+        extend(q)
+        path.pop()
+      }
+    }
+    extend(start.crest)
+    // Keep Green's first ramp near the requested walking distance.
+    if (best && tag === 'layer3' && i >= 5) break
+  }
+  if (!best) return undefined
+  const {path,ends} = best
+  const tops = path.map(p => b.addFlat(lat,p.x,p.z,level+1,tier,tag))
+  for (let i=1;i<path.length;i++) {
+    const d = ALL_DIRS.find(d => same(step(path[i-1],d),path[i]))!
+    b.linkFlat(tops[i-1],tops[i],d)
+  }
+  for (const {base,foot,crest,dir} of ends) {
+    base.open.add(dir)
+    b.addRamp(lat,foot.x,foot.z,level,dir,tier,tag)
+    tops[path.findIndex(p => same(p,crest))].open.add(OPP[dir])
+  }
+  return { top:tops[0], base:ends[0].base }
 }
 
 function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expedition>): VerticalPrototypePlan | null {
@@ -668,8 +719,8 @@ function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expe
   // ── 3. LEVEL 2 BLUE SIDE (lat=1, F4 — grows both under L1 and outward in awayDir for Green reach) ──
   const l2BlueTarget = l2CoreTarget
   // Center the new layout on its landing, leaving main-grid pier locations for Level 3.
-  b.growRings(1, L2, 2, "layer2Blue", Math.ceil(l2BlueTarget * 0.6), rand, true, undefined, undefined, { attract: recipe ? cellCenter(1, l2SeedA.gx, l2SeedA.gz) : l1Centre, attractW: recipe?.style.pull ?? 7, overlayW: recipe ? -1 : 6, jitter: recipe?.style.jitter ?? 1 })
-  const l2BlueNodes = b.growRings(1, L2, 2, "layer2Blue", l2BlueTarget, rand, true, undefined, undefined, { attract: recipe ? cellCenter(1, l2SeedA.gx, l2SeedA.gz) : l1Centre, attractW: recipe?.style.pull ?? 7, overlayW: recipe ? -1 : 6, jitter: recipe?.style.jitter ?? 1 })
+  b.growRings(1, L2, 2, "layer2Blue", Math.ceil(l2BlueTarget * 0.6), rand, true, undefined, undefined, { attract: recipe ? cellCenter(1, l2SeedA.gx, l2SeedA.gz) : l1Centre, attractW: recipe?.style.pull ?? 7, overlayW: recipe ? 1.35 : 6, jitter: recipe?.style.jitter ?? 1 })
+  const l2BlueNodes = b.growRings(1, L2, 2, "layer2Blue", l2BlueTarget, rand, true, undefined, undefined, { attract: recipe ? cellCenter(1, l2SeedA.gx, l2SeedA.gz) : l1Centre, attractW: recipe?.style.pull ?? 7, overlayW: recipe ? 1.35 : 6, jitter: recipe?.style.jitter ?? 1 })
   // LAB-83: keep pulling Level 2 in until a real share of it sits close under the Level 1 tower.
   {
     const nearTower = () => [...b.nodes.values()].filter(n => n.lat === 1 && n.tag === "layer2Blue" && n.kind === "flat")
@@ -1108,8 +1159,11 @@ function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expe
 
   // Two ramps and a landing lead to the finish, just like the other drains.
   let whiteBowl: BowlSpot | null = null
+  // Prefer a last descent that folds under the offset streets above.
+  const exits = shuffled(l3Nodes,rand)
+  if (recipe) exits.sort((a,c) => b.overlayScore(0,c.gx,c.gz,L3)-b.overlayScore(0,a.gx,a.gz,L3))
   outerD30:
-  for (const start of shuffled(l3Nodes, rand)) {
+  for (const start of exits) {
     for (const d1 of shuffled(ALL_DIRS, rand)) {
       if (start.open.has(d1)) continue
       const r1x = start.gx + DX[d1], r1z = start.gz + DZ[d1]
@@ -1379,10 +1433,10 @@ export function generateExpedition(seed: number): VerticalPrototypePlan {
   for (let attempt = 0; attempt < 120; attempt++) {
     const plan = tryBuild(seed, attempt, recipe)
     if (!plan) continue
-    const score = layerThreeCover(plan.tiles) + (plan.cistern?.cells.length ?? 0) * 0.012
+    const score = layerThreeCover(plan.tiles) + 0.002 * plan.metrics.verticalOverlayPairs + (plan.cistern?.cells.length ?? 0) * 0.012
       + (plan.cistern?.shape === recipe.cistern ? 0.015 : 0)
     if (score > bestScore) { best = plan; bestScore = score }
-    if (++valid >= 4 || attempt >= 8) break
+    if (++valid >= 5 || attempt >= 12) break
   }
   if (best) return completePools(best)
   // Use a validated reference layout if the search budget is exhausted.
