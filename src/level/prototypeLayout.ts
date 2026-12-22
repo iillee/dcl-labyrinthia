@@ -129,7 +129,7 @@ export function buildPrototypeLayout(seed = CONFIG.seed): {
   setWaterLevel(plan.stageWaters[0])
   setWaterStageTargets(plan.stageWaters)
   // Natural ambient lily pad field (avoids tile footprints) + the guaranteed natural-sized Green crossing chain.
-  setLilypadLevel(plan.tiles, seed)
+  setLilypadLevel(plan.tiles, seed, plan)
   setPrototypeLilypads(plan.lilypads, true)
 
   // 4. Spawn the 3 real colored bowl GLBs + White finish bowl (unlocked at Stage 3)
@@ -163,7 +163,7 @@ export function buildPrototypeLayout(seed = CONFIG.seed): {
   placePrototypeKeyOrbs(orbLayout, plan.tiles)
 
   // 7. Wall a few framed holes as cisterns. Their water does not follow the level drain.
-  placeCisterns(plan.pools ?? [], seed)
+  placeCisterns(plan.pools ?? [])
 
   const lc = plan.metrics.layerCounts
   console.log(

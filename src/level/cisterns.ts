@@ -4,7 +4,7 @@
  * A cistern starts as a 4-sided level hole (voids.ts): the square between four tiles. Neighbouring holes
  * on the same deck join into one larger cistern. Walls go on the outer arches only; a shared side stays
  * open, and the water continues under that walkway. The cistern water uses the same look as the level sea,
- * fills each enclosed hole, and carries its own lily pads. The plane is independent of setWaterDrainStage;
+ * fills each enclosed hole, and catches the shared lily pads as the sea drains. The plane is independent of setWaterDrainStage;
  * draining a cistern later is a separate step. Bowl holes are left open.
  *
  * Infill GLB (assets/models/archinfill/arch-infill.glb), tiles32 native, placed at TILE_SCALE.
@@ -20,9 +20,8 @@ import { Quaternion, Vector3 } from '@dcl/sdk/math'
 import { CONFIG } from '../config'
 import { TILE_SCALE } from './generator'
 import { tileMaterial } from './render'
-import { CisternPick, holeXZ } from './cisternPick'
+import { CisternPick } from './cisternPick'
 import { spawnStillWater, SWIM_DEPTH, setPoolSurfaces } from '../client/water'
-import { spawnFloatingPads } from '../client/lilypads'
 
 const MASK = ColliderLayer.CL_PHYSICS | ColliderLayer.CL_POINTER
 
@@ -69,37 +68,7 @@ function spawnWall(w: CisternPick['walls'][number]): void {
   }
 }
 
-function poolRng(seed: number): () => number {
-  let a = seed >>> 0
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = a
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-
-/** Scatter pads across the cistern, clear of the walls and of each other. */
-function poolPads(pick: CisternPick, seed: number): Array<{ x: number; z: number; diameter: number; yaw: number }> {
-  const rand = poolRng((seed ^ Math.round(pick.center.x * 10) ^ Math.round(pick.center.z * 1000)) >>> 0)
-  const pads: Array<{ x: number; z: number; diameter: number; yaw: number }> = []
-  const half = CONFIG.cisterns.waterSize / 2 - CONFIG.lilypads.pierGap
-  const want = Math.min(16, CONFIG.cisterns.padCount * pick.holes.length)
-  for (let tries = 0; pads.length < want && tries < want * 80; tries++) {
-    const hole = pick.holes[Math.floor(rand() * pick.holes.length)]
-    const c = holeXZ(hole)
-    const diameter = 2 + rand() * 4
-    const r = diameter / 2
-    const x = c.x + (rand() * 2 - 1) * (half - r)
-    const z = c.z + (rand() * 2 - 1) * (half - r)
-    if (pads.some(p => Math.hypot(p.x - x, p.z - z) < r + p.diameter / 2 + CONFIG.lilypads.minGap)) continue
-    pads.push({ x, z, diameter, yaw: rand() * 360 })
-  }
-  return pads
-}
-
-function spawnPool(pick: CisternPick, seed: number): void {
+function spawnPool(pick: CisternPick): void {
   const y = pick.walkTopY - CONFIG.cisterns.waterDrop
   for (const p of pick.pools) {
     ents.push(spawnStillWater(p.x, y, p.z, p.sx, p.sz))
@@ -112,7 +81,6 @@ function spawnPool(pick: CisternPick, seed: number): void {
     MeshCollider.setBox(floor, ColliderLayer.CL_PHYSICS)
     ents.push(floor)
   }
-  for (const e of spawnFloatingPads(poolPads(pick, seed), y)) ents.push(e)
 }
 
 export function clearCisterns(): void {
@@ -127,12 +95,12 @@ export function clearCisterns(): void {
 }
 
 /** Wall a few framed holes and give each its own water. Call after the tiles and bowls exist. */
-export function placeCisterns(picks: CisternPick[], seed: number): void {
+export function placeCisterns(picks: CisternPick[]): void {
   clearCisterns()
   setPoolSurfaces(picks.flatMap(c => c.pools.map(p => ({ ...p, y: c.walkTopY - CONFIG.cisterns.waterDrop }))))
   for (const pick of picks) {
     for (const w of pick.walls) spawnWall(w)
-    spawnPool(pick, seed)
+    spawnPool(pick)
   }
   const bits = picks.map(p => `(${p.center.x.toFixed(0)},${p.center.z.toFixed(0)} L${p.deckLevel} x${p.holes.length} y${(p.walkTopY - CONFIG.cisterns.waterDrop).toFixed(1)})`)
   console.log(`[Cisterns] ${picks.length} pools, own water (ignores level drain): ${bits.join(' ') || 'none'}`)

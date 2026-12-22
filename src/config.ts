@@ -316,6 +316,9 @@ export const CONFIG = {
     waves: true,
     /** Billboard splashes while moving through the surface (local player only, as in Flagtag). */
     splashes: true,
+    ripples: true,
+    orbSplashSrc: 'assets/sounds/orb-splash.mp3',
+    orbSplashVolume: 0.72,
     /** Looped wade sound while moving through the surface. */
     sound: true,
     volume: 0.5,
@@ -355,6 +358,8 @@ export const CONFIG = {
     enabled: true,
     /** Target number of pads on square water (fewer if the spacing cannot fit them). Circular water scales this by area. */
     count: 360,
+    /** Equally likely draws for a 44 m bay, whether open or walled. */
+    bayCounts: [0, 1, 1, 2, 2, 3],
     /** Pad diameter range in metres (a pad is about 0.82 m across at scale 1). Was 2-4 m; the max is now 5x that (Luke, Dec 17). */
     diameterMin: 2,
     diameterMax: 20,
@@ -378,6 +383,8 @@ export const CONFIG = {
     seed: 0,
     /** Gentle up/down bob as in Flagtag (±0.06 m), per pad. */
     bob: true,
+    /** Maximum dip in metres on a jump landing. Zero disables the dip. */
+    landingDip: 0.085,
     /** Walkable colliders on the pads (the model's invisible LilyPad_01_collider node, physics + pointer, as in Flagtag). */
     colliders: true,
   },
@@ -809,8 +816,6 @@ export const CONFIG = {
     waterDrop: 1.2,
     /** Pool side, metres. 44 fills the hole pier face to pier face. */
     waterSize: 44,
-    /** Lily pads scattered on each hole of a cistern, at most 16 pads in one pool. */
-    padCount: 8,
     src: 'assets/models/archinfill/arch-infill.glb',
   },
 }

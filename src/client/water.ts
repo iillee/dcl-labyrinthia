@@ -13,7 +13,7 @@ import {
   Animator, Tween, GltfContainer, GltfNodeModifiers, Billboard, BillboardMode, AudioSource,
   TextureFilterMode, TextureWrapMode, GltfContainerLoadingState, LoadingState,
 } from '@dcl/sdk/ecs'
-import { Color3, Color4, Vector2, Vector3 } from '@dcl/sdk/math'
+import { Color3, Color4, Quaternion, Vector2, Vector3 } from '@dcl/sdk/math'
 import { isMobile } from '@dcl/sdk/platform'
 import { CONFIG } from '../config'
 import { WATER_SURFACE } from './waterLook'
@@ -301,6 +301,9 @@ export function getWaterLevelVersion(): number { return levelVersion }
 /** Move the water surface to world height y (no-op if unchanged or water disabled). */
 export function setWaterLevel(y: number): void {
   if (!CONFIG.water.enabled) return
+  havePrev = false
+  wakeDistance = idleTime = spawnTimer = 0
+  for (const r of rings) { r.life = 0; Transform.getMutable(r.e).scale = Vector3.Zero() }
   // New level / seed: cancel any drain and snap back to the normal height.
   const wasDrained = drainOffset !== 0 || drainTo !== 0 || drainActive
   drainOffset = 0; drainFrom = 0; drainTo = 0; drainT = 0; drainDur = 0; drainActive = false; drainWanted = false; drainStage = 0
@@ -589,6 +592,58 @@ function animateSplashes(): void {
   }
 }
 
+// Expanding rings share one transparent mask. Recycle the oldest ring at
+// capacity so long swims and rapid impacts cannot accumulate entities.
+type Ring = { e: Entity; x: number; z: number; start: number; life: number
+  radius: number; travel: number; strength: number; alpha: number }
+const rings: Ring[] = []
+let wakeDistance = 0
+let idleTime = 0
+
+function ring(x: number, z: number, radius: number, travel: number, life: number, strength: number, delay = 0): void {
+  if (!CONFIG.water.ripples || !CONFIG.water.enabled) return
+  let r = rings.find(v => v.life === 0)
+  if (!r && rings.length < 16) {
+    const e = engine.addEntity()
+    Transform.create(e, { position:HIDDEN, rotation:Quaternion.fromEulerDegrees(90,0,0), scale:Vector3.Zero() })
+    MeshRenderer.setPlane(e)
+    r = { e,x,z,start:0,life:0,radius,travel,strength,alpha:-1 }
+    rings.push(r)
+  }
+  if (!r) r = rings.reduce((a,b) => a.start < b.start ? a : b)
+  Transform.getMutable(r.e).scale = Vector3.Zero()
+  Object.assign(r, { x,z,start:clock+delay,life,radius,travel,strength,alpha:-1 })
+}
+
+export function landingRipples(x: number, z: number, radius: number, power: number): void {
+  ring(x,z,radius,1.15+power,1.12,.78)
+  ring(x,z,radius,.9+power*.6,1.02,.44,.18)
+}
+
+function animateRings(): void {
+  for (const r of rings) {
+    if (!r.life || clock < r.start) continue
+    const u = (clock-r.start)/r.life
+    const t = Transform.getMutable(r.e)
+    if (u >= 1) {
+      r.life = 0
+      t.scale = Vector3.Zero()
+      continue
+    }
+    const diameter = 2.1*(r.radius + r.travel*u*(1.6-.6*u))
+    t.position = Vector3.create(r.x,waterAt(r.x,r.z)+.035,r.z)
+    t.scale = Vector3.create(diameter,diameter,1)
+    const alpha = Math.round(24*r.strength*(1-u*u)*Math.min(1,u*12))/24
+    if (alpha === r.alpha) continue
+    r.alpha = alpha
+    Material.setPbrMaterial(r.e, {
+      texture: Material.Texture.Common({ src:'assets/images/water-ring.png', wrapMode:TextureWrapMode.TWM_CLAMP }),
+      albedoColor:Color4.create(.87,.98,1,alpha), metallic:0, roughness:1, specularIntensity:0,
+      transparencyMode:MaterialTransparencyMode.MTM_ALPHA_BLEND, castShadows:false,
+    })
+  }
+}
+
 // ── Local player effects ──
 let soundEnt: Entity = 0 as Entity
 let lastX = 0
@@ -605,6 +660,7 @@ function setSound(on: boolean): void {
 function effects(dt: number): void {
   clock += dt
   animateSplashes()
+  animateRings()
   const t = Transform.getOrNull(engine.PlayerEntity)
   if (!t) return
   const p = t.position
@@ -616,12 +672,32 @@ function effects(dt: number): void {
   const localY = waterAt(p.x, p.z)
   waterState.underwater = CONFIG.water.underwaterTint && inZone && p.y + HEAD_HEIGHT < localY - 0.05
 
-  const wading = inZone && p.y <= localY && p.y > localY - WADE_BAND
+  // A bobbing pad can dip a few centimetres below the surface.
+  const wading = inZone && p.y <= localY - .09 && p.y > localY - WADE_BAND
   const planar = havePrev ? Math.hypot(p.x - lastX, p.z - lastZ) : 0
   const moving = dt > 0 && planar / dt > 0.4
 
+  const plunge = havePrev && wading && lastY > localY-.09 && lastY-p.y > .025 && lastY-p.y < 5
+  if (plunge) {
+    landingRipples(p.x,p.z,.28,1)
+    wakeDistance = idleTime = 0
+  } else if (wading && moving) {
+    idleTime = 0
+    wakeDistance += Math.min(planar,1.2)
+    if (wakeDistance >= .95) {
+      wakeDistance = 0
+      ring(p.x,p.z,.22,1.1,.97,.5)
+    }
+  } else {
+    wakeDistance = 0
+    idleTime = wading ? idleTime + dt : 0
+    if (idleTime >= 1.65) {
+      ring(p.x,p.z,.32,.85,1.3,.3)
+      idleTime = 0
+    }
+  }
   if (CONFIG.water.splashes && inZone) {
-    if (havePrev && lastY > localY && p.y <= localY) {
+    if (plunge) {
       for (let i = 0; i < 8; i++) spawnSplash(p.x, p.z, localY, 2)
     }
     if (wading && moving) {
@@ -642,22 +718,19 @@ function effects(dt: number): void {
 }
 
 // ── Orb splash (Luke, Dec 17: "play the splash sound when the ball falls in the water and also add the splash particles") ──
-/** The player's only water sound: the looped wade clip water.mp3 (2.1 s), played here once as a positional one-shot. */
-const ORB_SPLASH_VOLUME = 0.4 // player wade loop is CONFIG.water.volume (0.5), global; the 0.8 m orb is a bit quieter
 const ORB_SPLASH_POOL = 3
 const orbSplashSnd: Entity[] = []
 let orbSplashIdx = 0
-/**
- * Splash for a key orb entering the water at (x, z): the player plunge particle burst (spawnSplash), scaled down for the
- * 0.8 m orb and by its impact speed, plus water.mp3 once at that spot on the surface (positional, so it is heard nearby).
- * Leaves the player's own splash / wade behaviour untouched.
- */
+/** One local impact for a thrown or dropped orb, including retained cistern water. */
 export function orbWaterSplash(x: number, z: number, impactSpeed: number): void {
   if (!built || !CONFIG.water.enabled) return
   const y = waterAt(x, z)
+  const impact = Math.min(1,Math.abs(impactSpeed)/20)
+  ring(x,z,.23,1.45+1.7*impact,1.2,.9)
+  ring(x,z,.19,1.1+1.4*impact,1.05,.56,.14)
   if (CONFIG.water.splashes && pool.length > 0) {
     // power 0.6 (gentle drop) .. 1.4 (fast throw); the player plunge is 8 particles at power 2, wading 2-3 at power 1.
-    const power = Math.min(1.4, Math.max(0.6, 0.5 + Math.max(0, impactSpeed) * 0.06))
+    const power = Math.min(1.4, Math.max(0.6, 0.5 + Math.abs(impactSpeed) * 0.06))
     const n = Math.round(3 + 2 * power) // 4 .. 6 particles
     for (let i = 0; i < n; i++) spawnSplash(x, z, y, power)
   }
@@ -671,7 +744,7 @@ export function orbWaterSplash(x: number, z: number, impactSpeed: number): void 
   }
   const e = orbSplashSnd[orbSplashIdx++ % ORB_SPLASH_POOL]
   Transform.getMutable(e).position = { x, y, z }
-  AudioSource.createOrReplace(e, { audioClipUrl: WADE_SOUND_SRC, playing: true, loop: false, volume: ORB_SPLASH_VOLUME, global: false, currentTime: 0 })
+  AudioSource.createOrReplace(e, { audioClipUrl: CONFIG.water.orbSplashSrc, playing: true, loop: false, volume: CONFIG.water.orbSplashVolume * (.65+.35*impact), global: false, currentTime: 0 })
 }
 
 let built = false
