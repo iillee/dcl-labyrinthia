@@ -39,8 +39,11 @@ export function dailySeedFor(ymd: number): number {
   return (h % 999999) + 1
 }
 
-/** Daily mode: daily enabled and not free play. */
-export function isDailyMode(): boolean { return CONFIG.daily.enabled && !CONFIG.daily.freePlay }
+// Practice is a client-only override. Never change the shared SeedHolder.
+let practiceSeed = 0
+export function getPracticeSeed(): number { return practiceSeed }
+export function dailyEnabled(): boolean { return CONFIG.daily.enabled && !CONFIG.daily.freePlay }
+export function isDailyMode(): boolean { return dailyEnabled() && !practiceSeed }
 
 let currentDate: DailyDate = getDailyDate()
 /** The daily start seed for the current daily date (overrideSeed wins when > 0). */
@@ -53,11 +56,27 @@ export function getDailyDateInfo(): DailyDate { return currentDate }
 // ─── Retry Daily ─────────────────────────────────────────────────────────────
 let restartNonce = 0
 export function getRestartNonce(): number { return restartNonce }
-/** Restart today's daily: same seed, fresh level (orbs, water Stage 0), respawn, timer reset. Local to this client. */
-export function retryDaily(): void {
+export function restartCurrentSeed(): void {
   restartNonce++
   resetRunTimer()
-  console.log('[Daily] retry daily ' + currentDate.key)
+}
+
+export function rerollSeed(): void {
+  const current = practiceSeed || info.winningSeed || info.requestedSeed || CONFIG.seed
+  const daily = dailyEnabled() ? getDailySeed() : 0
+  let next = 1 + Math.floor(Math.random() * 999999)
+  while (next === current || next === daily) next = next % 999999 + 1
+  practiceSeed = next
+  restartCurrentSeed()
+}
+
+export function returnToDaily(): void {
+  practiceSeed = 0
+  restartCurrentSeed()
+}
+
+export function activeSeed(synced: number): number {
+  return practiceSeed || (isDailyMode() ? getDailySeed() : (synced || CONFIG.seed))
 }
 
 // ─── Run timer ───────────────────────────────────────────────────────────────
@@ -132,6 +151,7 @@ export function onWinGateEntered(): void {
   finalMs = tState === 'running' ? Date.now() - startMs : 0
   tState = 'finished'
   lastRunMs = finalMs
+  if (!isDailyMode()) return
   const dateKey = currentDate.key
   if (bestDateKey !== dateKey) { bestDateKey = dateKey; bestMs = null }
   lastRunNewBest = bestMs === null || finalMs < bestMs

@@ -20,7 +20,7 @@ import { SeedHolder, seedHolder } from './components'
 import { GenJob, applyPlacedTiles, startGenJob, GRID_W, MIN_Y, BASE_Y, STEP, CELL, MAZE_ORIGIN, Placed, TILE_SCALE } from './generator'
 import { buildLevel, installHoldFloor, isSpawnFloorReady, spawnPoint } from './render'
 import { info, randomSeed, setPreparedSeed } from './state'
-import { isDailyMode, getDailySeed, getDailyDateInfo, getRestartNonce, setupDaily, onLevelBuilt, onSpawnTeleport } from './daily'
+import { isDailyMode, activeSeed, getDailyDateInfo, getRestartNonce, setupDaily, onLevelBuilt, onSpawnTeleport } from './daily'
 import { startTierJob, TierJob, ShiftResult } from './shift'
 import { startPeakJob, PeakJob } from './peak'
 import { dressLevel } from './dress'
@@ -312,12 +312,10 @@ export function setupLevel(): void {
     // Key 1 reseed hotkey disabled for deployed daily build (overview camera still uses 1/2/3 when open).
 
     // Synced seed if set, otherwise the config seed (built right away, no waiting for the server).
-    // Hand-placed prototype (LAB-74): fixed arena instead of the generator. Built once; seed buttons / daily restarts rebuild it.
     if (prototypeEnabled()) {
       const syncedP = SeedHolder.get(seedHolder).seed
-      const dailyP = isDailyMode()
-      const wantP = dailyP ? getDailySeed() : (syncedP > 0 ? syncedP : CONFIG.seed)
-      const nonceP = dailyP ? getRestartNonce() : 0
+      const wantP = activeSeed(syncedP)
+      const nonceP = getRestartNonce()
       if (info.status !== 'built' || wantP !== info.winningSeed || nonceP !== seenNonce) {
         seenNonce = nonceP
         info.requestedSeed = wantP
@@ -346,8 +344,8 @@ export function setupLevel(): void {
     const synced = SeedHolder.get(seedHolder).seed
     // Daily mode (Luke, Dec 17): the UTC-date seed, ignoring the synced seed so nobody's old reroll changes today's maze.
     const daily = isDailyMode()
-    const want = daily ? getDailySeed() : synced !== 0 ? synced : CONFIG.seed
-    const nonce = daily ? getRestartNonce() : 0
+    const want = activeSeed(synced)
+    const nonce = getRestartNonce()
     if (want !== info.requestedSeed || nonce !== seenNonce) {
       if (nonce !== seenNonce && want === info.requestedSeed) console.log('[Daily] restarting seed ' + want)
       seenNonce = nonce

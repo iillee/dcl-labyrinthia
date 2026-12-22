@@ -4,7 +4,7 @@
  */
 import { CONFIG } from '../config'
 import { SeedHolder, seedHolder } from './components'
-import { isDailyMode, retryDaily } from './daily'
+import { isDailyMode, restartCurrentSeed } from './daily'
 
 export type Status = 'waiting' | 'generating' | 'built' | 'failed'
 export interface LevelInfo {
@@ -41,7 +41,7 @@ export const prevSeed = () => requestSeed(Math.max(1, (info.requestedSeed || CON
 /** Seed already generated ahead of time by session.ts (0 = none), so a reroll can use it straight away. */
 let preparedSeed = 0
 export function setPreparedSeed(seed: number): void { preparedSeed = seed }
-/** Random new seed (die button, key 1): the preloaded seed if there is one, else a fresh random seed.
+/** Legacy debug seed action: the preloaded seed if there is one, else a fresh random seed.
  *  Daily mode (Luke, Dec 17): restarts today's daily instead (same seed, local only, nothing written to the synced seed). */
-export const randomSeed = () => { if (isDailyMode()) { retryDaily(); return } requestSeed(preparedSeed || 1 + Math.floor(Math.random() * 999999)) }
+export const randomSeed = () => { if (isDailyMode()) { restartCurrentSeed(); return } requestSeed(preparedSeed || 1 + Math.floor(Math.random() * 999999)) }
 export const resetSeed = () => requestSeed(CONFIG.seed)

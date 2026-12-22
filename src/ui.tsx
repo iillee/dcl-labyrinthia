@@ -1,7 +1,4 @@
-/**
- * ui.tsx — debug panel (level stats) + top-centre bar: overview eye, and to its right a die button that rerolls the seed
- * (same randomSeed() as key 1; session.ts, unchanged). The old gear dropdown (seed menu + Stats) is kept below but not shown.
- */
+/** Labyrinthia HUD and seed controls. */
 import ReactEcs, { Button, Input, Label, ReactEcsRenderer, UiEntity } from '@dcl/sdk/react-ecs'
 import { Color4 } from '@dcl/sdk/math'
 import { isMobile } from '@dcl/sdk/platform'
@@ -27,7 +24,7 @@ import { ScreenMask, initScreenMask } from './client/screenMaskUi'
 const INK = Color4.create(0.13, 0.13, 0.15, 1)
 const MENU_OPEN_FILL = Color4.create(1, 0.88, 0.15, 1) // same yellow plate as the eye while overview is on
 const MENU_W = 300
-const CLUSTER_W = TOP_BTN * 3 + TOP_GAP * 2 // eye + die + leaderboard star, centred as a group
+const CLUSTER_W = TOP_BTN * 4 + TOP_GAP * 3 // eye, restart, reroll, leaderboard
 
 let menuOpen = false
 let seedText = ''
@@ -115,15 +112,14 @@ function Panel() {
   )
 }
 
-/** Die button in the gear's old spot, same tile frame and 36 px ink glyph. Click (Luke, Dec 17) opens the
- *  "Do you want to reset?" YES/NO drop-down (resetConfirmUi.tsx) instead of resetting; YES there runs randomSeed()
- *  (Retry Daily in daily mode, random reroll otherwise), exactly as the die did before. Yellow plate while it is open. */
-function DieButton() {
+function SeedButton({ action }: { action: 'reset' | 'reroll' }) {
+  const reset = action === 'reset'
   return (
-    <TileButton id="ui_seed_die" onPress={() => { playUiClick(); if (!isResetConfirmOpen()) closeDailyLeaderboard(); toggleResetConfirm() }}
-      fill={isResetConfirmOpen() ? MENU_OPEN_FILL : undefined}>
+    <TileButton id={reset ? 'ui_seed_reset' : 'ui_seed_die'}
+      onPress={() => { playUiClick(); closeDailyLeaderboard(); toggleResetConfirm(action) }}
+      fill={isResetConfirmOpen(action) ? MENU_OPEN_FILL : undefined}>
       <UiEntity uiTransform={{ width: 36, height: 36, pointerFilter: 'none' }}
-        uiBackground={{ textureMode: 'stretch', texture: { src: 'assets/images/die.png' }, color: Color4.White() }} />
+        uiBackground={{ textureMode: 'stretch', texture: { src: reset ? 'assets/images/restart.png' : 'assets/images/die.png' }, color: Color4.White() }} />
     </TileButton>
   )
 }
@@ -139,7 +135,7 @@ function LeaderboardStarButton() {
   )
 }
 
-/** Top-centre: overview eye, die to its right. The overview zoom / rotate row opens to the LEFT of the eye.
+/** Top-centre: overview eye, restart, reroll and leaderboard. The overview zoom / rotate row opens to the LEFT of the eye.
  *  The row measures the canvas, so it also fits ultrawide. */
 function TopBar() {
   return (
@@ -151,7 +147,10 @@ function TopBar() {
         <OverviewEye />
       </UiEntity>
       <UiEntity uiTransform={{ width: TOP_BTN, height: TOP_BTN, margin: { left: TOP_GAP } }}>
-        <DieButton />
+        <SeedButton action="reset" />
+      </UiEntity>
+      <UiEntity uiTransform={{ width: TOP_BTN, height: TOP_BTN, margin: { left: TOP_GAP } }}>
+        <SeedButton action="reroll" />
       </UiEntity>
       <UiEntity uiTransform={{ width: TOP_BTN, height: TOP_BTN, margin: { left: TOP_GAP } }}>
         <LeaderboardStarButton />

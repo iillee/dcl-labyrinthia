@@ -12,17 +12,15 @@ export const CONFIG = {
   // ─── What gets generated ──────────────────────────────────────────
   /** First seed tried. The generator walks seed, seed+1, ... until one validates. Shared with joiners. */
   seed: 1,
-  /** Daily prize puzzle (Luke, Dec 17): same daily maze for everyone from the UTC date, personal orbs / water, fastest time.
-   *  enabled && !freePlay = daily mode: the level starts from the daily seed and the die / key 1 / win "Yes" restart today's
-   *  daily (same seed, fresh orbs and water, respawn, timer reset) instead of rerolling. enabled false or freePlay true =
-   *  the old random reroll. See src/level/daily.ts. */
+  /** UTC daily challenge. The restart button keeps the active seed, while
+   * the die selects an unranked practice seed for the local player. */
   daily: {
     enabled: true,
     /** Test a specific UTC date, 'YYYY-MM-DD'. '' = today (UTC). */
     overrideDate: '',
     /** Test a specific start seed. 0 = derive it from the date. */
     overrideSeed: 0,
-    /** true = keep the daily seed at start but let the die / key 1 / win "Yes" reroll random seeds as before. */
+    /** true = use the synced or configured seed instead of the daily challenge. */
     freePlay: false,
     /** Show the live run timer / Daily panel on the HUD during play (Luke, Dec 17: hidden, keeps the cozy vibe). */
     /** The timer still runs silently; the run time, best and New best! show on the win popup. */

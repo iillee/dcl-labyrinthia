@@ -18,8 +18,7 @@ import { tileMaterial } from './render'
 import { drainStageWaters } from './waterLevel'
 import { findVoidCandidates, Void } from './voids'
 import { getWaterY, getWaterDrainStage } from '../client/water'
-import { randomSeed } from './state'
-import { onWinGateEntered } from './daily'
+import { restartCurrentSeed, onWinGateEntered } from './daily'
 
 export const WIN_BOWL_MODEL = 'assets/models/pinkzone/pinkzone-tile-white.glb'
 export const WIN_GATE_MODEL = WIN_BOWL_MODEL
@@ -142,7 +141,7 @@ export function dismissWinModal(): void {
 export function confirmWinReset(): void {
   winModalOpen = false
   suppressedUntilExit = false
-  randomSeed()
+  restartCurrentSeed()
 }
 
 export function clearWinGate(): void {

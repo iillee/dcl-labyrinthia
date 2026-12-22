@@ -7,9 +7,7 @@
  * The panel is oversized by MASK_BLEED (4000 px) on every side so no edge shows on ultrawide, 16:9 or phones.
  *
  * Labyrinthia adaptation:
- * - Starts when a reset is confirmed: YES on the win popup (reset at completion), YES on the die's "Do you want to
- *   reset?" panel, or key 1. The reset itself (randomSeed(): Retry Daily in daily mode, reroll otherwise) is held back
- *   until the mask is fully down, so the water snapping back up and the player dropping during the rebuild are hidden.
+ * - Apply the chosen seed action only after the screen is covered.
  * - While sliding down, the win popup / reset panel stays drawn on top of the mask (like Pixelwars's round summary
  *   riding the curtain), then is closed by the reset once the mask is fully down.
  * - Hold: at least MASK_COVER_MIN_S, and until the new level is built AND the player has been teleported to the
@@ -36,7 +34,8 @@ import ReactEcs, { UiEntity } from '@dcl/sdk/react-ecs'
 import { Color4 } from '@dcl/sdk/math'
 import { engine, Transform, UiCanvasInformation } from '@dcl/sdk/ecs'
 import { isMobile } from '@dcl/sdk/platform'
-import { randomSeed, info } from '../level/state'
+import { restartCurrentSeed, rerollSeed, returnToDaily } from '../level/daily'
+import { info } from '../level/state'
 import { confirmWinReset } from '../level/winGate'
 import { getSpawnTeleportSerial } from '../level/session'
 import { closeResetConfirm } from './resetConfirmUi'
@@ -85,7 +84,7 @@ const MASK_RGB = { r: 0.08, g: 0.08, b: 0.10 } // Labyrinthia HUD dark slate
 const MASK_COLOR = Color4.create(MASK_RGB.r, MASK_RGB.g, MASK_RGB.b, 1)
 
 type Phase = 'intro' | 'introFade' | 'idle' | 'down' | 'cover' | 'up'
-export type MaskResetSource = 'win' | 'reset' | 'key'
+export type MaskResetSource = 'win' | 'reset' | 'reroll' | 'daily' | 'key'
 
 // Starts covered: the first UI frame of a fresh load is already fully masked.
 let phase: Phase = 'intro'
@@ -136,7 +135,7 @@ export function isScreenMaskActive(): boolean { return phase !== 'idle' }
 /** The win popup was closed by nothing yet while the mask slides down: keep showing it on top of the mask. */
 export function maskKeepsWinVisible(): boolean { return phase === 'down' && source === 'win' }
 /** Same for the die's reset confirmation panel. */
-export function maskKeepsResetConfirmVisible(): boolean { return phase === 'down' && source === 'reset' }
+export function maskKeepsResetConfirmVisible(): boolean { return phase === 'down' && (source === 'reset' || source === 'reroll' || source === 'daily') }
 
 function resetUnderCover(src: MaskResetSource, now: number, why: string): void {
   phase = 'cover'
@@ -174,7 +173,9 @@ function runReset(): void {
   resetDone = true
   closeResetConfirm()
   if (source === 'win') confirmWinReset()
-  else randomSeed()
+  else if (source === 'reroll') rerollSeed()
+  else if (source === 'daily') returnToDaily()
+  else restartCurrentSeed()
   console.log('[ScreenMask] mask down: reset started')
 }
 
