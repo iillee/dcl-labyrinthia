@@ -62,6 +62,8 @@ export interface VerticalPrototypePlan {
   /** Water heights for 0, 1, 2, 3 occupied bowls. */
   stageWaters: [number, number, number, number]
   metrics: {
+    /** Level numbers with a second descent to the following level. */
+    alternateDescents?: number[]
     layerCounts: {
       layer1: number
       layer2Blue: number
@@ -581,7 +583,102 @@ function highWalk(b: Builder, bases: CellNode[], rand: () => number): { top: Cel
     b.addRamp(lat,foot.x,foot.z,level,dir,tier,tag)
     tops[path.findIndex(p => same(p,crest))].open.add(OPP[dir])
   }
-  return { top:tops[0], base:ends[0].base }
+  // Place Green just beyond the first crest when there is a choice.
+  // The return can then use a different ramp without retracing the approach.
+  const pickup = tag === 'layer3' && tops.length >= 3 ? 1 : 0
+  return { top:tops[pickup], base:ends[0].base }
+}
+
+/** Short alternate descents. Work from the main grid outward in either
+ * direction, ending on a real shifted link or the existing finish ring.
+ * A ramp must continue straight into a landing before another turn. */
+function alternateDescent(b: Builder, tag: 'desc12' | 'desc23' | 'desc30',
+  rand: () => number, pickup: CellNode, mainFloor: number): boolean {
+  const tier = tag === 'desc12' ? 2 : tag === 'desc23' ? 1 : 0
+  const source = tag === 'desc12' ? 'layer1' : 'layer3'
+  const rise = tag === 'desc23' ? 1 : -1
+  const nodes = [...b.nodes.values()]
+  const targets = new Map<string, number>()
+  const destinations: Array<{x:number; z:number; level:number}> = []
+  function target(x:number,z:number,d:Dir,level:number) {
+    targets.set(b.k(0,x,z)+','+d,level)
+    destinations.push({x,z,level})
+  }
+  for (const n of nodes) {
+    if (n.kind !== 'flat') continue
+    if (tag === 'desc30') {
+      if (n.tag === 'finish') for (const d of ALL_DIRS)
+        if (!n.open.has(OPP[d])) target(n.gx,n.gz,d,n.level)
+      continue
+    }
+    if (n.tag !== 'layer2Blue' || n.lat !== 1) continue
+    for (const d of [N,E] as const) {
+      const other = b.get(1,n.gx+DX[d],n.gz+DZ[d])
+      if (!n.open.has(d) || !other?.open.has(OPP[d]) || other.kind !== 'flat' ||
+          other.level !== n.level || other.tag !== n.tag) continue
+      for (const t of mainTransBCandidatesForShiftedEdge(n.gx,n.gz,d)) {
+        if (b.isFree(0,t.mx,t.mz)) target(t.mx,t.mz,t.r,n.level)
+      }
+    }
+  }
+  if (!targets.size) return false
+  type Segment = {x:number; z:number; level:number; dir:Dir; ramp:boolean}
+  type Route = {start:CellNode; path:Segment[]; end:Segment; score:number}
+  const routes: Route[] = []
+  for (const start of nodes) {
+    if (start.tag !== source || start.kind !== 'flat' || start.lat ||
+        (tag !== 'desc23' && start.level !== mainFloor)) continue
+    const limit = tag === 'desc30' ? 4 : 5
+    const nearby = destinations.filter(t => {
+      const steps = (t.level-start.level)*rise
+      return steps >= 1 && steps <= 2 && Math.abs(t.x-start.gx)+Math.abs(t.z-start.gz) <= limit+1
+    })
+    if (!nearby.length) continue
+    const path: Segment[] = []
+    function search(x:number,z:number,level:number,dir:Dir,ramps:number) {
+      if (!nearby.some(t => (t.level-level)*rise >= 0 &&
+        Math.abs(t.x-x)+Math.abs(t.z-z) <= limit-path.length)) return
+      if (path.some(p => p.x === x && p.z === z)) return
+      if (ramps && targets.get(b.k(0,x,z)+','+dir) === level) {
+        const nearOrb = tag === 'desc23' ? Math.abs(start.gx-pickup.gx)+Math.abs(start.gz-pickup.gz) : 0
+        const raised = tag === 'desc12' ? level === mainFloor-1 : start.level === mainFloor+1
+        routes.push({start,path:path.slice(),end:{x,z,level,dir,ramp:false},
+          score:(raised ? 4 : 0) - path.length - nearOrb*.55 + rand()*1.5})
+      }
+      if (path.length >= limit || !b.isFree(0,x,z)) return
+
+      if (ramps < 2 && !path[path.length-1]?.ramp) {
+        path.push({x,z,level:Math.min(level,level+rise),dir,ramp:true})
+        search(x+DX[dir],z+DZ[dir],level+rise,dir,ramps+1)
+        path.pop()
+      }
+      if (path.length-ramps >= limit-2) return
+      path.push({x,z,level,dir,ramp:false})
+      for (const d of ALL_DIRS) if (d !== OPP[dir]) search(x+DX[d],z+DZ[d],level,d,ramps)
+      path.pop()
+    }
+    for (const d of ALL_DIRS) if (!start.open.has(d))
+      search(start.gx+DX[d],start.gz+DZ[d],start.level,d,0)
+  }
+  routes.sort((a,c) => c.score-a.score)
+  for (const {start,path,end} of routes.slice(0,12)) {
+    const first = path[0].dir
+    start.open.add(first)
+    const added = path.map((p,i) => {
+      if (p.ramp) return b.addRamp(0,p.x,p.z,p.level,rise > 0 ? p.dir : OPP[p.dir],tier,tag)
+      const n = b.addFlat(0,p.x,p.z,p.level,tier,tag)
+      n.open.add(OPP[p.dir]); n.open.add((path[i+1] ?? end).dir)
+      return n
+    })
+    const finish = tag === 'desc30' ? b.get(0,end.x,end.z) : undefined
+    if (finish) finish.open.add(OPP[end.dir])
+    else added.push(b.addTransB(end.x,end.z,end.level,end.dir,tier,tag))
+    if (b.layoutCrossOk()) return true
+    start.open.delete(first)
+    finish?.open.delete(OPP[end.dir])
+    for (const n of added) b.nodes.delete(b.k(0,n.gx,n.gz))
+  }
+  return false
 }
 
 function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expedition>): VerticalPrototypePlan | null {
@@ -1196,6 +1293,15 @@ function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expe
     }
   }
   if (!whiteBowl) return null
+  // Join the pickup route first. All additions must pass the same island,
+  // pool, pad and clearance checks as the original descents below.
+  const alternateDescents: number[] = []
+  if (recipe) {
+    const branchRng = makeRng(seed ^ (attempt*8191) ^ 0x5187)
+    if (alternateDescent(b,'desc23',branchRng,greenPickup,L3)) alternateDescents.push(2)
+    if (alternateDescent(b,'desc12',branchRng,greenPickup,L1)) alternateDescents.unshift(1)
+    if (alternateDescent(b,'desc30',branchRng,greenPickup,L3)) alternateDescents.push(3)
+  }
   const cistern = recipe && CONFIG.cisterns.enabled && CONFIG.cisterns.count > 0 ? carveCistern(b, l3Seed, greenOrbTile, recipe.cistern,
     makeRng(seed ^ 0x713b), [magentaBowl, blueBowl, greenBowl, whiteBowl, ...lilypads!]) : undefined
 
@@ -1377,6 +1483,7 @@ function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expe
     stageWaters,
     metrics: {
       layerCounts,
+      ...(recipe ? {alternateDescents} : {}),
       greenMinClearanceFromUpperM: r3(greenMinClearanceFromUpperM),
       greenMinGlideMarginM: r3(greenMinGlideMarginM),
       greenMinClearanceFromL8M: r3(greenMinClearanceFromL8M),
@@ -1433,10 +1540,13 @@ export function generateExpedition(seed: number): VerticalPrototypePlan {
   for (let attempt = 0; attempt < 120; attempt++) {
     const plan = tryBuild(seed, attempt, recipe)
     if (!plan) continue
-    const score = layerThreeCover(plan.tiles) + 0.002 * plan.metrics.verticalOverlayPairs + (plan.cistern?.cells.length ?? 0) * 0.012
+    const links = plan.metrics.alternateDescents ?? []
+    // Reward optional routes without trading away the stacked core.
+    const score = layerThreeCover(plan.tiles)*1.35 + (links.includes(2) ? .042 : 0)
+      + (links.includes(1) ? .018 : 0) + (links.includes(3) ? .009 : 0) + 0.002 * plan.metrics.verticalOverlayPairs + (plan.cistern?.cells.length ?? 0) * 0.012
       + (plan.cistern?.shape === recipe.cistern ? 0.015 : 0)
     if (score > bestScore) { best = plan; bestScore = score }
-    if (++valid >= 5 || attempt >= 12) break
+    if (++valid >= 6 || attempt >= 15) break
   }
   if (best) return completePools(best)
   // Use a validated reference layout if the search budget is exhausted.

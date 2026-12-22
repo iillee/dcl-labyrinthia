@@ -32,7 +32,7 @@ export function expedition(seed: number) {
   }
   const cistern: CisternShape = stream(311) < 0.45 ? "elbow" : stream(311) < 0.8 ? "gallery" : "oblong"
   const tutorial = (['court','terrace','elbow','arch'] as const)[Math.floor(stream(209) * 4)]
-  return { version: 5, tutorial, cistern, style, yellow: stage(2, chestsEnabled ? 'dash' : null, 10), green: stage(3, null, 18) }
+  return { version: 6, tutorial, cistern, style, yellow: stage(2, chestsEnabled ? 'dash' : null, 10), green: stage(3, null, 18) }
 }
 
 export const steps = [16, 12, 8].map((width, i) => ({ width, height: 0.3, bottom: i * 0.3 }))
