@@ -1,3 +1,4 @@
+import { Court, steps } from './expedition'
 /**
  * keyOrb.ts — the key, first step (Luke, Dec 17): one blue glowing orb that spawns on a random tile above the water line.
  *
@@ -1554,8 +1555,9 @@ function handleSurfaceImpact(hitY: number, nx: number, ny: number, nz: number): 
 }
 
 /** LAB-84: bowl shapes for orb collision (same profile as bowlSurfaceY). */
+let courtFloors: BowlShape[] = []
 function orbBowlShapes(): BowlShape[] {
-  const list: BowlShape[] = []
+  const list: BowlShape[] = courtFloors.slice()
   const half = BOWL_HALF_NATIVE * pinkScale()
   for (const b of [magentaBowl, blueBowl, yellowBowl, greenBowl]) if (b !== null && !list.some(q => q.x === b.x && q.z === b.z)) list.push({ x: b.x, z: b.z, top: b.top, half, scale: pinkScale(), profile: BOWL_PROFILE })
   for (const b of pinkBowls) if (!list.some(q => q.x === b.x && q.z === b.z)) list.push({ x: b.x, z: b.z, top: b.top, half, scale: pinkScale(), profile: BOWL_PROFILE })
@@ -2040,6 +2042,7 @@ export function dropKeyOnDrown(): void {
 }
 
 export function clearKeyOrb(): void {
+  courtFloors = []
   prototypeAlwaysActive = false
   releaseKey()
   U = magentaU
@@ -2683,6 +2686,7 @@ export function isLayer3Active(): boolean { return l3Active }
 
 // ─── LAB-74 additions: prototype hooks ───
 export interface PrototypeOrbLayout {
+  courts?: Court[]
   magentaBowl: { x: number; z: number; top: number }
   magentaOrb: { x: number; z: number; deck: number }
   blueBowl?: { x: number; z: number; top: number }
@@ -2699,10 +2703,14 @@ let prototypeAlwaysActive = false
 /** LAB-75 (Luke, Dec 18): Pixel Wars blue #6A99FC for the prototype top-level orb + beacon. */
 const PW_BLUE = [106/255, 153/255, 252/255]
 
+export function orbCenterY(deck: number): number {
+  return deck - (DECK_TOP - VISIBLE_TOP) + CONFIG.key.diameter / 2 + CONFIG.key.hover
+}
+
 function protoSpot(x: number, z: number, deck: number, water: number): KeySpot {
   const cfg = CONFIG.key
   const tile: Placed = { type: 'cross', r: 0, x: 0, z: 0, y: deck - DECK_TOP, order: 0 }
-  return { tile, index: 0, x, y: deck - (DECK_TOP - VISIBLE_TOP) + cfg.diameter / 2 + cfg.hover, z, deck, water, candidates: 1 }
+  return { tile, index: 0, x, y: orbCenterY(deck), z, deck, water, candidates: 1 }
 }
 
 function protoZone(x: number, z: number, top: number, level: number): LevelVoid {
@@ -2719,6 +2727,11 @@ export function placePrototypeKeyOrbs(L: PrototypeOrbLayout, tiles: Placed[]): v
   const cfg = CONFIG.key
   clearKeyOrb()
   prototypeAlwaysActive = true
+  const flat = Array(13).fill(0)
+  courtFloors = (L.courts ?? []).flatMap(c => [
+    { x:c.x, z:c.z, top:c.top, half:22, scale:1, profile:flat },
+    ...steps.map(s => ({ x:c.x, z:c.z, top:c.top+s.bottom+s.height, half:s.width/2, scale:1, profile:flat }))
+  ])
   releaseKey()
   U = magentaU
   resetLayer3()

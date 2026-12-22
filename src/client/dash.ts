@@ -18,7 +18,7 @@ import {
 import { Color4, Quaternion, Vector3 } from '@dcl/sdk/math'
 import { triggerEmote } from '~system/RestrictedActions'
 import { CONFIG } from '../config'
-import { dashState, registerDash } from './abilityState'
+import { dashState, registerDash, equipment } from './abilityState'
 import { playDashSfx, playRecoveryClick } from './audio'
 import { isCarryingKey } from '../level/keyOrb'
 
@@ -135,7 +135,7 @@ function tickSlash(dt: number, p: { x: number; y: number; z: number } | null): v
 
 // ─── trigger ─────────────────────────────────────────────────────────
 function triggerDash(): void {
-  if (!D.enabled || state !== 'ready' || dashState.cooldownLeft > 0) return
+  if (!equipment.dash || !D.enabled || state !== 'ready' || dashState.cooldownLeft > 0) return
   const t = Transform.getOrNull(engine.PlayerEntity)
   if (!t) return
   playDashSfx()
@@ -148,7 +148,7 @@ function triggerDash(): void {
   prev = { x: start.x, z: start.z }
   state = 'active'; stateLeft = D.activeS
   dashState.cooldownTotal = D.cooldownS
-  dashState.cooldownLeft = D.cooldownS
+  dashState.cooldownLeft = dashState.cooldownTotal
   dashState.recovering = true
   baseSpeed = Math.max(0, lastVel.x * dir.x + lastVel.z * dir.z)
   peakSpeed = baseSpeed; curSpeed = baseSpeed

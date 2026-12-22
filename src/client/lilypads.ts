@@ -76,9 +76,11 @@ export interface FixedLilyPad { x: number; z: number; diameter: number; yaw?: nu
 let fixedPads: FixedLilyPad[] | null = null
 /** Prototype: keep the natural ambient field and ADD the fixed guaranteed pads on top of it. */
 let keepAmbient = false
+let bridgeY: number | undefined
 
-/** Prototype mode: spawn explicit walkable lily pads under padRoot so they rise/fall with live water. */
-export function setPrototypeLilypads(pads: FixedLilyPad[] | null, ambient = false): void {
+/** Prototype mode: optionally anchor the crossing while the ambient pads follow the water. */
+export function setPrototypeLilypads(pads: FixedLilyPad[] | null, ambient = false, anchorY?: number): void {
+  bridgeY = anchorY
   fixedPads = pads ? pads.map(p => ({ ...p })) : null
   keepAmbient = !!pads && ambient
   levelVersion++
@@ -86,6 +88,7 @@ export function setPrototypeLilypads(pads: FixedLilyPad[] | null, ambient = fals
 
 /** Called by session.ts whenever a level is built. */
 export function setLilypadLevel(tiles: Placed[], seed: number): void {
+  bridgeY = undefined
   fixedPads = null
   keepAmbient = false
   obstacles = []
@@ -213,14 +216,14 @@ function spawn(seed: number): void {
   if (!CONFIG.lilypads.enabled || !CONFIG.water.enabled) return
   if (fixedPads !== null && !keepAmbient) {
     const yCapScale = Math.max(0.1, CONFIG.lilypads.thicknessCapDiameter) / (2 * PAD_RADIUS)
-    const baseY = getWaterLevel() + PAD_ABOVE
+    const baseY = (bridgeY ?? getBaseWaterLevel()) + PAD_ABOVE
     fixedPads.forEach((fp, k) => {
       const sc = fp.diameter / (2 * PAD_RADIUS)
       const sy = Math.min(sc, yCapScale)
       const py = baseY + (fp.yOffset ?? 0)
       const e = engine.addEntity()
       Transform.create(e, {
-        parent: padRoot ?? engine.RootEntity,
+        parent: bridgeY === undefined ? (padRoot ?? engine.RootEntity) : engine.RootEntity,
         position: Vector3.create(fp.x, py, fp.z),
         rotation: Quaternion.fromEulerDegrees(0, fp.yaw ?? (k * 113) % 360, 0),
         scale: Vector3.create(sc, sy, sc),
@@ -267,7 +270,7 @@ function spawn(seed: number): void {
     // Guaranteed prototype crossing pads, on top of the ambient field. Ambient pads overlapping a guaranteed pad are
     // removed so the guaranteed chain stays clean; everything else in the field is untouched.
     const yCapScale = Math.max(0.1, CONFIG.lilypads.thicknessCapDiameter) / (2 * PAD_RADIUS)
-    const baseY = getWaterLevel() + PAD_ABOVE
+    const baseY = (bridgeY ?? getBaseWaterLevel()) + PAD_ABOVE
     const fixed = fixedPads
     spawned = spawned.filter((e, idx) => {
       const p = pads[idx]
@@ -282,7 +285,7 @@ function spawn(seed: number): void {
       const py = baseY + (fp.yOffset ?? 0)
       const e = engine.addEntity()
       Transform.create(e, {
-        parent: padRoot ?? engine.RootEntity,
+        parent: bridgeY === undefined ? (padRoot ?? engine.RootEntity) : engine.RootEntity,
         position: Vector3.create(fp.x, py, fp.z),
         rotation: Quaternion.fromEulerDegrees(0, fp.yaw ?? (k * 113) % 360, 0),
         scale: Vector3.create(sc, sy, sc),

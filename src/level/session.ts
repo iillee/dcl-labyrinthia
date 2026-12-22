@@ -10,7 +10,7 @@
  */
 import { engine, Transform, inputSystem, InputAction, PointerEventType } from '@dcl/sdk/ecs'
 import { Vector3 } from '@dcl/sdk/math'
-import { isOverviewActive } from '../client/overviewCamera'
+import { isOverviewActive, exitOverview } from '../client/overviewCamera'
 import { movePlayerTo } from '~system/RestrictedActions'
 import { getWadeSeconds, resetWade } from '../client/water'
 import { setLilypadLevel } from '../client/lilypads'
@@ -30,7 +30,7 @@ import { showVoidMarkers, clearVoidMarkers } from './voidMarkers'
 import { pickLayer1Spawn, PinkBox } from './spawn'
 import { layerWaterLevel, drainStageWaters, BOWL_DRY_CLEARANCE, WAVE_CREST } from './waterLevel'
 import { planLayer2, planLayer3, pickKeySpot } from './keyOrb'
-import { placeKeyOrb, clearKeyOrb } from './keyOrb'
+import { placeKeyOrb, clearKeyOrb, orbCenterY } from './keyOrb'
 import { placeWinBowl, clearWinGate, pickWinBowlVoid } from './winGate'
 import { setWaterLevel, setWaterStageTargets } from '../client/water'
 import { buildPrototypeLayout, prototypeEnabled } from './prototypeLayout'
@@ -53,6 +53,7 @@ let lastRespawn = 0
 let levelTiles: Placed[] = []
 /** Layer 1 spawn for the current level (spawn.ts); null = old fixed spawn. */
 let layer1Spawn: { x: number; y: number; z: number } | null = null
+let spawnFocus: { x: number; z: number; deck: number } | null = null
 let sampleT = 0, prevY = 0
 
 // ─── Preloaded next seed (Dec 17) ─────────────────────────────────────────────
@@ -189,10 +190,11 @@ function nearestDeck(x: number, y: number, z: number): { x: number; y: number; z
 export function teleportPlayerToSpawn(): void { teleportToSpawn() }
 
 function teleportToSpawn(): void {
+  if (spawnFocus) exitOverview()
   const s = layer1Spawn ?? spawnPoint()
   void movePlayerTo({
     newRelativePosition: Vector3.create(s.x, s.y, s.z),
-    cameraTarget: Vector3.create(GRID_W * 16, s.y, GRID_W * 16),
+    cameraTarget: spawnFocus ? Vector3.create(spawnFocus.x, orbCenterY(spawnFocus.deck), spawnFocus.z) : Vector3.create(GRID_W * 16, s.y, GRID_W * 16),
   })
 }
 
@@ -240,6 +242,7 @@ function placeWater(tiles: Placed[], seed: number): void {
 /** Spawn on a Layer 1 tile near the Layer 1 pink zone (src/level/spawn.ts). */
 function chooseSpawn(tiles: Placed[], seed: number, pink: PinkBox | null): void {
   layer1Spawn = null
+  spawnFocus = null
   try {
     const t0 = Date.now()
     const s = pickLayer1Spawn(tiles, seed, pink)
@@ -326,6 +329,7 @@ export function setupLevel(): void {
           const pb = buildPrototypeLayout(wantP)
           levelTiles = pb.tiles
           layer1Spawn = pb.spawn
+          spawnFocus = pb.plan.orbs.magenta
           stable = null
           Object.assign(info, { status: 'built', winningSeed: wantP, tiles: pb.tiles.length, ramps: pb.ramps, fallback: false })
         } catch (e) {

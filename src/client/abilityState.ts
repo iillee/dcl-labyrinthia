@@ -11,11 +11,11 @@ let dashHandler: (() => void) | null = null
 export function registerDash(h: () => void): void { dashHandler = h; dashState.ready = true }
 
 export function getDashHud(): Hud {
-  const enabled = CONFIG.abilities.dash.enabled && dashHandler !== null
+  const enabled = equipment.dash && CONFIG.abilities.dash.enabled && dashHandler !== null
   const cd = Math.max(0, dashState.cooldownLeft)
-  return { show: CONFIG.abilities.dash.enabled, enabled, ready: enabled && cd <= 0 && !dashState.recovering, cooldown: cd, cooldownFrac: cd / (dashState.cooldownTotal || 1), recovering: dashState.recovering }
+  return { show: equipment.dash && CONFIG.abilities.dash.enabled, enabled, ready: enabled && cd <= 0 && !dashState.recovering, cooldown: cd, cooldownFrac: cd / (dashState.cooldownTotal || 1), recovering: dashState.recovering }
 }
-export function triggerDash(): void { if (dashHandler) dashHandler() }
+export function triggerDash(): void { if (equipment.dash && dashHandler) dashHandler() }
 
 /** Roll (F): same shape as the dash. 'active' = the roll window; dash.ts refuses to start while it is true. */
 export const rollState = { cooldownLeft: 0, cooldownTotal: CONFIG.abilities.roll.cooldownS, active: false }
@@ -40,3 +40,15 @@ export function getBurstHud(): Hud {
 }
 /** Slot press. Inert unless a handler is registered; never bound to a key. */
 export function requestBurst(): void { if (CONFIG.abilities.burst.enabled && burstHandler) burstHandler() }
+
+// Client-local run inventory. Rebuilding the same daily also resets rewards.
+export const equipment = { dash: true }
+export function resetEquipment(earning: boolean): void {
+  equipment.dash = !earning
+  dashState.cooldownLeft = 0
+  dashState.cooldownTotal = CONFIG.abilities.dash.cooldownS
+}
+export function grantEquipment(reward: import('../level/expedition').Reward): void {
+  equipment.dash = reward === 'dash'
+  dashState.cooldownLeft = 0
+}

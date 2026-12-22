@@ -4,22 +4,10 @@
  * Pure TypeScript (no @dcl/sdk/ecs imports) so both the scene (prototypeLayout.ts) and headless
  * verification scripts can import and validate it deterministically across seeds.
  *
- * Playtest-refined vertical alternating-lattice stack (CELL = 64 m, STEP = 21.534 m):
- *   Stage 0 (173.85 m) — Layer 1 (Magenta, main lat=0, L8 + L9 elevated orb loop) — smallest (8 tiles)
- *   Stage 1 (130.58 m) — Layer 2 (Blue + Blue Throw L-Cluster + Isolated Green Island, shifted lat=1, L6)
- *     • Blue bowl (#6A99FC) on the Blue main side (passes under Layer 1)
- *     • Blue orb (#6A99FC) on a separated 3-tile L-cluster (131.58 m = L6 - 1.0 m) across an exact 22.0 m
- *       jump/throw gap (beyond carried-orb dash+jump ~18-20 m; reachable empty-handed ~25-40 m; throw 8-38 m)
- *     • Isolated Green bowl island (4-tile ring at L6) across a 108.0 m open water channel bridged ONLY by
- *       7 walkable LilyPad_01.glb pads (12.0 m dia, 3.0 m edge-to-edge hops).
- *     • Strict drop+dash+glide clearance from EVERY upper tile u above L6:
- *         minDistXZ(green, u) > (drop(u) + 3.5) * 5.5 + 25  (>400 m from L9, >282 m from L8, >163 m from L7)
- *   Stage 2 (87.52 m)  — Layer 3 (Green Orb, main lat=0, L4) — largest layer (22-28 tiles, passes under L2)
- *   Stage 3 (1.58 m)   — White Finish Deck (main lat=0, L0, 3.38 m) — connected via L4→L0 ramps, unlocked at 3/3
- *
- * Zero dangling dead-end straight arms: all main maze tiles have 100% connected arms; intentional terminal
- * no end-cap ledges anywhere.
+ * Magenta tutorial on Layer 1. Yellow and the Green destination share
+ * Layer 2. Carry the Green pickup up from Layer 3, then descend to White.
  */
+import { expedition, Court, Cistern, CisternShape, cisternTemplates } from './expedition'
 import { CONFIG } from '../config'
 import { CELL, MAZE_ORIGIN, MIN_Y, Placed, STEP, TILE_SCALE } from './generator'
 import { ALL_DIRS, DX, DZ, Dir, E, N, OPP, S, W, openingsAt, rotDir } from './tiles'
@@ -46,6 +34,10 @@ export interface WalkBox { x0: number; x1: number; z0: number; z1: number }
 
 export interface VerticalPrototypePlan {
   seed: number
+  recipe?: ReturnType<typeof expedition>
+  courts?: Court[]
+  cistern?: Cistern
+  fallbackSeed?: number
   attempt: number
   tiles: Placed[]
   ramps: number
@@ -62,7 +54,7 @@ export interface VerticalPrototypePlan {
     green: OrbSpot
   }
   lilypads: BridgeLilyPad[]
-  /** Layer 1 shore edge centre facing the Green channel, with channel axis (a) and lateral axis (u). */
+  /** Layer 2 shore edge centre facing the Green channel, with channel axis (a) and lateral axis (u). */
   lilyShore: { x: number; z: number; ux: number; uz: number; ax: number; az: number }
   /** Water heights for 0, 1, 2, 3 occupied bowls. */
   stageWaters: [number, number, number, number]
@@ -71,7 +63,7 @@ export interface VerticalPrototypePlan {
       layer1: number
       layer2Blue: number
       layer2Throw: number
-      layer1Green: number
+      layer2Green: number
       layer3: number
       finish: number
     }
@@ -104,7 +96,7 @@ interface CellNode {
   highDir?: Dir
   transR?: Dir
   tier: number
-  tag: 'layer1' | 'desc12' | 'layer2Blue' | 'blueThrow' | 'layer1Green' | 'desc23' | 'layer3' | 'desc30' | 'finish'
+  tag: 'layer1' | 'desc12' | 'layer2Blue' | 'blueThrow' | 'layer2Green' | 'desc23' | 'layer3' | 'desc30' | 'finish'
 }
 
 function makeRng(seed: number): () => number {
@@ -233,6 +225,21 @@ function mainTransBCandidatesForShiftedEdge(
 }
 
 class Builder {
+  weave = false
+
+  // Each closed ring has four edges. A perpendicular upper walkway
+  // crosses an edge at its midpoint, 32m clear of the lower pier axis.
+  crossings(vx: number, vz: number, level: number): number {
+    const upper = this.get(1, vx - 1, vz - 1)
+    if (!upper || upper.level <= level) return 0
+    let count = 0
+    for (const d of upper.open) {
+      const other = this.get(1, upper.gx + DX[d], upper.gz + DZ[d])
+      if (other && other.level > level && other.open.has(OPP[d])) count++
+    }
+    return count
+  }
+
   nodes = new Map<string, CellNode>()
   forbid = new Set<string>()
   /** Grid bounds: -7..11 covers world 192..1344 m inside the 1600 m scene (plenty of water margin). */
@@ -348,12 +355,13 @@ class Builder {
           }
           const score = (preferOverlay ? ov * (opts?.overlayW ?? 1.8) : 0) + (biasDir !== undefined ? bias * 1.4 : 0)
             + pull * (opts?.attractW ?? 0) + rand() * (opts?.jitter ?? 3.0) - Math.abs(add.length - 2) * 0.4
-          cands.push({ vx, vz, add, score })
+          const cover = this.weave && tag === 'layer3' ? this.crossings(vx, vz, level) * 25 : 0
+          cands.push({ vx, vz, add, score: score + cover })
         }
       }
       if (!cands.length) break
       cands.sort((a, b) => b.score - a.score)
-      const pick = cands[Math.floor(rand() * Math.min(3, cands.length))]
+      const pick = cands[Math.floor(rand() * Math.min(this.weave && tag === 'layer3' ? 1 : 3, cands.length))]
       const { vx, vz } = pick
       for (const [rx, rz] of pick.add) this.addFlat(lat, rx, rz, level, tier, tag)
       const sw = this.get(lat, vx - 1, vz - 1)!
@@ -402,7 +410,15 @@ class Builder {
   /** A new cell (checked as a full cross, its largest footprint) may not share plan area with an opposite-lattice tile at an overlapping height. */
   cellCrossOk(lat: Lat, gx: number, gz: number, level: number): boolean {
     const cand: Placed = { type: 'cross', r: 0, x: gx, z: gz, y: protoTileY(level), order: 0, ...(lat === 1 ? { lat: 1 as const } : {}) }
-    return !crossLatticeConflicts([...this.allPlaced(), cand]).some(c => c.a === cand || c.b === cand)
+    // Only the four offset cells sharing this footprint can intersect it.
+    const offset = lat ? 0 : -1
+    for (let x = gx + offset; x <= gx + offset + 1; x++) {
+      for (let z = gz + offset; z <= gz + offset + 1; z++) {
+        const n = this.get(lat ? 0 : 1, x, z)
+        if (n && crossLatticeConflicts([this.placedOf(n), cand]).length) return false
+      }
+    }
+    return true
   }
   layoutCrossOk(): boolean { return crossLatticeConflicts(this.allPlaced()).length === 0 }
 
@@ -440,18 +456,84 @@ class Builder {
   }
 }
 
-function tryBuild(seed: number, attempt: number): VerticalPrototypePlan | null {
+// Follow reciprocal flat arms only. A nearby court across a gap is not a valid approach.
+function walkingDistances(b: Builder, start: CellNode) {
+  const q = [start], hops = new Map<CellNode, number>([[start, 0]])
+  for (let i = 0; i < q.length; i++) {
+    const n = q[i]
+    for (const d of n.open) {
+      const o = b.get(n.lat, n.gx + DX[d], n.gz + DZ[d])
+      if (!o || o.tag !== start.tag || o.kind !== 'flat' || o.level !== start.level ||
+          !o.open.has(OPP[d]) || hops.has(o)) continue
+      hops.set(o, hops.get(n)! + 1)
+      q.push(o)
+    }
+  }
+  return hops
+}
+
+/** Join unoccupied, fully framed bays on the Green deck. Each removed
+ * divider has an alternate path along the outer rim. Preserve a separate
+ * arrival ring for the empty chest, plus the original orb route length. */
+function carveCistern(b: Builder, entry: CellNode, pickup: CellNode, preferred: CisternShape,
+  rand: () => number, landmarks: { x: number; z: number }[]): Cistern | undefined {
+  const {lat, level, tag} = entry
+  const key = (x: number, z: number) => x + ',' + z
+  const bays = new Map<string, {vx:number; vz:number}>()
+  const dist = walkingDistances(b, entry)
+  for (const c of b.framedCorners(lat, level, tag)) {
+    const {vx,vz} = c
+    const center = cornerWorld(lat,vx,vz)
+    if (landmarks.some(p => Math.abs(p.x-center.x)<44 && Math.abs(p.z-center.z)<44)) continue
+    const rim = [[-1,-1],[0,-1],[0,0],[-1,0]].map(([x,z]) => b.get(lat,vx+x,vz+z)!)
+    if (rim.every((n,i) => n.open.has([E,N,W,S][i] as Dir) && dist.has(n))) bays.set(key(vx,vz),c)
+  }
+  const starts = shuffled([...bays.values()],rand)
+  const shapes: CisternShape[] = [preferred, preferred === 'gallery' ? 'elbow' : 'gallery', 'oblong','square']
+  for (const shape of new Set(shapes)) for (const origin of starts) for (const d of ALL_DIRS) {
+    const side = rotDir(d,1)
+    const path = cisternTemplates[shape].map(([a,c]) => ({
+      vx: origin.vx + DX[d]*a + DX[side]*c, vz: origin.vz + DZ[d]*a + DZ[side]*c
+    }))
+    if (!path.every(p => bays.has(key(p.vx,p.vz)))) continue
+    const cells = path.map(p => cornerWorld(lat,p.vx,p.vz))
+    const openings = cells.slice(0,1).map(p => ({x0:p.x-22,z0:p.z-22,x1:p.x+22,z1:p.z+22}))
+    const cuts: {a:CellNode; b:CellNode; dir:Dir}[] = []
+    for (let i=1; i<path.length; i++) {
+      const prev = path[i-1], cur = path[i]
+      const x = Math.min(cur.vx,prev.vx), z = Math.min(cur.vz,prev.vz)
+      const dir = cur.vx === prev.vx ? E : N
+      cuts.push({a:b.get(lat,x-DX[dir],z-DZ[dir])!, b:b.get(lat,x,z)!,dir})
+      const p = cells[i-1], q = cells[i]
+      openings.push({x0:p.x===q.x?p.x-22:Math.min(p.x,q.x)+22,z0:p.z===q.z?p.z-22:Math.min(p.z,q.z)+22,
+        x1:p.x===q.x?p.x+22:Math.max(p.x,q.x)-22,z1:p.z===q.z?p.z+22:Math.max(p.z,q.z)-22})
+      openings.push({x0:q.x-22,z0:q.z-22,x1:q.x+22,z1:q.z+22})
+    }
+    for (const c of cuts) { c.a.open.delete(c.dir); c.b.open.delete(OPP[c.dir]) }
+    const after = walkingDistances(b,entry)
+    const hasCourt = starts.some(({vx,vz}) =>
+      !path.some(p => p.vx === vx && p.vz === vz) &&
+      [[-1,-1],[0,-1],[0,0],[-1,0]].some(([x,z]) => (after.get(b.get(lat,vx+x,vz+z)!) ?? Infinity) <= 2))
+    if (hasCourt && after.size === dist.size && after.get(pickup) === dist.get(pickup) &&
+        cuts.every(c => tileFor(c.a.open) && tileFor(c.b.open))) {
+      return { shape, layer:3, cells, openings }
+    }
+    for (const c of cuts) { c.a.open.add(c.dir); c.b.open.add(OPP[c.dir]) }
+  }
+  return undefined
+}
+
+function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expedition>): VerticalPrototypePlan | null {
   const rand = makeRng(seed * 1009 + attempt * 7919 + 31)
   // LAB-83: per-seed layout style (depends on the seed only, not the attempt) for shuffled, compact, underlapping variety.
-  const style = makeRng(seed * 7919 + 104729)
-  const l1ShapeRoll = style()
-  const l1Shape: '2x2' | '2x3' | '2x4' | 'L7' = l1ShapeRoll < 0.3 ? '2x2' : l1ShapeRoll < 0.55 ? '2x3' : l1ShapeRoll < 0.75 ? '2x4' : 'L7'
-  const vistaCount = style() < 0.4 ? 1 : 2
+  const style = makeRng(seed * 7919 + 104729 + (recipe ? Math.floor(attempt / 5) * 97 : 0))
+  const vistaCount = recipe ? recipe.style.vistas : style() < 0.4 ? 1 : 2
   const vistaOnL2 = style() < 0.5
-  const vistaRings = 2 + Math.floor(style() * 2) // 2..3 rings per vista extension
-  const l2CoreTarget = 10 + Math.floor(style() * 3) // 10..12
-  const l3CoreTarget = 21 + Math.floor(style() * 4) // 21..24
+  const vistaRings = recipe ? recipe.style.rings : 2 + Math.floor(style() * 2) // 2..3 rings per vista extension
+  const l2CoreTarget = recipe ? recipe.yellow.cells : 10 + Math.floor(style() * 3) // 10..12
+  const l3CoreTarget = recipe ? recipe.green.cells : 21 + Math.floor(style() * 4) // 21..24
   const b = new Builder()
+  b.weave = !!recipe
 
   const L_TOP_ORB = 9
   const L1 = 8
@@ -486,206 +568,48 @@ function tryBuild(seed: number, attempt: number): VerticalPrototypePlan | null {
     { a: l1sw, b2: l1se, d: S },
     { a: l1sw, b2: l1nw, d: W },
   ]
-  const l9Pick = shuffled(sideOptions, rand)[0]
-  const rA = b.addRamp(0, l9Pick.a.gx + DX[l9Pick.d], l9Pick.a.gz + DZ[l9Pick.d], L1, l9Pick.d, 3, 'layer1')
-  const rB = b.addRamp(0, l9Pick.b2.gx + DX[l9Pick.d], l9Pick.b2.gz + DZ[l9Pick.d], L1, l9Pick.d, 3, 'layer1')
-  l9Pick.a.open.add(l9Pick.d); l9Pick.b2.open.add(l9Pick.d)
-  const topA = b.addFlat(0, rA.gx + DX[l9Pick.d], rA.gz + DZ[l9Pick.d], L_TOP_ORB, 3, 'layer1')
-  const topB = b.addFlat(0, rB.gx + DX[l9Pick.d], rB.gz + DZ[l9Pick.d], L_TOP_ORB, 3, 'layer1')
-  topA.open.add(OPP[l9Pick.d]); topB.open.add(OPP[l9Pick.d])
-  const dirAB: Dir = topB.gx > topA.gx ? E : topB.gx < topA.gx ? W : topB.gz > topA.gz ? N : S
-  b.linkFlat(topA, topB, dirAB)
-
-  const magOrbTile = rand() < 0.5 ? topA : topB
-  const magOrbC = cellCenter(0, magOrbTile.gx, magOrbTile.gz)
-  const magentaOrb: OrbSpot = { x: magOrbC.x, z: magOrbC.z, deck: protoDeckTopY(L_TOP_ORB), deckLevel: L_TOP_ORB }
-  const oppL1Tiles = [l1sw, l1se, l1nw, l1ne].filter(t => t !== l9Pick.a && t !== l9Pick.b2)
-  const spawnTile = oppL1Tiles[Math.floor(rand() * oppL1Tiles.length)]
-
-  // LAB-83: vary the Layer 1 ring shape per seed on a side perpendicular to the L9 arch (never the Green side):
-  // 2x3 = attach one closed 2x2 ring (+2 tiles, 3x2 block); 2x4 = attach two rings in a line (+4, 4x2 block);
-  // L7 = attach one 2x2 ring diagonally off a corner (+3 tiles, L-shaped).
-  const l1All: CellNode[] = [l1sw, l1se, l1nw, l1ne]
-  let l1ShapeBuilt: string = "2x2"
-  const linkWithin = (pool: CellNode[]) => {
-    for (const n of pool) for (const d of ALL_DIRS) {
-      const o = b.get(0, n.gx + DX[d], n.gz + DZ[d])
-      if (o && pool.includes(o) && o !== n && o.kind === "flat" && o.level === L1 && !n.open.has(d)) b.linkFlat(n, o, d)
+  // Every introduction uses one unobstructed straight approach. The path
+  // AFTER the pickup varies. No crossing or equipment is required here.
+  const side = shuffled(sideOptions, rand)[0]
+  const a = rand() < .5 ? side.a : side.b2
+  const other = a === side.a ? side.b2 : side.a
+  const along: Dir = other.gx > a.gx ? E : other.gx < a.gx ? W : other.gz > a.gz ? N : S
+  const d = side.d
+  const add = (from: CellNode, dir: Dir, level = L1) =>
+    b.addFlat(0, from.gx+DX[dir], from.gz+DZ[dir], level, 3, 'layer1')
+  let pickup = a
+  let approach = along
+  const tutorial = recipe?.tutorial ?? 'arch'
+  if (tutorial === 'arch') {
+    const crest = (from: CellNode) => {
+      from.open.add(d)
+      const ramp = b.addRamp(0,from.gx+DX[d],from.gz+DZ[d],L1,d,3,'layer1')
+      const top = add(ramp,d,L_TOP_ORB)
+      top.open.add(OPP[d])
+      return top
     }
+    pickup = crest(a)
+    b.linkFlat(pickup,crest(other),along)
+  } else if (tutorial === 'terrace') {
+    pickup = add(a,d)
+    const end = add(other,d)
+    b.linkFlat(a,pickup,d)
+    b.linkFlat(other,end,d)
+    b.linkFlat(pickup,end,along)
+  } else if (tutorial === 'elbow') {
+    pickup = add(a,d)
+    const bend = add(pickup,OPP[along])
+    const back = add(a,OPP[along])
+    b.linkFlat(a,pickup,d)
+    b.linkFlat(pickup,bend,OPP[along])
+    b.linkFlat(back,bend,d)
+    b.linkFlat(a,back,OPP[along])
+    approach = OPP[along]
   }
-  if (l1Shape !== "2x2") {
-    const perpSides = shuffled([rotDir(l9Pick.d, 1), rotDir(l9Pick.d, 3)] as Dir[], rand)
-    outerL1Shape:
-    for (const sd of perpSides) {
-      if (l1Shape === "L7") {
-        // corner tile of the 2x2 that is extreme in sd and in one of the two along-axis directions
-        for (const al of shuffled([l9Pick.d, OPP[l9Pick.d]] as Dir[], rand)) {
-          const corner = l1All.find(t => !l1All.some(o => o !== t && o.gx === t.gx + DX[sd] && o.gz === t.gz + DZ[sd])
-            && !l1All.some(o => o !== t && o.gx === t.gx + DX[al] && o.gz === t.gz + DZ[al]))
-          if (!corner) continue
-          const cells: Array<[number, number]> = [
-            [corner.gx + DX[sd], corner.gz + DZ[sd]],
-            [corner.gx + DX[al], corner.gz + DZ[al]],
-            [corner.gx + DX[sd] + DX[al], corner.gz + DZ[sd] + DZ[al]],
-          ]
-          if (!cells.every(([x, z]) => b.isFree(0, x, z) && b.cellCrossOk(0, x, z, L1))) continue
-          for (const [x, z] of cells) l1All.push(b.addFlat(0, x, z, L1, 3, "layer1"))
-          linkWithin(l1All)
-          l1ShapeBuilt = "L7"
-          break outerL1Shape
-        }
-        continue
-      }
-      const steps = l1Shape === "2x4" ? 2 : 1
-      const edge = l1All.filter(t => !l1All.some(o => o !== t && o.gx === t.gx + DX[sd] && o.gz === t.gz + DZ[sd]))
-      const cells: Array<[number, number]> = []
-      for (const t of edge) for (let k = 1; k <= steps; k++) cells.push([t.gx + k * DX[sd], t.gz + k * DZ[sd]])
-      if (!cells.every(([x, z]) => b.isFree(0, x, z) && b.cellCrossOk(0, x, z, L1))) continue
-      for (const [x, z] of cells) l1All.push(b.addFlat(0, x, z, L1, 3, "layer1"))
-      linkWithin(l1All)
-      l1ShapeBuilt = l1Shape
-      break
-    }
-  }
-  const spawnC = cellCenter(0, spawnTile.gx, spawnTile.gz)
-
-  // ── 1b. ISOLATED GREEN BOWL ISLAND (LAB-80: main lat=0, L8 = same deck height as the Magenta bowl) + lily pads ──
-  // On the side of the L8 ring OPPOSITE the L9 magenta-orb arch. One empty main cell between the L8 shore tile and the
-  // island; both facing arms open, so the channel between the arm ends (cell edges) is 64.0 m. 3 lily pads bridge it
-  // only while the water is at Stage 0.
-  const awayDir: Dir = OPP[l9Pick.d]
-  const l1RingAll = [l1sw, l1se, l1nw, l1ne]
-  let greenBowl: BowlSpot | null = null
-  let lilypads: BridgeLilyPad[] | null = null
-  let lilyShore: { x: number; z: number; ux: number; uz: number; ax: number; az: number } | null = null
-  let lilypadChannelM = 0
-  const greenIslandNodes: CellNode[] = []
-  const greenShoreCands = shuffled(l1RingAll.filter(t => !l1RingAll.some(o => o !== t && o.gx === t.gx + DX[awayDir] && o.gz === t.gz + DZ[awayDir])), rand)
-  outerGreenL8:
-  for (const shore of greenShoreCands) {
-    if (shore.open.has(awayDir)) continue
-    const chx = shore.gx + DX[awayDir], chz = shore.gz + DZ[awayDir]
-    if (!b.isFree(0, chx, chz)) continue
-    const g0x = shore.gx + 2 * DX[awayDir], g0z = shore.gz + 2 * DZ[awayDir]
-    for (const dp of shuffled([rotDir(awayDir, 1), rotDir(awayDir, 3)] as Dir[], rand)) {
-      const ringCoords: Array<[number, number]> = [
-        [g0x, g0z],
-        [g0x + DX[dp], g0z + DZ[dp]],
-        [g0x + DX[awayDir], g0z + DZ[awayDir]],
-        [g0x + DX[awayDir] + DX[dp], g0z + DZ[awayDir] + DZ[dp]],
-      ]
-      if (!ringCoords.every(([rx, rz]) => b.isFree(0, rx, rz))) continue
-      const ch2x = chx + DX[dp], ch2z = chz + DZ[dp]
-      if (!b.isFree(0, ch2x, ch2z)) continue
-      const vx = Math.max(...ringCoords.map(c => c[0]))
-      const vz = Math.max(...ringCoords.map(c => c[1]))
-      if (!b.isBowlCornerClear(0, vx, vz)) continue
-
-      b.forbid.add(b.k(0, chx, chz))
-      b.forbid.add(b.k(0, ch2x, ch2z))
-      const gNodes = ringCoords.map(([rx, rz]) => b.addFlat(0, rx, rz, L1, 3, 'layer1Green'))
-      b.linkFlat(gNodes[0], gNodes[1], dp)
-      b.linkFlat(gNodes[0], gNodes[2], awayDir)
-      b.linkFlat(gNodes[1], gNodes[3], awayDir)
-      b.linkFlat(gNodes[2], gNodes[3], dp)
-      b.reserveBowlCorner(0, vx, vz)
-      greenIslandNodes.push(...gNodes)
-      const gc = cornerWorld(0, vx, vz)
-      greenBowl = { x: gc.x, z: gc.z, top: protoDeckTopY(L1), deckLevel: L1 }
-
-      // Closed pier edges: shore edge at +10 m, island near edge at 118 m -> 108 m channel.
-      // LAB-82c: the guaranteed crossing is a sparse organic meandering scatter of SMALL pads, indistinguishable from the
-      // ambient field: diameters 3-7 m (occasional 8-9 m), sparse 8-14 m edge-to-edge hops (players can double jump + dash
-      // while carrying, ~18-20 m), lateral wander, plus small flanking pads (2-6 m). Walkability (BFS hop <= 15 m) is
-      // enforced by construction and re-checked by BFS in verify-vertical-proto.ts.
-      lilypadChannelM = 2 * CELL - 2 * PIER_HALF
-      const sc = cellCenter(0, shore.gx, shore.gz)
-      const perp: Dir = dp // lateral direction toward the second channel cell / second near island tile
-      type Pad = { a: number; u: number; d: number }
-      const padsL: Pad[] = []
-      // keep every pad clear of all tile footprints in plan (piers of lower tiles rise through the water too)
-      const tileBoxesAll = b.toPlaced().flatMap(t => tileWalkBoxes(t))
-      const clearOfTiles = (a: number, u: number, d: number) => {
-        const px = sc.x + DX[awayDir] * (PIER_HALF + a) + DX[dp] * u
-        const pz = sc.z + DZ[awayDir] * (PIER_HALF + a) + DZ[dp] * u
-        const rr = d / 2 + 1.0
-        for (const bx of tileBoxesAll) {
-          const cx = Math.max(bx.x0, Math.min(px, bx.x1)), cz = Math.max(bx.z0, Math.min(pz, bx.z1))
-          if ((px - cx) ** 2 + (pz - cz) ** 2 < rr * rr) return false
-        }
-        return true
-      }
-      const sepOk = (a: number, u: number, d: number) => padsL.every(p => Math.hypot(p.a - a, p.u - u) >= (p.d + d) / 2 + 3.0)
-      // reachable lateral band at channel coordinate a (0 = shore edge, 108 = island edge): shore face is 20 m wide
-      // (u in [-10, 10] from the shore centre); island near face spans the two near island tiles.
-      const uLo = -10, uHi = 74
-      const margin = 1.5
-      // walk from the shore: candidate pads chosen randomly ahead, within hop reach of the reachable set
-      type Node = { a: number; u: number; r: number; src: number }
-      const reach: Node[] = [{ a: 0, u: 0, r: 0, src: -1 }]
-      const pathIdx: number[] = []
-      let guard = 0
-      const snakePhase = rand() * Math.PI * 2
-      const snakeAmp = 16 + rand() * 8
-      const snakeFreq = 1.0 + rand() * 0.8
-      while (guard++ < 60) {
-        // reached island?
-        if (reach.some(n => 108 - n.a - n.r <= 14.0 && n.a + n.r < 108 + 0.01)) break
-        let placed = false
-        for (let tries = 0; tries < 80 && !placed; tries++) {
-          const d = rand() < 0.12 ? 8 + rand() * 1 : 3 + rand() * 4
-          const r = d / 2
-          const from = reach[Math.floor(rand() * reach.length)]
-          const hop = 8.0 + rand() * 6.0
-          const stepA = from.r + hop + r
-          const a = from.a + stepA * (0.75 + rand() * 0.35)
-          if (a - r < 1.0) continue
-          const t = Math.min(1, Math.max(0, a / 108))
-          const target = 32 + snakeAmp * Math.sin(snakePhase + t * Math.PI * snakeFreq) * Math.sin(Math.PI * t) + (rand() - 0.5) * 10
-          let u = from.u + (target - from.u) * (0.35 + rand() * 0.5) + (rand() - 0.5) * 8
-          const lo = (a < 22 ? uLo : uLo - 22) + r + margin
-          const hi = (a > 86 ? uHi : uHi + 22) - r - margin
-          if (lo > hi) continue
-          u = Math.min(hi, Math.max(lo, u))
-          // connectivity: edge gap from 'from' must be <= 7.0 (margin under 7.5)
-          const gap = Math.hypot(a - from.a, u - from.u) - r - from.r
-          if (gap > 14.0 || gap < 7.0) continue
-          if (108 - a - r < -0.01) continue
-          if (!sepOk(a, u, d) || !clearOfTiles(a, u, d)) continue
-          padsL.push({ a, u, d })
-          reach.push({ a, u, r, src: padsL.length - 1 })
-          pathIdx.push(padsL.length - 1)
-          placed = true
-        }
-        if (!placed) break
-      }
-      const pathOk = reach.some(n => 108 - n.a - n.r <= 14.0 && n.a + n.r < 108 + 0.01)
-      if (!pathOk) continue
-      // flanking / branching scatter around the channel
-      const flankTarget = 10 + Math.floor(rand() * 6)
-      let flank = 0
-      for (let tries = 0; tries < 400 && flank < flankTarget; tries++) {
-        const d = rand() < 0.6 ? 2 + rand() * 3 : 5 + rand() * 2.5
-        const r = d / 2
-        const a = -6 + rand() * 120
-        const u = -44 + rand() * 150
-        if (a - r < -14 || a + r > 122) continue
-        if (!sepOk(a, u, d) || !clearOfTiles(a, u, d)) continue
-        padsL.push({ a, u, d })
-        flank++
-      }
-      lilypads = padsL.map(p => ({
-        x: r3(sc.x + DX[awayDir] * (PIER_HALF + p.a) + DX[perp] * p.u),
-        z: r3(sc.z + DZ[awayDir] * (PIER_HALF + p.a) + DZ[perp] * p.u),
-        diameter: r3(p.d),
-        yaw: Math.floor(rand() * 360),
-        yOffset: 0.0,
-      }))
-      lilyShore = { x: sc.x + DX[awayDir] * PIER_HALF, z: sc.z + DZ[awayDir] * PIER_HALF, ux: DX[perp], uz: DZ[perp], ax: DX[awayDir], az: DZ[awayDir] }
-      break outerGreenL8
-    }
-  }
-  if (!greenBowl || !lilypads) return null
+  const magOrbC = cellCenter(0,pickup.gx,pickup.gz)
+  const magentaOrb: OrbSpot = { ...magOrbC, deck: protoDeckTopY(pickup.level), deckLevel: pickup.level }
+  const setback = 12
+  const spawnC = { x: magOrbC.x + DX[approach]*setback, z: magOrbC.z + DZ[approach]*setback }
 
   // ── 2. DESCENT L1 (L8, lat=0) → L2 (L6, lat=1) via 2 ramps + transition-b ──
   // LAB-87: enumerate every valid descent and pick one whose Layer 2 landing pair is closest to the Layer 1 tower centre
@@ -733,15 +657,15 @@ function tryBuild(seed: number, attempt: number): VerticalPrototypePlan | null {
   if (!l2SeedA || !l2SeedB) return null
   // ── 3. LAYER 2 BLUE SIDE (lat=1, L6 — grows both under L1 and outward in awayDir for Green reach) ──
   const l2BlueTarget = l2CoreTarget
-  // LAB-83: grow Layer 2 as a compact core pulled underneath the Layer 1 tower (overlay + attraction to the L1 centre).
-  b.growRings(1, L2, 2, "layer2Blue", Math.ceil(l2BlueTarget * 0.6), rand, true, undefined, undefined, { attract: l1Centre, attractW: 7.0, overlayW: 6.0, jitter: 1.0 })
-  const l2BlueNodes = b.growRings(1, L2, 2, "layer2Blue", l2BlueTarget, rand, true, undefined, undefined, { attract: l1Centre, attractW: 7.0, overlayW: 6.0, jitter: 1.0 })
+  // Center the new layout on its landing, leaving main-grid pier locations for Layer 3.
+  b.growRings(1, L2, 2, "layer2Blue", Math.ceil(l2BlueTarget * 0.6), rand, true, undefined, undefined, { attract: recipe ? cellCenter(1, l2SeedA.gx, l2SeedA.gz) : l1Centre, attractW: recipe?.style.pull ?? 7, overlayW: recipe ? -1 : 6, jitter: recipe?.style.jitter ?? 1 })
+  const l2BlueNodes = b.growRings(1, L2, 2, "layer2Blue", l2BlueTarget, rand, true, undefined, undefined, { attract: recipe ? cellCenter(1, l2SeedA.gx, l2SeedA.gz) : l1Centre, attractW: recipe?.style.pull ?? 7, overlayW: recipe ? -1 : 6, jitter: recipe?.style.jitter ?? 1 })
   // LAB-83: keep pulling Layer 2 in until a real share of it sits close under the Layer 1 tower.
   {
     const nearTower = () => [...b.nodes.values()].filter(n => n.lat === 1 && n.tag === "layer2Blue" && n.kind === "flat")
       .filter(n => { const c = cellCenter(1, n.gx, n.gz); return Math.hypot(c.x - l1Centre.x, c.z - l1Centre.z) <= CELL * 2.2 }).length
     let cnt = [...b.nodes.values()].filter(n => n.lat === 1 && n.tag === "layer2Blue" && n.kind === "flat").length
-    for (let k = 0; k < 6 && nearTower() < 4; k++) {
+    for (let k = 0; k < (recipe ? 1 : 6) && nearTower() < 4; k++) {
       const before = cnt
       b.growRings(1, L2, 2, "layer2Blue", cnt + 2, rand, true, undefined, undefined, { attract: l1Centre, attractW: 12.0, overlayW: 4.0, jitter: 0.6 })
       cnt = [...b.nodes.values()].filter(n => n.lat === 1 && n.tag === "layer2Blue" && n.kind === "flat").length
@@ -750,7 +674,7 @@ function tryBuild(seed: number, attempt: number): VerticalPrototypePlan | null {
   }
   // deliberate vista stretch: extend a closed loop arm outward from Layer 2 in a seed-chosen direction
   const vistaDirs: Dir[] = []
-  if (vistaOnL2 || vistaCount === 2) {
+  if (vistaCount && (vistaOnL2 || vistaCount === 2)) {
     const vd = shuffled(ALL_DIRS, rand)[0]
     vistaDirs.push(vd)
     b.growRings(1, L2, 2, "layer2Blue", l2BlueNodes.length + vistaRings * 2, rand, false, vd, undefined, { jitter: 1.5 })
@@ -759,6 +683,17 @@ function tryBuild(seed: number, attempt: number): VerticalPrototypePlan | null {
   l2BlueNodes.push(...[...b.nodes.values()].filter(n => n.lat === 1 && n.tag === "layer2Blue" && n.kind === "flat"))
   const l2Corners = shuffled(b.framedCorners(1, L2, 'layer2Blue'), rand)
   if (!l2Corners.length) return null
+  // Protect an arrival court from lower piers before placing the bowl and island.
+  const arrival = walkingDistances(b, l2SeedA)
+  const cost = (v: {vx:number; vz:number}) => Math.min(...[[-1,-1],[0,-1],[0,0],[-1,0]].map(
+    ([x,z]) => arrival.get(b.get(1,v.vx+x,v.vz+z)!) ?? Infinity))
+  if (recipe) {
+    if (l2Corners.length < 2) return null
+    const first = [...l2Corners].sort((a,c) => cost(a)-cost(c))[0]
+    if (cost(first) > 2) return null
+    b.reserveBowlCorner(1, first.vx, first.vz)
+    l2Corners.splice(l2Corners.indexOf(first), 1)
+  }
   const c2 = l2Corners[0]
   b.reserveBowlCorner(1, c2.vx, c2.vz)
   const blueC = cornerWorld(1, c2.vx, c2.vz)
@@ -836,7 +771,8 @@ function tryBuild(seed: number, attempt: number): VerticalPrototypePlan | null {
           b.linkFlat(nA, nFar, dz)
           b.linkFlat(nC, nFar, dx)
           blueThrowNodes.push(...nodes)
-          const bc = cellCenter(0, nx, nz)
+          const pickup = nodes[recipe?.yellow.card.islandIndex ?? 0]
+          const bc = cellCenter(0, pickup.gx, pickup.gz)
           blueOrb = { x: bc.x, z: bc.z, deck: throwDeckTop, deckLevel: L2 }
           blueThrowGapM = r3(minD)
           break outerThrow
@@ -846,6 +782,167 @@ function tryBuild(seed: number, attempt: number): VerticalPrototypePlan | null {
   }
   if (!blueOrb) return null
 
+  let greenBowl: BowlSpot | null = null
+  let lilypads: BridgeLilyPad[] | null = null
+  let lilyShore: { x: number; z: number; ux: number; uz: number; ax: number; az: number } | null = null
+  let lilypadChannelM = 0
+  const greenIslandNodes: CellNode[] = []
+  const shores = shuffled(l2BlueNodes, rand).sort((a, b) => {
+    const distance = (n: CellNode) => {
+      const c = cellCenter(1, n.gx, n.gz)
+      return Math.hypot(c.x - l1Centre.x, c.z - l1Centre.z)
+    }
+    return distance(b) - distance(a)
+  })
+  const sources = b.toPlaced()
+  outerGreen:
+  for (const shore of shores) for (const awayDir of shuffled(ALL_DIRS, rand)) {
+    if (shore.open.has(awayDir)) continue
+    const chx = shore.gx + DX[awayDir], chz = shore.gz + DZ[awayDir]
+    if (!b.isFree(1, chx, chz)) continue
+    const g0x = shore.gx + 2 * DX[awayDir], g0z = shore.gz + 2 * DZ[awayDir]
+    for (const dp of shuffled([rotDir(awayDir, 1), rotDir(awayDir, 3)] as Dir[], rand)) {
+      const ringCoords: Array<[number, number]> = [
+        [g0x, g0z],
+        [g0x + DX[dp], g0z + DZ[dp]],
+        [g0x + DX[awayDir], g0z + DZ[awayDir]],
+        [g0x + DX[awayDir] + DX[dp], g0z + DZ[awayDir] + DZ[dp]],
+      ]
+      if (!ringCoords.every(([rx, rz]) => b.isFree(1, rx, rz))) continue
+      const ch2x = chx + DX[dp], ch2z = chz + DZ[dp]
+      if (!b.isFree(1, ch2x, ch2z)) continue
+      const vx = Math.max(...ringCoords.map(c => c[0]))
+      const vz = Math.max(...ringCoords.map(c => c[1]))
+      if (!b.isBowlCornerClear(1, vx, vz)) continue
+
+      // Test the actual island perimeter before reserving this shore.
+      const outline = ringCoords.map(([x,z],i) => {
+        const model = tileFor(new Set<Dir>([i<2 ? awayDir : OPP[awayDir], i%2 ? OPP[dp] : dp]))!
+        return { x,z,lat:1 as const,y:protoTileY(L2),order:0,type:model.t,r:model.r }
+      })
+      if (outline.some(t => sources.some(u => {
+        const drop = u.y + DECK_TOP + (u.type === 'ramp' ? STEP : 0) - protoDeckTopY(L2)
+        return minTileDistXZ(t,u) < maxDropDashGlideReachM(Math.max(0,drop)) + 10
+      }))) continue
+      b.forbid.add(b.k(1, chx, chz))
+      b.forbid.add(b.k(1, ch2x, ch2z))
+      const gNodes = ringCoords.map(([rx, rz]) => b.addFlat(1, rx, rz, L2, 2, 'layer2Green'))
+      b.linkFlat(gNodes[0], gNodes[1], dp)
+      b.linkFlat(gNodes[0], gNodes[2], awayDir)
+      b.linkFlat(gNodes[1], gNodes[3], awayDir)
+      b.linkFlat(gNodes[2], gNodes[3], dp)
+      b.reserveBowlCorner(1, vx, vz)
+      greenIslandNodes.push(...gNodes)
+      const gc = cornerWorld(1, vx, vz)
+      greenBowl = { x: gc.x, z: gc.z, top: protoDeckTopY(L2), deckLevel: L2 }
+
+      // Closed pier edges: shore edge at +10 m, island near edge at 118 m -> 108 m channel.
+      // LAB-82c: the guaranteed crossing is a sparse organic meandering scatter of SMALL pads, indistinguishable from the
+      // ambient field: diameters 3-7 m (occasional 8-9 m), sparse 8-14 m edge-to-edge hops (players can double jump + dash
+      // while carrying, ~18-20 m), lateral wander, plus small flanking pads (2-6 m). Walkability (BFS hop <= 15 m) is
+      // enforced by construction and re-checked by BFS in verify-vertical-proto.ts.
+      lilypadChannelM = 2 * CELL - 2 * PIER_HALF
+      const sc = cellCenter(1, shore.gx, shore.gz)
+      const perp: Dir = dp // lateral direction toward the second channel cell / second near island tile
+      type Pad = { a: number; u: number; d: number }
+      const padsL: Pad[] = []
+      // keep every pad clear of all tile footprints in plan (piers of lower tiles rise through the water too)
+      const tileBoxesAll = b.toPlaced().flatMap(t => tileWalkBoxes(t))
+      const clearOfTiles = (a: number, u: number, d: number) => {
+        const px = sc.x + DX[awayDir] * (PIER_HALF + a) + DX[dp] * u
+        const pz = sc.z + DZ[awayDir] * (PIER_HALF + a) + DZ[dp] * u
+        const rr = d / 2 + 1.0
+        for (const bx of tileBoxesAll) {
+          const cx = Math.max(bx.x0, Math.min(px, bx.x1)), cz = Math.max(bx.z0, Math.min(pz, bx.z1))
+          if ((px - cx) ** 2 + (pz - cz) ** 2 < rr * rr) return false
+        }
+        return true
+      }
+      const sepOk = (a: number, u: number, d: number) => padsL.every(p => Math.hypot(p.a - a, p.u - u) >= (p.d + d) / 2 + 3.0)
+      // reachable lateral band at channel coordinate a (0 = shore edge, 108 = island edge): shore face is 20 m wide
+      // (u in [-10, 10] from the shore centre); island near face spans the two near island tiles.
+      const uLo = -10, uHi = 74
+      const margin = 1.5
+      // walk from the shore: candidate pads chosen randomly ahead, within hop reach of the reachable set
+      type Node = { a: number; u: number; r: number; src: number }
+      const reach: Node[] = [{ a: 0, u: 0, r: 0, src: -1 }]
+      const pathIdx: number[] = []
+      let guard = 0
+      const snakePhase = rand() * Math.PI * 2
+      const snakeAmp = 16 + rand() * 8
+      const snakeFreq = 1.0 + rand() * 0.8
+      while (guard++ < 60) {
+        // reached island?
+        if (reach.some(n => 108 - n.a - n.r <= 14.0 && n.a + n.r < 108 + 0.01)) break
+        let placed = false
+        for (let tries = 0; tries < 80 && !placed; tries++) {
+          const d = rand() < 0.12 ? 8 + rand() * 1 : 3 + rand() * 4
+          const r = d / 2
+          const from = reach[Math.floor(rand() * reach.length)]
+          const hop = 8.0 + rand() * 6.0
+          const stepA = from.r + hop + r
+          const a = from.a + stepA * (0.75 + rand() * 0.35)
+          if (a - r < 1.0) continue
+          const t = Math.min(1, Math.max(0, a / 108))
+          const target = 32 + snakeAmp * Math.sin(snakePhase + t * Math.PI * snakeFreq) * Math.sin(Math.PI * t) + (rand() - 0.5) * 10
+          let u = from.u + (target - from.u) * (0.35 + rand() * 0.5) + (rand() - 0.5) * 8
+          const lo = (a < 22 ? uLo : uLo - 22) + r + margin
+          const hi = (a > 86 ? uHi : uHi + 22) - r - margin
+          if (lo > hi) continue
+          u = Math.min(hi, Math.max(lo, u))
+          // connectivity: edge gap from 'from' must be <= 7.0 (margin under 7.5)
+          const gap = Math.hypot(a - from.a, u - from.u) - r - from.r
+          if (gap > 14.0 || gap < 7.0) continue
+          if (108 - a - r < -0.01) continue
+          if (!sepOk(a, u, d) || !clearOfTiles(a, u, d)) continue
+          padsL.push({ a, u, d })
+          reach.push({ a, u, r, src: padsL.length - 1 })
+          pathIdx.push(padsL.length - 1)
+          placed = true
+        }
+        if (!placed) break
+      }
+      const pathOk = reach.some(n => 108 - n.a - n.r <= 14.0 && n.a + n.r < 108 + 0.01)
+      if (!pathOk) return null
+      // flanking / branching scatter around the channel
+      const flankTarget = 10 + Math.floor(rand() * 6)
+      let flank = 0
+      for (let tries = 0; tries < 400 && flank < flankTarget; tries++) {
+        const d = rand() < 0.6 ? 2 + rand() * 3 : 5 + rand() * 2.5
+        const r = d / 2
+        const a = -6 + rand() * 120
+        const u = -44 + rand() * 150
+        if (a - r < -14 || a + r > 122) continue
+        if (!sepOk(a, u, d) || !clearOfTiles(a, u, d)) continue
+        padsL.push({ a, u, d })
+        flank++
+      }
+      lilypads = padsL.map(p => ({
+        x: r3(sc.x + DX[awayDir] * (PIER_HALF + p.a) + DX[perp] * p.u),
+        z: r3(sc.z + DZ[awayDir] * (PIER_HALF + p.a) + DZ[perp] * p.u),
+        diameter: r3(p.d),
+        yaw: Math.floor(rand() * 360),
+        yOffset: 0.0,
+      }))
+      lilyShore = { x: sc.x + DX[awayDir] * PIER_HALF, z: sc.z + DZ[awayDir] * PIER_HALF, ux: DX[perp], uz: DZ[perp], ax: DX[awayDir], az: DZ[awayDir] }
+      break outerGreen
+    }
+  }
+  if (!greenBowl || !lilypads) return null
+  // Keep later piers and arms clear of the guaranteed water crossing.
+  if (recipe) {
+    for (const pad of lilypads!) for (const lat of [0, 1] as const) {
+      const x = Math.floor((pad.x - MAZE_ORIGIN) / CELL - lat / 2)
+      const z = Math.floor((pad.z - MAZE_ORIGIN) / CELL - lat / 2)
+      for (let i = x-1; i <= x+1; i++) for (let j = z-1; j <= z+1; j++) {
+        const c = cellCenter(lat,i,j)
+        const dx = Math.abs(c.x-pad.x), dz = Math.abs(c.z-pad.z)
+        const margin = pad.diameter/2 + 1
+        if (Math.max(dx,dz) < HALF_CELL+margin && Math.min(dx,dz) < PIER_HALF+margin)
+          b.forbid.add(b.k(lat,i,j))
+      }
+    }
+  }
   // ── 6. DESCENT L2 (L6, lat=1) → L3 (L4, lat=0) via 2 ramps + CLOSED 2x2 landing ring + transition-b ──
   // LAB-87: enumerate and pick the descent whose Layer 3 seed lands closest to the Layer 1 tower centre (turn back inward).
   let l3Seed: CellNode | null = null
@@ -914,22 +1011,33 @@ function tryBuild(seed: number, attempt: number): VerticalPrototypePlan | null {
     }
     if (cands.length) {
       cands.sort((a, c) => a.score - c.score)
-      const c = cands[0]
-      const { start, d1, d2, dp, ring, tb } = c
-      start.open.add(d1)
-      b.addRamp(1, c.r1[0], c.r1[1], L2 - 1, OPP[d1], 1, "desc23")
-      const mid = b.addFlat(1, c.m[0], c.m[1], L2 - 1, 1, "desc23")
-      mid.open.add(OPP[d1]); mid.open.add(d2)
-      b.addRamp(1, c.r2[0], c.r2[1], L3, OPP[d2], 1, "desc23")
-      const rn = ring.map(([rx, rz]) => b.addFlat(1, rx, rz, L3, 1, "desc23"))
-      rn[0].open.add(OPP[d2])
-      b.linkFlat(rn[0], rn[1], d2)
-      b.linkFlat(rn[2], rn[3], d2)
-      b.linkFlat(rn[0], rn[2], dp)
-      b.linkFlat(rn[1], rn[3], dp)
-      b.addTransB(tb.mx, tb.mz, L3, tb.r, 1, "desc23")
-      l3Seed = b.addFlat(0, c.next[0], c.next[1], L3, 1, "layer3")
-      l3Seed.open.add(tb.r)
+      // Roll back a failed descent locally instead of regenerating the entire city.
+      for (const c of cands.slice(0, recipe ? 16 : 1)) {
+        const before = new Map(b.nodes)
+        const { start, d1, d2, dp, ring, tb } = c
+        start.open.add(d1)
+        b.addRamp(1, c.r1[0], c.r1[1], L2 - 1, OPP[d1], 1, "desc23")
+        const mid = b.addFlat(1, c.m[0], c.m[1], L2 - 1, 1, "desc23")
+        mid.open.add(OPP[d1]); mid.open.add(d2)
+        b.addRamp(1, c.r2[0], c.r2[1], L3, OPP[d2], 1, "desc23")
+        const rn = ring.map(([rx, rz]) => b.addFlat(1, rx, rz, L3, 1, "desc23"))
+        rn[0].open.add(OPP[d2])
+        b.linkFlat(rn[0], rn[1], d2)
+        b.linkFlat(rn[2], rn[3], d2)
+        b.linkFlat(rn[0], rn[2], dp)
+        b.linkFlat(rn[1], rn[3], dp)
+        b.addTransB(tb.mx, tb.mz, L3, tb.r, 1, "desc23")
+        l3Seed = b.addFlat(0, c.next[0], c.next[1], L3, 1, "layer3")
+        l3Seed.open.add(tb.r)
+        if (!recipe) break
+        if (b.layoutCrossOk()) {
+          b.growRings(0, L3, 1, "layer3", 4, rand, false)
+          if (b.framedCorners(0, L3, 'layer3').length) break
+        }
+        start.open.delete(d1)
+        b.nodes = before
+        l3Seed = null
+      }
     }
   }
   if (!l3Seed) return null
@@ -937,8 +1045,8 @@ function tryBuild(seed: number, attempt: number): VerticalPrototypePlan | null {
   const l3Target = l3CoreTarget
   const l2CentreAll = (() => { const ns = [...b.nodes.values()].filter(n => n.lat === 1 && n.tag === "layer2Blue"); const cs = ns.map(n => cellCenter(1, n.gx, n.gz)); return { x: cs.reduce((a, c) => a + c.x, 0) / cs.length, z: cs.reduce((a, c) => a + c.z, 0) / cs.length } })()
   // LAB-83: Layer 3 compact core pulled underneath Layer 2 / the tower.
-  let l3Nodes = b.growRings(0, L3, 1, "layer3", l3Target, rand, true, undefined, undefined, { attract: l2CentreAll, attractW: 6.0, overlayW: 6.0, jitter: 1.0 })
-  if (!vistaOnL2 || vistaCount === 2) {
+  let l3Nodes = b.growRings(0, L3, 1, "layer3", l3Target, rand, true, undefined, undefined, { attract: l2CentreAll, attractW: recipe?.style.pull ?? 6, overlayW: 6, jitter: recipe?.style.jitter ?? 1 })
+  if (vistaCount && (!vistaOnL2 || vistaCount === 2)) {
     const vd = shuffled(ALL_DIRS.filter(d => !vistaDirs.includes(OPP[d])), rand)[0]
     vistaDirs.push(vd)
     l3Nodes = b.growRings(0, L3, 1, "layer3", l3Nodes.length + vistaRings * 2, rand, false, vd, undefined, { jitter: 1.5 })
@@ -946,7 +1054,7 @@ function tryBuild(seed: number, attempt: number): VerticalPrototypePlan | null {
   // keep Layer 3 strictly larger than Layer 2 (layer sizes expand downward)
   {
     const l2Tot = [...b.nodes.values()].filter(n => n.tag === "layer2Blue" || n.tag === "blueThrow").length
-    if (l3Nodes.length <= l2Tot + 3) l3Nodes = b.growRings(0, L3, 1, "layer3", l2Tot + 5, rand, true, undefined, undefined, { attract: l1Centre, attractW: 6.0, overlayW: 4.0, jitter: 1.2 })
+    if (!recipe && l3Nodes.length <= l2Tot + 3) l3Nodes = b.growRings(0, L3, 1, "layer3", l2Tot + 5, rand, true, undefined, undefined, { attract: l1Centre, attractW: 6.0, overlayW: 4.0, jitter: 1.2 })
   }
 
   // LAB-83: keep pulling Layer 3 in until a real share of it sits close beneath the Layer 1 tower / Layer 2 core.
@@ -954,7 +1062,7 @@ function tryBuild(seed: number, attempt: number): VerticalPrototypePlan | null {
     const nearTower = () => [...b.nodes.values()].filter(n => n.lat === 0 && n.tag === "layer3" && n.kind === "flat")
       .filter(n => { const c = cellCenter(0, n.gx, n.gz); return Math.hypot(c.x - l1Centre.x, c.z - l1Centre.z) <= CELL * 3.0 }).length
     let cnt = l3Nodes.length
-    for (let k = 0; k < 6 && nearTower() < 5; k++) {
+    for (let k = 0; k < (recipe ? 1 : 6) && nearTower() < 5; k++) {
       const before = cnt
       l3Nodes = b.growRings(0, L3, 1, "layer3", cnt + 2, rand, true, undefined, undefined, { attract: l2CentreAll, attractW: 10.0, overlayW: 6.0, jitter: 0.6 })
       cnt = l3Nodes.length
@@ -974,7 +1082,13 @@ function tryBuild(seed: number, attempt: number): VerticalPrototypePlan | null {
     const ca = cellCenter(0, a.gx, a.gz), cc = cellCenter(0, c.gx, c.gz)
     return Math.hypot(cc.x - l3EntryC.x, cc.z - l3EntryC.z) - Math.hypot(ca.x - l3EntryC.x, ca.z - l3EntryC.z)
   })
-  const greenOrbTile = l3ByDist[Math.floor(rand() * Math.min(4, l3ByDist.length))]
+  const hops = walkingDistances(b, l3Seed)
+  if (recipe) {
+    const cost = (n: CellNode) => Math.abs((hops.get(n) ?? 999) - recipe.green.card.greenHops)
+    l3ByDist.sort((a, c) => cost(a) - cost(c))
+  }
+  const greenOrbTile = recipe ? l3ByDist[0] : l3ByDist[Math.floor(rand() * Math.min(4, l3ByDist.length))]
+  if (recipe && (!hops.has(greenOrbTile) || greenOrbTile === l3Seed)) return null
   const greenOrbC = cellCenter(0, greenOrbTile.gx, greenOrbTile.gz)
   const greenOrb: OrbSpot = { x: greenOrbC.x, z: greenOrbC.z, deck: protoDeckTopY(L3), deckLevel: L3 }
 
@@ -1041,6 +1155,8 @@ function tryBuild(seed: number, attempt: number): VerticalPrototypePlan | null {
     }
   }
   if (!whiteBowl) return null
+  const cistern = recipe ? carveCistern(b, l3Seed, greenOrbTile, recipe.cistern,
+    makeRng(seed ^ 0x713b), [magentaBowl, blueBowl, greenBowl, whiteBowl, ...lilypads!]) : undefined
 
   // ── 9. FINAL INVARIANT & METRIC VERIFICATION ──
   if (!b.layoutCrossOk()) return null
@@ -1050,19 +1166,18 @@ function tryBuild(seed: number, attempt: number): VerticalPrototypePlan | null {
     layer1: [...b.nodes.values()].filter(n => n.tag === 'layer1').length,
     layer2Blue: [...b.nodes.values()].filter(n => n.tag === 'layer2Blue').length,
     layer2Throw: [...b.nodes.values()].filter(n => n.tag === 'blueThrow').length,
-    layer1Green: [...b.nodes.values()].filter(n => n.tag === 'layer1Green').length,
+    layer2Green: [...b.nodes.values()].filter(n => n.tag === 'layer2Green').length,
     layer3: [...b.nodes.values()].filter(n => n.tag === 'layer3').length,
     finish: [...b.nodes.values()].filter(n => n.tag === 'finish').length,
   }
   const l2Total = layerCounts.layer2Blue + layerCounts.layer2Throw
-  const l1Total = layerCounts.layer1 + layerCounts.layer1Green
+  const l1Total = layerCounts.layer1
   if (!(l1Total < l2Total && l2Total < layerCounts.layer3)) return null
 
-  // Green island (L8) clearance: every other tile whose deck is at L8 (same height: horizontal dash + glide) or above
-  // (L9 crest / ramp tops: drop + dash + glide). Required reach = (drop + 3.5) * 5.5 + 25.
-  const greenDeck = protoDeckTopY(L1)
-  const isGreen = (p: Placed) => !p.lat && greenIslandNodes.some(g => g.gx === p.x && g.gz === p.z)
-  const greenPlaced = tiles.filter(p => isGreen(p) && Math.abs(p.y - protoTileY(L1)) < 0.1)
+  // Verify the crossing again after adding the lower routes.
+  const greenDeck = protoDeckTopY(L2)
+  const isGreen = (p: Placed) => p.lat === 1 && greenIslandNodes.some(g => g.gx === p.x && g.gz === p.z)
+  const greenPlaced = tiles.filter(p => isGreen(p) && Math.abs(p.y - protoTileY(L2)) < 0.1)
   if (greenPlaced.length !== 4) return null
   const greenSources = tiles.filter(p => {
     if (isGreen(p)) return false
@@ -1081,8 +1196,8 @@ function tryBuild(seed: number, attempt: number): VerticalPrototypePlan | null {
       const margin = d - maxDropDashGlideReachM(drop)
       if (d < greenMinClearanceFromUpperM) greenMinClearanceFromUpperM = d
       if (margin < greenMinGlideMarginM) greenMinGlideMarginM = margin
-      if (drop < 0.05) { if (d < greenMinClearanceFromL8M) greenMinClearanceFromL8M = d }
-      else if (d < greenMinClearanceFromL9M) greenMinClearanceFromL9M = d
+      if (Math.abs(topY - protoDeckTopY(L1)) < 0.05) { if (d < greenMinClearanceFromL8M) greenMinClearanceFromL8M = d }
+      else if (topY > protoDeckTopY(L1) + 0.05 && d < greenMinClearanceFromL9M) greenMinClearanceFromL9M = d
     }
   }
   if (greenMinGlideMarginM < 10.0) return null
@@ -1109,7 +1224,7 @@ function tryBuild(seed: number, attempt: number): VerticalPrototypePlan | null {
       if (!nb || !nb.open.has(OPP[d])) unmatchedOpenArms++
     }
   }
-  // ZERO open ends anywhere: closed Blue throw ring, closed L8 shore edge and closed Green ring.
+  // ZERO open ends anywhere: closed Blue throw ring, closed L6 shore edge and closed Green ring.
   if (unmatchedOpenArms !== 0) return null
 
   // Count opposite-lattice vertical overlay pairs
@@ -1142,12 +1257,12 @@ function tryBuild(seed: number, attempt: number): VerticalPrototypePlan | null {
   // Water-stage bounds verification (0..3)
   if (!(magentaBowl.top > sw0 + BOWL_DRY_CLEARANCE && magentaOrb.deck > sw0 + WAVE_CREST)) return null
   if (!(blueBowl.top < sw0 && blueBowl.top > sw1 + BOWL_DRY_CLEARANCE)) return null
-  if (!(greenBowl.top > sw0 + BOWL_DRY_CLEARANCE)) return null
+  if (!(greenBowl.deckLevel === L2 && greenBowl.top < sw0 && greenBowl.top > sw1 + BOWL_DRY_CLEARANCE)) return null
   if (!(blueOrb.deck < sw0 && blueOrb.deck > sw1 + WAVE_CREST)) return null
   if (!(greenOrb.deck < sw1 && greenOrb.deck > sw2 + WAVE_CREST)) return null
   if (!(whiteBowl.top < sw2 && whiteBowl.top > sw3 + BOWL_DRY_CLEARANCE)) return null
 
-  // Max lilypad hop: true BFS (minimax) worst edge-to-edge hop on the best route from the Layer 1 shore edge
+  // Max lilypad hop: true BFS (minimax) worst edge-to-edge hop on the best route from the Layer 2 shore edge
   // segment to the Green island near edge segment, in the lilyShore local frame (same check as verify-vertical-proto.ts).
   let lilypadMaxHopM = 0
   let lilypadMinDiaM = Infinity
@@ -1173,14 +1288,38 @@ function tryBuild(seed: number, attempt: number): VerticalPrototypePlan | null {
     lilypadMaxHopM = Number.isFinite(res) ? res : 0
     for (const p of lilypads) { lilypadMinDiaM = Math.min(lilypadMinDiaM, p.diameter); lilypadMaxDiaM = Math.max(lilypadMaxDiaM, p.diameter) }
   }
+  const courts: Court[] = []
+  if (recipe) {
+    for (const [entry, stage] of [[l2SeedA, recipe.yellow], [l3Seed, recipe.green]] as const) {
+      const dist = walkingDistances(b, entry)
+      const candidates: Court[] = []
+      for (const {vx, vz} of b.framedCorners(entry.lat, entry.level, entry.tag)) {
+        const c = cornerWorld(entry.lat, vx, vz)
+        if (cistern?.cells.some(p => Math.abs(p.x-c.x)<44 && Math.abs(p.z-c.z)<44)) continue
+        if ([magentaBowl, blueBowl, greenBowl, whiteBowl, ...courts].some(p =>
+          Math.abs(p.x - c.x) < 44 && Math.abs(p.z - c.z) < 44)) continue
+        if (lilypads.some(p => Math.max(Math.abs(p.x-c.x), Math.abs(p.z-c.z)) < 23+p.diameter/2)) continue
+        const ring = [[-1,-1],[0,-1],[0,0],[-1,0]].map(([dx,dz]) => b.get(entry.lat, vx+dx, vz+dz)!)
+        if (!ring.every((n,i) => dist.has(n) && n.open.has([E,N,W,S][i] as Dir))) continue
+        const approachM = Math.min(...ring.map(n => dist.get(n)!)) * CELL + Math.hypot(HALF_CELL, HALF_CELL)
+        if (approachM > 180) continue
+        candidates.push({ ...c, layer: stage.layer, top: protoDeckTopY(entry.level), reward: stage.reward, approachM })
+      }
+      if (!candidates.length) return null
+      const choices = shuffled(candidates, makeRng(seed * 131 + stage.layer))
+      choices.sort((a,c) => a.approachM - c.approachM)
+      courts.push(choices[0])
+    }
+  }
   const ramps = tiles.filter(t => t.type === 'ramp').length
 
   return {
     seed,
+    ...(recipe ? { recipe, courts, cistern } : {}),
     attempt,
     tiles,
     ramps,
-    spawn: { x: spawnC.x, y: protoDeckTopY(L1) + 1.5, z: spawnC.z },
+    spawn: { x: spawnC.x, y: magentaOrb.deck + 1.5, z: spawnC.z },
     bowls: { magenta: magentaBowl, blue: blueBowl, green: greenBowl, white: whiteBowl },
     orbs: { magenta: magentaOrb, blue: blueOrb, green: greenOrb },
     lilypads,
@@ -1211,4 +1350,51 @@ export function generateVerticalPrototype(seed: number): VerticalPrototypePlan {
     if (plan) return plan
   }
   throw new Error(`[PrototypeGen] failed to generate valid vertical 3-orb layout for seed ${seed}`)
+}
+
+/** Fraction of the Layer 3 walking surface covered by upper walkways.
+ * Rectangles inside a tile have disjoint interiors. The same lattice
+ * never reuses cells, so only the opposite grid contributes coverage.
+ * Excludes standalone landmarks, lily pads and arch ornament. */
+export function layerThreeCover(tiles: Placed[]): number {
+  const upper = tiles.filter(t => (t.tier ?? 0) > 1).flatMap(tileWalkBoxes)
+  let area = 0, covered = 0
+  for (const t of tiles) {
+    if (t.tier !== 1) continue
+    for (const b of tileWalkBoxes(t)) {
+      area += (b.x1 - b.x0) * (b.z1 - b.z0)
+      for (const u of upper) {
+        const w = Math.min(b.x1,u.x1) - Math.max(b.x0,u.x0)
+        const h = Math.min(b.z1,u.z1) - Math.max(b.z0,u.z0)
+        if (w > 0 && h > 0) covered += w*h
+      }
+    }
+  }
+  return area ? covered / area : 0
+}
+
+/** Both modes enforce the same tutorial and destination rules. */
+export function generateExpedition(seed: number): VerticalPrototypePlan {
+  const recipe = expedition(seed)
+  // Rank only complete, validated plans. Keep retries deterministic and bounded.
+  let best: VerticalPrototypePlan | undefined
+  let bestScore = -Infinity
+  let valid = 0
+  for (let attempt = 0; attempt < 120; attempt++) {
+    const plan = tryBuild(seed, attempt, recipe)
+    if (!plan) continue
+    const score = layerThreeCover(plan.tiles) + (plan.cistern?.cells.length ?? 0) * 0.012
+      + (plan.cistern?.shape === recipe.cistern ? 0.015 : 0)
+    if (score > bestScore) { best = plan; bestScore = score }
+    if (++valid >= 4 || attempt >= 8) break
+  }
+  if (best) return best
+  // Use a validated reference layout if the search budget is exhausted.
+  const fallbackSeed = 890246
+  const backup = expedition(fallbackSeed)
+  for (let attempt = 0; attempt < 120; attempt++) {
+    const plan = tryBuild(fallbackSeed, attempt, backup)
+    if (plan) return { ...plan, seed, fallbackSeed }
+  }
+  throw new Error('Expedition reference layout failed validation')
 }

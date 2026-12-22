@@ -788,6 +788,7 @@ export const CONFIG = {
   /** enabled: true = build the fixed hand-placed 4-layer prototype arena (src/level/prototypeLayout.ts) instead of the
    *  procedural maze, for playtesting the per-orb water drain + spatial puzzle. enabled: false = normal procedural generation. */
   prototypeLayout: {
+    expedition: true, // false replays the original daily layout with Dash available at spawn
     enabled: true,
   },
 }

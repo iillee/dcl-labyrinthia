@@ -23,7 +23,9 @@ import { placePrototypeKeyOrbs, PrototypeOrbLayout } from './keyOrb'
 import { placePrototypeWinBowl } from './winGate'
 import { setWaterLevel, setWaterStageTargets } from '../client/water'
 import { setLilypadLevel, setPrototypeLilypads } from '../client/lilypads'
-import { generateVerticalPrototype, protoDeckTopY, VerticalPrototypePlan } from './prototypeGen'
+import { treasure } from './treasure'
+import { resetEquipment } from '../client/abilityState'
+import { generateExpedition, generateVerticalPrototype, protoDeckTopY, VerticalPrototypePlan } from './prototypeGen'
 
 export { protoDeckTopY }
 
@@ -106,7 +108,10 @@ function stoneColor(): Color4 {
 
 
 
+const cleanup: Array<() => void> = []
 export function clearPrototypeLayout(): void {
+  for (const dispose of cleanup.splice(0)) dispose()
+  resetEquipment(false)
   for (const e of ents) if (Transform.getOrNull(e)) engine.removeEntity(e)
   ents = []
   pendingBowls = []
@@ -119,7 +124,8 @@ export function buildPrototypeLayout(seed = CONFIG.seed): {
   plan: VerticalPrototypePlan
 } {
   clearPrototypeLayout()
-  const plan = generateVerticalPrototype(seed)
+  const plan = CONFIG.prototypeLayout.expedition ? generateExpedition(seed) : generateVerticalPrototype(seed)
+  resetEquipment(!!plan.recipe)
 
   // 1. Spawn the real modular tiles32 GLBs via render.ts
   buildLevel(plan.tiles)
@@ -129,7 +135,7 @@ export function buildPrototypeLayout(seed = CONFIG.seed): {
   setWaterStageTargets(plan.stageWaters)
   // Natural ambient lily pad field (avoids tile footprints) + the guaranteed natural-sized Green crossing chain.
   setLilypadLevel(plan.tiles, seed)
-  setPrototypeLilypads(plan.lilypads, true)
+  setPrototypeLilypads(plan.lilypads, true, plan.stageWaters[1])
 
   // 4. Spawn the 3 real colored bowl GLBs + White finish bowl (unlocked at Stage 3)
   const { magenta, blue, green, white } = plan.bowls
@@ -139,7 +145,12 @@ export function buildPrototypeLayout(seed = CONFIG.seed): {
   placePrototypeWinBowl(white.x, white.z, white.top, white.deckLevel, 3)
 
   // 6. Place all 3 real orbs + register all 3 bowls for inter-layer carry/throw + 3-stage drain
+  for (const c of plan.courts ?? []) {
+    spawnBowl(CONFIG.pinkzone.flatTileSrc, c.x, c.top, c.z)
+    cleanup.push(treasure(c, stoneColor()))
+  }
   const orbLayout: PrototypeOrbLayout = {
+    courts: plan.courts,
     magentaBowl: { x: magenta.x, z: magenta.z, top: magenta.top },
     magentaOrb: { x: plan.orbs.magenta.x, z: plan.orbs.magenta.z, deck: plan.orbs.magenta.deck },
     blueBowl: { x: blue.x, z: blue.z, top: blue.top },
@@ -153,7 +164,7 @@ export function buildPrototypeLayout(seed = CONFIG.seed): {
   const lc = plan.metrics.layerCounts
   console.log(
     `[Prototype] vertical 3-orb procedural seed ${seed} (attempt ${plan.attempt}) · ${plan.tiles.length} tiles (${plan.ramps} ramps)`
-    + ` · L1=${lc.layer1}, L1G=${lc.layer1Green}, L2=${lc.layer2Blue + lc.layer2Throw} (${lc.layer2Blue}B+${lc.layer2Throw}T), L3=${lc.layer3}, Fin=${lc.finish}`
+    + ` · L1=${lc.layer1}, L2=${lc.layer2Blue + lc.layer2Throw + lc.layer2Green} (${lc.layer2Blue}B+${lc.layer2Throw}T+${lc.layer2Green}G), L3=${lc.layer3}, Fin=${lc.finish}`
     + ` · greenClear=${plan.metrics.greenMinClearanceFromUpperM}m (glideMargin=+${plan.metrics.greenMinGlideMarginM}m), blueGap=${plan.metrics.blueThrowGapM}m, overlays=${plan.metrics.verticalOverlayPairs}`
     + ` · water stages ${plan.stageWaters.map(w => w.toFixed(2)).join(' / ')}`
   )
