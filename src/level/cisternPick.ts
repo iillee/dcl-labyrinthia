@@ -211,7 +211,7 @@ export function pickCisterns(tiles: Placed[], seed: number, bowls: Array<{ x: nu
     const reveal = below.length ? Math.max(...below) : last
     return poolY > reveal + 0.4
   }
-  const candidates = open.filter(h => (h.deckLevel === 6 || h.deckLevel === 4) && waterOk(h))
+  const candidates = open.filter(h => (h.deckLevel === 4 || h.deckLevel === 2) && waterOk(h))
   const built: Array<CisternPick & { quality: number; spawnDist: number; extent: number }> = []
   const emit = (group: Void[], walls: CisternPick['walls']) => {
     const pools = poolsFor(group)

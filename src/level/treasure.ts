@@ -2,12 +2,30 @@ import { engine, Entity, Transform, MeshRenderer, MeshCollider, Material, Collid
 import { Color4, Color3, Quaternion, Vector3 } from '@dcl/sdk/math'
 import { getWaterLevel, getWaterDrainStage } from '../client/water'
 import { grantEquipment } from '../client/abilityState'
-import { Court, steps } from './expedition'
+import { Court, steps, chestsEnabled } from './expedition'
 
 const wood = Color4.create(.34,.105,.035,1)
 const iron = Color4.create(.09,.08,.09,1)
 const gold = Color4.create(1,.61,.09,1)
 const v = Vector3.create
+
+/** Four butt-jointed strips. Keep the dark joint independent of the
+ * GLB back faces, with no overlapping top faces or extra colliders. */
+export function outlineSquare(x: number, y: number, z: number, width: number, stroke = .26): () => void {
+  const edges: Entity[] = []
+  const edge = (dx: number, dz: number, w: number, d: number) => {
+    const e = engine.addEntity()
+    Transform.create(e, { position:v(x+dx,y-.01,z+dz), scale:v(w,.04,d) })
+    MeshRenderer.setBox(e)
+    Material.setPbrMaterial(e,{albedoColor:Color4.create(.026,.02,.036,1),roughness:1,metallic:0})
+    edges.push(e)
+  }
+  for (const side of [-1,1]) {
+    edge(0,side*width/2,width+stroke,stroke)
+    edge(side*width/2,0,stroke,width-stroke)
+  }
+  return () => { for (const e of edges) engine.removeEntity(e) }
+}
 
 /** Local scene entities. Removing a court also removes its callback and animation. */
 export function treasure(c: Court, stone: Color4): () => void {
@@ -29,7 +47,13 @@ export function treasure(c: Court, stone: Color4): () => void {
     return e
   }
   for (const s of steps) block(root,0,s.bottom+s.height/2,0,s.width,s.height,s.width,stone,true)
-  const base = part(root,0,.6,0)
+  const borders = steps.map(s => outlineSquare(c.x,c.top+s.bottom+s.height,c.z,s.width-.12,.12))
+  const clear = () => {
+    for (const remove of borders) remove()
+    for (const e of parts.reverse()) engine.removeEntity(e)
+  }
+  if (!chestsEnabled) return clear
+  const base = part(root,0,steps.reduce((h,s)=>h+s.height,0),0)
   block(base,0,.42,0,2.2,.84,1.32,wood,true)
   block(base,0,.08,0,2.25,.15,1.37,iron)
   block(base,0,.81,0,2.25,.09,1.37,iron)
@@ -96,6 +120,6 @@ export function treasure(c: Court, stone: Color4): () => void {
   return () => {
     detach()
     engine.removeSystem(id)
-    for (const e of parts.reverse()) engine.removeEntity(e)
+    clear()
   }
 }

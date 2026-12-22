@@ -16,7 +16,8 @@ import { placePrototypeWinBowl } from './winGate'
 import { setWaterLevel, setWaterStageTargets } from '../client/water'
 import { setLilypadLevel, setPrototypeLilypads } from '../client/lilypads'
 import { clearCisterns, placeCisterns } from './cisterns'
-import { treasure } from './treasure'
+import { chestsEnabled } from './expedition'
+import { outlineSquare, treasure } from './treasure'
 import { resetEquipment } from '../client/abilityState'
 import { generateExpedition, generateVerticalPrototype, protoDeckTopY, VerticalPrototypePlan } from './prototypeGen'
 
@@ -119,17 +120,17 @@ export function buildPrototypeLayout(seed = CONFIG.seed): {
 } {
   clearPrototypeLayout()
   const plan = CONFIG.prototypeLayout.expedition ? generateExpedition(seed) : generateVerticalPrototype(seed)
-  resetEquipment(!!plan.recipe)
+  resetEquipment(chestsEnabled && !!plan.recipe)
 
   // 1. Spawn the real modular tiles32 GLBs via render.ts
   buildLevel(plan.tiles)
 
-  // 3. Configure 4-stage water (0..3 bowls occupied) and the 7 walkable bridge lily pads
+  // 3. Configure 4-stage water (0..3 bowls occupied) and the moving crossing
   setWaterLevel(plan.stageWaters[0])
   setWaterStageTargets(plan.stageWaters)
   // Natural ambient lily pad field (avoids tile footprints) + the guaranteed natural-sized Green crossing chain.
   setLilypadLevel(plan.tiles, seed)
-  setPrototypeLilypads(plan.lilypads, true, plan.stageWaters[1])
+  setPrototypeLilypads(plan.lilypads, true)
 
   // 4. Spawn the 3 real colored bowl GLBs + White finish bowl (unlocked at Stage 3)
   const { magenta, blue, green, white } = plan.bowls
@@ -137,6 +138,12 @@ export function buildPrototypeLayout(seed = CONFIG.seed): {
   spawnBowl(CONFIG.key.layer2.yellowTileSrc, blue.x, blue.top, blue.z, false)
   spawnBowl(CONFIG.key.layer3.greenTileSrc, green.x, green.top, green.z, false)
   placePrototypeWinBowl(white.x, white.z, white.top, white.deckLevel, 3)
+
+  // The GLB body is inset from its collider by 0.1/sqrt(3) native units.
+  // Bridge the two recessed body edges with one continuous, square joint.
+  for (const site of [magenta, blue, green, white, ...(plan.courts ?? [])]) {
+    cleanup.push(outlineSquare(site.x, site.top - TILE_SCALE * 0.1 / Math.sqrt(3), site.z, 22 * TILE_SCALE))
+  }
 
   // 6. Place all 3 real orbs + register all 3 bowls for inter-layer carry/throw + 3-stage drain
   for (const c of plan.courts ?? []) {

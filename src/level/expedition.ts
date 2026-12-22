@@ -1,5 +1,6 @@
 /** Pure recipe selection. The current vertical builder supports two middle
  * arenas. Each consumes one card, independently of the architecture RNG. */
+export const chestsEnabled = false
 export type Reward = 'dash'
 export type Court = { layer: number; x: number; z: number; top: number; reward: Reward | null; approachM: number }
 const cards = [
@@ -18,7 +19,7 @@ export function expedition(seed: number) {
     { name: 'cluster', vistas: 2, rings: 1, pull: 7, jitter: 5 },
   ]
   const style = styles[Math.floor(stream(71) * styles.length)]
-  const available = new Set<Reward>()
+  const available = new Set<Reward>(chestsEnabled ? [] : ['dash'])
   const pool = cards.slice()
   function stage(layer: number, reward: Reward | null, base: number) {
     // The arrival court is reachable on foot before this stage's obstacle.
@@ -31,10 +32,10 @@ export function expedition(seed: number) {
   }
   const cistern: CisternShape = stream(311) < 0.45 ? "elbow" : stream(311) < 0.8 ? "gallery" : "oblong"
   const tutorial = (['court','terrace','elbow','arch'] as const)[Math.floor(stream(209) * 4)]
-  return { version: 3, tutorial, cistern, style, yellow: stage(2, 'dash', 10), green: stage(3, null, 18) }
+  return { version: 4, tutorial, cistern, style, yellow: stage(2, chestsEnabled ? 'dash' : null, 10), green: stage(3, null, 18) }
 }
 
-export const steps = [10, 7, 4].map((width, i) => ({ width, height: 0.2, bottom: i * 0.2 }))
+export const steps = [16, 12, 8].map((width, i) => ({ width, height: 0.3, bottom: i * 0.3 }))
 
 // Templates are connected, one-bay-wide paths. Removing their internal
 // dividers leaves every framing pier on a single closed perimeter.
