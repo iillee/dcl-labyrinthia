@@ -317,6 +317,36 @@ export const CONFIG = {
     /** Billboard splashes while moving through the surface (local player only, as in Flagtag). */
     splashes: true,
     ripples: true,
+    /** Foam that laps against the orange traversal tiles at the waterline (src/client/waterLap.ts). */
+    lap: {
+      enabled: true,
+      /** Pooled shoreline strips. Only the nearest segments to the player are shown. */
+      pool: 22,
+      /** Extra water-ring bursts along the shoreline while the water is draining. */
+      drainRings: 8,
+      /** Metres from the player within which shoreline strips are assigned. */
+      rangeM: 58,
+      /** Seconds per idle lap cycle. */
+      periodS: 2.6,
+      /** Seconds per lap cycle while the water is draining. */
+      drainPeriodS: 1.15,
+      /** Idle strip width, metres. */
+      idleWidth: 1.25,
+      /** Strip width while draining, metres. */
+      drainWidth: 2.55,
+      /** How far the idle lap travels out from the tile, metres. */
+      idleWash: 0.22,
+      /** How far the drain surge washes out, metres. */
+      drainWash: 0.85,
+      /** Idle pulse depth (0 = still, 1 = full in/out). */
+      idleAmp: 0.28,
+      /** Pulse depth while the water is rising back. */
+      refillAmp: 0.42,
+      /** Pulse depth while the water is draining. */
+      drainAmp: 0.72,
+      idleAlpha: 0.62,
+      drainRingEveryS: 0.38,
+    },
     orbSplashSrc: 'assets/sounds/orb-splash.mp3',
     orbSplashVolume: 0.72,
     /** Looped wade sound while moving through the surface. */

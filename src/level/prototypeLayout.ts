@@ -15,6 +15,7 @@ import { placePrototypeKeyOrbs, PrototypeOrbLayout } from './keyOrb'
 import { placePrototypeWinBowl } from './winGate'
 import { setWaterLevel, setWaterStageTargets } from '../client/water'
 import { setLilypadLevel, setPrototypeLilypads } from '../client/lilypads'
+import { setLapLevel } from '../client/waterLap'
 import { clearCisterns, placeCisterns } from './cisterns'
 import { chestsEnabled } from './expedition'
 import { treasure } from './treasure'
@@ -110,6 +111,7 @@ export function clearPrototypeLayout(): void {
   ents = []
   pendingBowls = []
   clearCisterns()
+  setLapLevel([])
 }
 
 export function buildPrototypeLayout(seed = CONFIG.seed): {
@@ -158,6 +160,7 @@ export function buildPrototypeLayout(seed = CONFIG.seed): {
 
   // 7. Wall a few framed holes as cisterns. Their water does not follow the level drain.
   placeCisterns(plan.pools ?? [])
+  setLapLevel(plan.tiles)
 
   const lc = plan.metrics.layerCounts
   console.log(

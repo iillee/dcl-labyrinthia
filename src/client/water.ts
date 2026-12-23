@@ -381,6 +381,10 @@ export function setWaterDrainStage(stage: number): void {
   console.log('[Drain] stage ' + st + ': water from y ' + (baseY - drainFrom).toFixed(2) + ' to y ' + (baseY - drainTo).toFixed(2) + ' over ' + drainDur.toFixed(1) + ' s')
 }
 export function getWaterDrainStage(): number { return drainStage }
+/** True while the surface is easing to a new drain or refill height. */
+export function isWaterSurfaceMoving(): boolean { return drainActive }
+/** True while the surface is easing downward (orb seated). */
+export function isWaterDraining(): boolean { return drainActive && drainTo > drainFrom + 1e-4 }
 
 /** Ask for the drained (true = stage 1) or normal (false = stage 0) water. Safe to call every frame. */
 export function setWaterDrained(on: boolean): void { setWaterDrainStage(on ? 1 : 0) }
