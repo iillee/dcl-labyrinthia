@@ -317,39 +317,37 @@ export const CONFIG = {
     /** Billboard splashes while moving through the surface (local player only, as in Flagtag). */
     splashes: true,
     ripples: true,
-    /** Foam that laps against the orange traversal tiles at the waterline (src/client/waterLap.ts). */
+    /** Shoreline waves where water meets the orange traversal tiles (src/client/waterLap.ts). */
     lap: {
       enabled: true,
-      /** Pooled shoreline line tiles. Only the nearest edges to the player are shown. */
-      pool: 42,
-      /** Quarter-arc corner wraps. */
-      cornerPool: 16,
+      /** Pooled shoreline tiles (each carries waves wave planes). Only the nearest edges to the player are shown. */
+      pool: 60,
+      /** Quarter-arc corner wraps (each corner uses waves x 2 cross-faded atlas frames). */
+      cornerPool: 24,
       /** Shoreline water-ring pool (idle pulses and the drain cadence). */
       drainRings: 8,
+      /** Staggered waves per shoreline tile: one emerges at the wall while earlier ones travel out. */
+      waves: 2,
+      /** Seconds for one wave to travel from the wall out and dissolve (idle / draining). */
+      cycleS: 9.0,
+      drainCycleS: 4.0,
+      /** Distance of a new-born wave from the wall, metres. */
+      startDist: 0.2,
+      /** How far a wave travels outward, metres (idle / draining). */
+      travel: 3.2,
+      drainTravel: 3.65,
+      /** Wave band depth across the ribbon, metres (idle / draining). Sized so the thick organic
+       *  foam ribbons in water-lap.png (~0.19 m, make-water-lap.py BAND_M) render unclipped. */
+      band: 1.3,
+      drainBand: 1.55,
+      idleAlpha: 0.8,
+      drainAlpha: 0.95,
       /** Metres from the player within which shoreline pieces are assigned. */
-      rangeM: 72,
+      rangeM: 150,
+      /** Distance fade: full alpha inside fadeStart * rangeM, fading to 0 at rangeM. */
+      fadeStart: 0.75,
       /** Length of one staggered shoreline tile, metres. */
-      tileM: 6.5,
-      /** Seconds per idle lap cycle. */
-      periodS: 2.8,
-      /** Seconds per lap cycle while the water is draining. */
-      drainPeriodS: 1.05,
-      /** Idle strip width, metres. Thin line texture; width only reveals the peeling crests. */
-      idleWidth: 1.25,
-      /** Strip width while draining, metres. */
-      drainWidth: 1.95,
-      /** How far the idle outer crest eases out, metres. */
-      idleWash: 0.12,
-      /** How far the drain crest eases out, metres. */
-      drainWash: 0.38,
-      /** Idle pulse depth (0 = still, 1 = full in/out). */
-      idleAmp: 0.18,
-      /** Pulse depth while the water is rising back. */
-      refillAmp: 0.28,
-      /** Pulse depth while the water is draining. */
-      drainAmp: 0.42,
-      idleAlpha: 0.74,
-      drainAlpha: 0.9,
+      tileM: 23,
       idleRingEveryS: 2.1,
       drainRingEveryS: 0.62,
     },
@@ -681,7 +679,7 @@ export const CONFIG = {
       /** Release point this far in front of the player, metres, so the falling orb clears the head. */
       dropForward: 0.45,
       /** Gravity, m/s^2 (Flagtag flag / trap drops use 15). */
-      gravity: 15,
+      gravity: 22, // bowling-ball weight (Dec 22; was 15)
       /** Pickup / drop sounds: pickup = Cryocene assets/sounds/droplogs.mp3 (log knock, trimmed to 0.5 s); drop = Flagtag drop.mp3. */
       sounds: {
         enabled: true,
@@ -722,13 +720,13 @@ export const CONFIG = {
       /** Brief fumble self-stagger on burnout (s). */
       burnoutStaggerSec: 0.6,
       /** Ballistic throw horizontal speed (m/s): light charge -> full charge (~8 m -> ~38 m flat range). */
-      minSpeed: 10,
-      maxSpeed: 28,
+      minSpeed: 12,
+      maxSpeed: 37, // bowling-ball: faster, flatter launch keeps the range with heavier gravity
       /** Ballistic throw initial upward loft (m/s): light charge -> full charge. */
-      minUpSpeed: 4.5,
-      maxUpSpeed: 10.5,
+      minUpSpeed: 3.8,
+      maxUpSpeed: 9, // bowling-ball: lower, less floaty arc
       /** Ballistic gravity (m/s^2). */
-      gravity: 18,
+      gravity: 22, // bowling-ball weight (Dec 22; was 18)
       /** Safety cap on ballistic flight time (s) so a thrown orb can never hang forever. */
       maxFlightSec: 15,
       /** Charge sound copied untouched from Flagtag assets/sounds (Luke, Dec 17). Same playback as Flagtag
@@ -754,27 +752,27 @@ export const CONFIG = {
     roll: {
       enabled: true,
       /** Vertical restitution on landing bounce (0 = dead stop, 1 = elastic). */
-      bounceRestitution: 0.45,
+      bounceRestitution: 0.15, // bowling ball: dull thud, tiny hop (was 0.45)
       /** Horizontal velocity retention on each bounce impact (0..1). */
-      bounceHorizDamp: 0.85,
+      bounceHorizDamp: 0.92, // keep rolling momentum through the small hop (was 0.85)
       /** Minimum normal impact speed (m/s) to bounce; slower impacts transition straight into rolling. */
-      minBounceSpeed: 1.4,
+      minBounceSpeed: 2.2, // slower impacts go straight into rolling (was 1.4)
       /** Horizontal restitution when ricocheting off steep walls / piers / parapet curbs. */
-      wallRestitution: 0.6,
+      wallRestitution: 0.3, // heavy dull deflection off walls, keeps tangent momentum (was 0.6)
       /** Rolling deceleration on flat decks (m/s^2). */
-      flatFriction: 3.4,
+      flatFriction: 1.1, // long smooth roll with real momentum (was 3.4)
       /** Extra linear velocity damping while rolling (1/s). */
-      rollDrag: 0.25,
+      rollDrag: 0.08, // was 0.25
       /** Extra damping inside a concave bowl (1/s) so the orb settles smoothly into the center without orbiting endlessly. */
       bowlDamp: 2.2,
       /** Multiplier on gravity projected along slopes (ramps & bowls). */
-      slopeGravityMult: 1.0,
+      slopeGravityMult: 1.3, // heavy pull down ramps, heavy resistance uphill (was 1.0)
       /** Surface normal.y above this is treated as flat ground (not a slope). */
       flatNormalY: 0.985,
       /** Max vertical drop (m) followed continuously while rolling before detaching into an airborne fall off a ledge. */
       stepDownTol: 0.6,
       /** Speed (m/s) below which a rolling orb on flat ground or bowl center settles to sleep (zero per-frame raycasts). */
-      sleepSpeed: 0.15,
+      sleepSpeed: 0.12, // was 0.15
       /** Safety cap on total active physics simulation time (s). */
       maxSimSec: 25,
     },

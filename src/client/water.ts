@@ -14,6 +14,7 @@ import {
   TextureFilterMode, TextureWrapMode, GltfContainerLoadingState, LoadingState,
 } from '@dcl/sdk/ecs'
 import { Color3, Color4, Quaternion, Vector2, Vector3 } from '@dcl/sdk/math'
+import { isNeon, onThemeChange, NEON } from './themeState'
 import { isMobile } from '@dcl/sdk/platform'
 import { CONFIG } from '../config'
 import { WATER_SURFACE } from './waterLook'
@@ -65,11 +66,16 @@ function repeatTex(src: string) {
   })
 }
 
+/** Current water colour: the look's own colour, or #00E5FF while the neon theme is on. */
+function waterColor() {
+  return isNeon() ? NEON.water : W.color
+}
+
 function shade() {
-  const c = W.color
+  const c = waterColor()
   const hi = W.glossReflectivity
   return {
-    albedoColor: Color4.create(c.r, c.g, c.b, W.clear ? W.clearAlpha : c.a),
+    albedoColor: Color4.create(c.r, c.g, c.b, W.clear ? W.clearAlpha : W.color.a),
     metallic: W.metallic,
     roughness: W.gloss ? W.glossRoughness : W.roughness,
     specularIntensity: W.gloss ? W.glossSpecular : W.specular,
@@ -111,6 +117,7 @@ export function spawnStillWater(x: number, y: number, z: number, sizeX: number, 
   MeshRenderer.setBox(e)
   const look = CONFIG.water.pixelwarsSea ? seaSwellShade() : shade()
   Material.setPbrMaterial(e, look)
+  themedWater.push({ e, kind: 'still', gltf: false })
   scrollTexture(e)
   return e
 }
@@ -154,7 +161,27 @@ const SEA = {
 let seaRoot: Entity = 0 as Entity
 
 type SeaShade = Parameters<typeof Material.setPbrMaterial>[1]
-const seaPending: { e: Entity; shade: SeaShade; scroll: boolean }[] = []
+type WaterKind = 'swell' | 'rim' | 'haze' | 'wave' | 'flat' | 'still'
+const seaPending: { e: Entity; shade: SeaShade; scroll: boolean; kind: WaterKind }[] = []
+/** Every water surface that takes the theme colour (haze rings excluded), for the d20 theme swap. */
+const themedWater: { e: Entity; kind: WaterKind; gltf: boolean }[] = []
+function kindShade(kind: WaterKind): SeaShade {
+  if (kind === 'rim') return seaRimShade()
+  if (kind === 'haze') return seaHazeShade()
+  if (kind === 'swell' || (kind === 'still' && CONFIG.water.pixelwarsSea)) return seaSwellShade()
+  return shade()
+}
+onThemeChange(() => {
+  for (const it of seaPending) it.shade = kindShade(it.kind)
+  for (let i = themedWater.length - 1; i >= 0; i--) {
+    const it = themedWater[i]
+    if (!Transform.getOrNull(it.e)) { themedWater.splice(i, 1); continue }
+    if (seaPending.some(p => p.e === it.e)) continue   // painted with the current theme once loaded
+    const look = kindShade(it.kind)
+    if (it.gltf) GltfNodeModifiers.createOrReplace(it.e, { modifiers: [{ path: '', castShadows: false, material: { material: { $case: 'pbr', pbr: look } } }] })
+    else Material.setPbrMaterial(it.e, look)
+  }
+})
 let seaWatch = false
 
 /** Materials set before a GLB finishes loading may not stick (Pixelwars water.ts), so shade once it is in. */
@@ -172,7 +199,7 @@ function seaPump(): void {
   if (!seaPending.length) { engine.removeSystem(seaPump); seaWatch = false }
 }
 
-function seaMesh(src: string, shade: SeaShade, scroll: boolean, pos = Vector3.Zero(), scale = Vector3.One(), swell = false): Entity {
+function seaMesh(src: string, shade: SeaShade, scroll: boolean, pos = Vector3.Zero(), scale = Vector3.One(), swell = false, kind: WaterKind = 'haze'): Entity {
   const e = engine.addEntity()
   Transform.create(e, { parent: seaRoot, position: pos, scale })
   GltfContainer.create(e, { src, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
@@ -183,7 +210,8 @@ function seaMesh(src: string, shade: SeaShade, scroll: boolean, pos = Vector3.Ze
     const waves = true
     Animator.create(e, { states: [{ clip: 'wave', playing: waves, loop: true, speed: 1, weight: waves ? 1 : 0 }] })
   }
-  seaPending.push({ e, shade, scroll })
+  seaPending.push({ e, shade, scroll, kind })
+  themedWater.push({ e, kind, gltf: true })
   if (!seaWatch) { seaWatch = true; engine.addSystem(seaPump) }
   surfaceEnts.push(e)
   return e
@@ -191,13 +219,13 @@ function seaMesh(src: string, shade: SeaShade, scroll: boolean, pos = Vector3.Ze
 
 /** Pixelwars swellShade: glossy water blue, scrolling soft normal (bump UVs are baked in metres / 120). */
 function seaSwellShade(): SeaShade {
-  const c = W.color
+  const c = waterColor()
   return {
     albedoColor: Color4.create(c.r, c.g, c.b, 1),
     metallic: W.metallic,
     roughness: W.gloss ? W.glossRoughness : W.roughness,
     specularIntensity: W.gloss ? W.glossSpecular : W.specular,
-    reflectivityColor: W.gloss ? Color3.create(W.glossReflectivity.r, W.glossReflectivity.g, W.glossReflectivity.b) : Color3.create(c.r, c.g, c.b),
+    reflectivityColor: W.gloss && !isNeon() ? Color3.create(W.glossReflectivity.r, W.glossReflectivity.g, W.glossReflectivity.b) : Color3.create(c.r, c.g, c.b),
     transparencyMode: MaterialTransparencyMode.MTM_OPAQUE,
     castShadows: false,
     texture: repeatTex(W.albedoSrc),
@@ -207,7 +235,7 @@ function seaSwellShade(): SeaShade {
 
 /** Pixelwars addFlat: the rim mask multiplies the water colour, the glow mask adds the horizon colour. */
 function seaRimShade(): SeaShade {
-  const c = W.color
+  const c = waterColor()
   return {
     texture: Material.Texture.Common({ src: SEA.horizon }),
     albedoColor: Color4.create(c.r, c.g, c.b, 1),
@@ -248,21 +276,21 @@ function buildPixelwarsSea(): void {
   const swell = seaSwellShade()
   const desktop: Entity[] = []
   if (isMobile()) {
-    seaMesh((CONFIG.water.seaMotion === 'waves' ? SEA.lite : SEA.liteCalm), swell, true, Vector3.Zero(), Vector3.One(), true)
-    seaMesh(SEA.flatLite, seaRimShade(), false)
+    seaMesh((CONFIG.water.seaMotion === 'waves' ? SEA.lite : SEA.liteCalm), swell, true, Vector3.Zero(), Vector3.One(), true, 'swell')
+    seaMesh(SEA.flatLite, seaRimShade(), false, Vector3.Zero(), Vector3.One(), false, 'rim')
   } else {
-    desktop.push(seaMesh((CONFIG.water.seaMotion === 'waves' ? SEA.near : SEA.nearCalm), swell, true, Vector3.Zero(), Vector3.One(), true))
-    desktop.push(seaMesh((CONFIG.water.seaMotion === 'waves' ? SEA.mid : SEA.midCalm), swell, true, Vector3.Zero(), Vector3.One(), true))
-    desktop.push(seaMesh((CONFIG.water.seaMotion === 'waves' ? SEA.far : SEA.farCalm), swell, true, Vector3.Zero(), Vector3.One(), true))
-    desktop.push(seaMesh(SEA.flat, seaRimShade(), false))
+    desktop.push(seaMesh((CONFIG.water.seaMotion === 'waves' ? SEA.near : SEA.nearCalm), swell, true, Vector3.Zero(), Vector3.One(), true, 'swell'))
+    desktop.push(seaMesh((CONFIG.water.seaMotion === 'waves' ? SEA.mid : SEA.midCalm), swell, true, Vector3.Zero(), Vector3.One(), true, 'swell'))
+    desktop.push(seaMesh((CONFIG.water.seaMotion === 'waves' ? SEA.far : SEA.farCalm), swell, true, Vector3.Zero(), Vector3.One(), true, 'swell'))
+    desktop.push(seaMesh(SEA.flat, seaRimShade(), false, Vector3.Zero(), Vector3.One(), false, 'rim'))
     // Swap to the mobile pair if the client turns out to be mobile a moment later (as the old wave mesh did).
     let age = 0
     const tick = (dt: number): void => {
       age += dt
       if (isMobile()) {
         for (const d of desktop) { engine.removeEntity(d); const i = surfaceEnts.indexOf(d); if (i >= 0) surfaceEnts.splice(i, 1) }
-        seaMesh((CONFIG.water.seaMotion === 'waves' ? SEA.lite : SEA.liteCalm), swell, true, Vector3.Zero(), Vector3.One(), true)
-        seaMesh(SEA.flatLite, seaRimShade(), false)
+        seaMesh((CONFIG.water.seaMotion === 'waves' ? SEA.lite : SEA.liteCalm), swell, true, Vector3.Zero(), Vector3.One(), true, 'swell')
+        seaMesh(SEA.flatLite, seaRimShade(), false, Vector3.Zero(), Vector3.One(), false, 'rim')
         engine.removeSystem(tick)
       } else if (age > 5) engine.removeSystem(tick)
     }
@@ -303,7 +331,7 @@ export function setWaterLevel(y: number): void {
   if (!CONFIG.water.enabled) return
   havePrev = false
   wakeDistance = idleTime = spawnTimer = 0
-  for (const r of rings) { r.life = 0; Transform.getMutable(r.e).scale = Vector3.Zero() }
+  for (const r of rings) { r.life = 0; hideRing(r) }
   // New level / seed: cancel any drain and snap back to the normal height.
   const wasDrained = drainOffset !== 0 || drainTo !== 0 || drainActive
   drainOffset = 0; drainFrom = 0; drainTo = 0; drainT = 0; drainDur = 0; drainActive = false; drainWanted = false; drainStage = 0
@@ -474,6 +502,7 @@ function addWaveMesh(src: string, playClip: boolean): Entity {
     modifiers: [{ path: '', castShadows: false, material: { material: { $case: 'pbr', pbr: shade() } } }],
   })
   scrollTexture(e)
+  themedWater.push({ e, kind: 'wave', gltf: true })
   surfaceEnts.push(e)
   return e
 }
@@ -489,6 +518,7 @@ function addFlatPlane(): Entity {
   if (isCircle()) MeshRenderer.setCylinder(e, 0.5, 0.5)
   else MeshRenderer.setBox(e)
   Material.setPbrMaterial(e, shade())
+  themedWater.push({ e, kind: 'flat', gltf: false })
   surfaceEnts.push(e)
   return e
 }
@@ -601,22 +631,47 @@ function animateSplashes(): void {
 type Ring = { e: Entity; x: number; z: number; start: number; life: number
   radius: number; travel: number; strength: number; alpha: number }
 const rings: Ring[] = []
+// Ring capacity, and the tiny scale a pooled ring waits at (parked at HIDDEN, y = -200).
+const RING_POOL = 16
+const RING_IDLE_SCALE = Vector3.create(0.05, 0.05, 0.05)
 let wakeDistance = 0
 let idleTime = 0
 
 function ring(x: number, z: number, radius: number, travel: number, life: number, strength: number, delay = 0): void {
   if (!CONFIG.water.ripples || !CONFIG.water.enabled) return
   let r = rings.find(v => v.life === 0)
-  if (!r && rings.length < 16) {
-    const e = engine.addEntity()
-    Transform.create(e, { position:HIDDEN, rotation:Quaternion.fromEulerDegrees(90,0,0), scale:Vector3.Zero() })
-    MeshRenderer.setPlane(e)
-    r = { e,x,z,start:0,life:0,radius,travel,strength,alpha:-1 }
-    rings.push(r)
-  }
+  if (!r && rings.length < RING_POOL) r = makeRing()
   if (!r) r = rings.reduce((a,b) => a.start < b.start ? a : b)
-  Transform.getMutable(r.e).scale = Vector3.Zero()
+  hideRing(r)
   Object.assign(r, { x,z,start:clock+delay,life,radius,travel,strength,alpha:-1 })
+}
+
+// A pooled ring keeps the water-ring material from birth and never drops to scale 0, so Explorer has
+// already loaded and decoded the texture before the first lily pad landing (Luke, Dec 22: a white
+// box flashed on the first lily ripple). Idle rings sit at HIDDEN with alpha 0.
+function makeRing(): Ring {
+  const e = engine.addEntity()
+  Transform.create(e, { position:HIDDEN, rotation:Quaternion.fromEulerDegrees(90,0,0), scale:RING_IDLE_SCALE })
+  MeshRenderer.setPlane(e)
+  paintRing(e, 0)
+  const r: Ring = { e,x:0,z:0,start:0,life:0,radius:0,travel:0,strength:0,alpha:0 }
+  rings.push(r)
+  return r
+}
+
+function hideRing(r: Ring): void {
+  const t = Transform.getMutable(r.e)
+  t.position = HIDDEN
+  t.scale = RING_IDLE_SCALE
+  if (r.alpha !== 0) { r.alpha = 0; paintRing(r.e, 0) }
+}
+
+function paintRing(e: Entity, alpha: number): void {
+  Material.setPbrMaterial(e, {
+    texture: Material.Texture.Common({ src:'assets/images/water-ring.png', wrapMode:TextureWrapMode.TWM_CLAMP }),
+    albedoColor:Color4.create(.87,.98,1,alpha), metallic:0, roughness:1, specularIntensity:0,
+    transparencyMode:MaterialTransparencyMode.MTM_ALPHA_BLEND, castShadows:false,
+  })
 }
 
 export function landingRipples(x: number, z: number, radius: number, power: number): void {
@@ -631,7 +686,7 @@ function animateRings(): void {
     const t = Transform.getMutable(r.e)
     if (u >= 1) {
       r.life = 0
-      t.scale = Vector3.Zero()
+      hideRing(r)
       continue
     }
     const diameter = 2.1*(r.radius + r.travel*u*(1.6-.6*u))
@@ -640,11 +695,7 @@ function animateRings(): void {
     const alpha = Math.round(24*r.strength*(1-u*u)*Math.min(1,u*12))/24
     if (alpha === r.alpha) continue
     r.alpha = alpha
-    Material.setPbrMaterial(r.e, {
-      texture: Material.Texture.Common({ src:'assets/images/water-ring.png', wrapMode:TextureWrapMode.TWM_CLAMP }),
-      albedoColor:Color4.create(.87,.98,1,alpha), metallic:0, roughness:1, specularIntensity:0,
-      transparencyMode:MaterialTransparencyMode.MTM_ALPHA_BLEND, castShadows:false,
-    })
+    paintRing(r.e, alpha)
   }
 }
 
@@ -764,6 +815,8 @@ export function setupWater(): void {
   else if (isMobile()) addWaveMesh(liteSrc(), true)
   else watchMobile(addWaveMesh(fullSrc(), true))
   initPool()
+  // Preload the lily pad / wade ripple texture (water-ring.png) with the full ring pool.
+  if (CONFIG.water.ripples) while (rings.length < RING_POOL) makeRing()
   if (CONFIG.water.ambience) {
     // Pixelwars startOceanAmbience: camera-parented, global, looping, volume 0.2.
     const amb = engine.addEntity()

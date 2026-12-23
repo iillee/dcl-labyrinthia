@@ -15,6 +15,7 @@ import { Vector3, Quaternion, Color4 } from '@dcl/sdk/math'
 import { CONFIG } from '../config'
 import { Placed, TILE_SCALE, CELL, ROT_OFFSET, MAZE_ORIGIN, BASE_Y, baseSpawnTile } from './generator'
 import { TILES, TILESET } from './tiles'
+import { isNeon, onThemeChange, NEON } from '../client/themeState'
 
 let spawned: Entity[] = []
 let spawnTileEntity: Entity | null = null
@@ -27,7 +28,7 @@ const STAGGER = 0.03
 
 const TILE_MASK = ColliderLayer.CL_PHYSICS | ColliderLayer.CL_POINTER
 /** fallback: base model for a variant tile, used if the variant GLB is missing (it also carries the tile's collider). */
-type TileLoad = { ent: Entity; src: string; wait: number; tries: number; wrote: boolean; full: number; fallback?: string; seals?: number; age?: number }
+type TileLoad = { ent: Entity; src: string; wait: number; tries: number; wrote: boolean; full: number; fallback?: string; seals?: number; age?: number; tier?: number; themePainted?: boolean }
 const tileLoads: TileLoad[] = []
 let pumping = false
 let retryGap = 0
@@ -140,10 +141,10 @@ const matCache = new Map<string, PBMaterial>()
 /** Per-tile baked masonry (CONFIG.masonry) x tint for a tier (CONFIG.tierColors[tier] ?? CONFIG.tileColor). */
 export function tileMaterial(tier: number, model: string): PBMaterial {
   const tile = model.split('/').pop()!.replace(/\.glb$/, '')
-  const key = tier + '|' + tile
+  const key = tier + '|' + tile + (isNeon() ? '|neon' : '')
   let m = matCache.get(key)
   if (!m) {
-    const [r, g, b] = rgb((CONFIG.tierColors[tier] as TileColor | undefined) ?? CONFIG.tileColor)
+    const [r, g, b] = isNeon() ? NEON.blocks : rgb((CONFIG.tierColors[tier] as TileColor | undefined) ?? CONFIG.tileColor)
     // Each tile GLB has its own non-overlapping UV atlas, so the texture is CLAMPed (not repeated); trilinear = mipmapped.
     const tex = (CONFIG.masonry === 'painted' || CONFIG.masonry === 'accent' || CONFIG.masonry === 'hybrid') && CONFIG.tileSet === 'tiles32'
       ? (CONFIG.masonry === 'hybrid'
@@ -189,7 +190,8 @@ function spawnTile(p: Placed, full: boolean): Entity {
   const baseSrc = modeledSrc(p.model ?? TILES[p.type].model, p.y)
   const src = variant ? `assets/models/tiles32_variants/tile32-${p.type}-${variant}.glb` : baseSrc
   GltfContainer.create(e, { src, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
-  tileLoads.push({ ent: e, src, wait: 0, tries: 0, wrote: false, full: fullScale, fallback: variant ? baseSrc : undefined })
+  tileLoads.push({ ent: e, src, wait: 0, tries: 0, wrote: false, full: fullScale, fallback: variant ? baseSrc : undefined, tier: p.tier ?? 0 })
+  tileTiers.set(e, p.tier ?? 0)
   if (!pumping) { pumping = true; engine.addSystem(pumpColliders, 1, 'tile-colliders') }
   if (!full) {
     Tween.create(e, {
@@ -213,6 +215,7 @@ function spawnTile(p: Placed, full: boolean): Entity {
     // plain tint only: a default box UV would stretch the texture over the whole column
     Material.setPbrMaterial(ext, { albedoColor: (mat.material as any).pbr.albedoColor, roughness: 1, metallic: 0, specularIntensity: 0 })
     spawned.push(ext)
+    pierBoxes.push({ e: ext, tier: p.tier ?? 0, src })
   }
   return e
 }
@@ -291,6 +294,53 @@ function pumpColliders(dt: number): void {
   for (const i of keep) tileLoads.push(i)
   if (!tileLoads.length) { engine.removeSystem('tile-colliders'); pumping = false }
 }
+
+// ─── d20 theme swap (Luke, Dec 23) ────────────────────────────────────────────
+// Level blocks are recoloured in place: the body material override (GltfNodeModifiers) is rewritten with the theme tint,
+// so nothing reloads. Tiles still loading get the theme once their GLB reports FINISHED (theme pump), because a
+// material written before the mesh is in may not stick.
+const pierBoxes: { e: Entity; tier: number; src: string }[] = []
+const tileTiers = new Map<Entity, number>()
+let themePumpOn = false
+function paintTile(item: TileLoad): void {
+  if (CONFIG.tileSet !== 'tiles32' || !GltfContainer.getOrNull(item.ent)) return
+  GltfNodeModifiers.createOrReplace(item.ent, { modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(item.tier ?? 0, item.src) }] })
+}
+function themePump(): void {
+  let waiting = false
+  for (const item of tileLoads) {
+    if (item.themePainted || !GltfContainer.getOrNull(item.ent)) continue
+    if (GltfContainerLoadingState.getOrNull(item.ent)?.currentState === LoadingState.FINISHED) {
+      paintTile(item)
+      item.themePainted = true
+    } else waiting = true
+  }
+  if (!waiting) { engine.removeSystem('tile-theme'); themePumpOn = false }
+}
+onThemeChange(() => {
+  let waiting = false
+  for (const item of tileLoads) {
+    if (!GltfContainer.getOrNull(item.ent)) continue
+    if (GltfContainerLoadingState.getOrNull(item.ent)?.currentState === LoadingState.FINISHED) { paintTile(item); item.themePainted = true }
+    else { item.themePainted = false; waiting = true }
+  }
+  const live = new Set<Entity>(spawned)
+  for (const e of retiring) live.add(e)
+  for (const e of teardownQueue) live.add(e)
+  for (let i = pierBoxes.length - 1; i >= 0; i--) {
+    const b = pierBoxes[i]
+    if (!Transform.getOrNull(b.e)) { pierBoxes.splice(i, 1); continue }
+    const mat = tileMaterial(b.tier, b.src)
+    Material.setPbrMaterial(b.e, { albedoColor: (mat.material as any).pbr.albedoColor, roughness: 1, metallic: 0, specularIntensity: 0 })
+  }
+  for (const e of live) {
+    if (!GltfContainer.getOrNull(e) || tileLoads.some(t => t.ent === e)) continue
+    const src = GltfContainer.get(e).src
+    GltfNodeModifiers.createOrReplace(e, { modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(tileTiers.get(e) ?? 0, src) }] })
+  }
+  if (waiting && !themePumpOn) { themePumpOn = true; engine.addSystem(themePump, 1, 'tile-theme') }
+})
+
 
 // Reveal cascade + chunked teardown.
 engine.addSystem((dt: number) => {

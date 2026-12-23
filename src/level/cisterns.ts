@@ -22,6 +22,8 @@ import { TILE_SCALE } from './generator'
 import { tileMaterial } from './render'
 import { CisternPick } from './cisternPick'
 import { spawnStillWater, SWIM_DEPTH, setPoolSurfaces } from '../client/water'
+import { cisternWallBox, setLapBarriers } from '../client/waterLapPlan'
+import { onThemeChange } from '../client/themeState'
 
 const MASK = ColliderLayer.CL_PHYSICS | ColliderLayer.CL_POINTER
 
@@ -29,6 +31,7 @@ export type { CisternPick }
 
 let ents: Entity[] = []
 let pending: Entity[] = []
+let walls: Entity[] = []
 let pumpOn = false
 
 function pumpWalls(): void {
@@ -61,6 +64,7 @@ function spawnWall(w: CisternPick['walls'][number]): void {
   GltfContainer.create(e, { src: CONFIG.cisterns.src, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
   GltfNodeModifiers.create(e, { modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, CONFIG.cisterns.src) }] })
   ents.push(e)
+  walls.push(e)
   pending.push(e)
   if (!pumpOn) {
     pumpOn = true
@@ -83,10 +87,21 @@ function spawnPool(pick: CisternPick): void {
   }
 }
 
+// d20 theme swap: repaint loaded cistern walls; walls still loading are repainted by pumpWalls (tileMaterial reads the theme).
+onThemeChange(() => {
+  walls = walls.filter(e => Transform.getOrNull(e))
+  for (const e of walls) {
+    if (pending.includes(e) || !GltfContainer.getOrNull(e)) continue
+    GltfNodeModifiers.createOrReplace(e, { modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, CONFIG.cisterns.src) }] })
+  }
+})
+
 export function clearCisterns(): void {
+  setLapBarriers([])
   for (const e of ents) if (Transform.getOrNull(e)) engine.removeEntity(e)
   setPoolSurfaces([])
   ents = []
+  walls = []
   pending = []
   if (pumpOn) {
     engine.removeSystem('cistern-wall-colliders')
@@ -98,6 +113,8 @@ export function clearCisterns(): void {
 export function placeCisterns(picks: CisternPick[]): void {
   clearCisterns()
   setPoolSurfaces(picks.flatMap(c => c.pools.map(p => ({ ...p, y: c.walkTopY - CONFIG.cisterns.waterDrop }))))
+  // Arch-infill walls seal cisterns off from the open sea: shoreline ripples skip enclosed water.
+  setLapBarriers(picks.flatMap(c => c.walls.map(w => cisternWallBox(w, TILE_SCALE))))
   for (const pick of picks) {
     for (const w of pick.walls) spawnWall(w)
     spawnPool(pick)

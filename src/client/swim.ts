@@ -12,8 +12,8 @@
  * - Climb out at a deck edge: pressing jump while swimming within EDGE_REACH of a deck side (4 short horizontal rays just
  *   above the surface) gives an upward + toward-the-deck impulse, helped by a raised jump height while swimming.
  * Swim emote: CONFIG.swimEmote (src/config.ts).
- * - Moving in the water: breaststroke loop on the upper body (src), so it keeps playing while moving.
- * - Standing still in the water: full-body tread-water loop (idleSrc), which only plays while standing still.
+ * - In the water, moving or standing still: breaststroke loop on the upper body (src); stopped when leaving the water.
+ *   (The full-body tread-water idle, idleSrc, is no longer used: Luke, Dec 22.)
  * - Bob: while swimming the swim floor rises and falls a little (bobAmplitude / bobPeriodS), so the swimmer bobs with it.
  * Tuning lives here, not in config.ts.
  */
@@ -162,8 +162,7 @@ function placeProbes(p: { x: number; z: number }, waterY: number, active: boolea
 // A full-body scene emote is cut as soon as the player walks or jumps (DCL docs: Avatar Animations), and swimming is constant
 // movement. With upperBodyOnly the breaststroke uses AvatarMask.AM_UPPER_BODY, which keeps playing while moving; the legs keep
 // the normal locomotion animation (hidden under the water at shoulder depth).
-// While standing still in the water the full-body tread-water loop (idleSrc) plays instead; it switches back to the
-// breaststroke as soon as the player moves.
+// Standing still in the water keeps the same breaststroke loop (Luke, Dec 22); the tread-water idle is not used.
 type EmoteMode = 'none' | 'stroke' | 'idle'
 let emoteMode: EmoteMode = 'none'
 let dashWasRecovering = false
@@ -208,7 +207,9 @@ function updateIdleChoice(dt: number, swimming: boolean): void {
 function setSwimEmote(swimming: boolean): void {
   const E = CONFIG.swimEmote
   if (!E.enabled) return
-  const want: EmoteMode = !swimming ? 'none' : wantIdle ? 'idle' : 'stroke'
+  // Luke, Dec 22: keep the breaststroke loop playing while standing still in the water too (no switch to the
+  // full-body tread idle, which read as the swim animation stopping). Moving or still, the stroke keeps looping.
+  const want: EmoteMode = !swimming ? 'none' : 'stroke'
   const dashEnded = swimming && dashWasRecovering && !dashState.recovering
   dashWasRecovering = dashState.recovering
   // Carrying the key orb (pickup / hold emote): the carry emote wins over the swim stroke / tread (Luke, Dec 17).

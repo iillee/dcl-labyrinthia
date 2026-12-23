@@ -43,7 +43,7 @@ import { swimState } from '../client/swim'
 import { pickLayer1Spawn } from './spawn'
 import { layerWaterLevel, drainStageWaters } from './waterLevel'
 import { startFall, stepFall, FallState } from '../systems/gravity'
-import { buildSolidMeshes, sphereContact, bowlContact, meshTopAt, BowlShape, SolidMesh } from './orbSolids'
+import { buildSolidMeshes, sphereContact, bowlContact, meshTopAt, meshFloorBelow, BowlShape, SolidMesh } from './orbSolids'
 import { waterAt, getWaterLevel, setWaterDrained, setWaterDrainStage, getWaterDrainStage, orbWaterSplash } from '../client/water'
 
 export type KeyCfg = typeof CONFIG.key
@@ -62,9 +62,18 @@ export interface KeySpot {
 
 const HALF = CELL / 2
 const DECK_TOP = 0.25 * TILE_SCALE
-/** The visible deck ('body') top is below the collider / outline top (DECK_TOP): tiles32_tall body 0.192 vs collider 0.25 native.
- *  Rest the orb on the visible surface so it does not look like it floats (Luke, Dec 17). */
-const VISIBLE_TOP = 0.192 * TILE_SCALE
+/** The visible deck ('body') top relative to the collider / outline top (DECK_TOP).
+ *  Was 0.192 native for the older tiles32_tall body (Luke, Dec 17: rest on the visible surface so it does not float). The
+ *  tiles rendered now (tiles32_shortcol, masonry 'plain') and the bowl tiles (magenta / yellow / green / flat / white) have
+ *  their body top at 0.25 native = the collider top, so 0.192 sank the orb ~0.116 m into the floor (Luke, Dec 22: "balls sit
+ *  a little low"). Keep this equal to the rendered body top. */
+const VISIBLE_TOP = 0.25 * TILE_SCALE
+/** Radius of the visible orb including its black outline shell (outline width in metres), so the outline also rests on the
+ *  surface instead of sinking into it. */
+function orbOuterRadius(): number {
+  const o = CONFIG.key.outline
+  return CONFIG.key.diameter / 2 + (o.enabled ? o.width : 0)
+}
 const centreOf = (p: Placed) => ({
   x: (p.x + 0.5) * CELL + MAZE_ORIGIN + (p.lat ? HALF : 0),
   z: (p.z + 0.5) * CELL + MAZE_ORIGIN + (p.lat ? HALF : 0),
@@ -92,8 +101,10 @@ function pinkBoxes(tiles: Placed[], seed: number): Array<{ x: number; z: number;
 }
 
 // --- Pink-zone bowls (Luke, Dec 17: "the ball sink to the bottom of this tile") ---------------------------
-// The pink-zone tile (assets/models/pinkzone/pinkzone-tile.glb) is a closed bowl: collider flat at 0.25 native from radius 6
-// to the edge (11 native), bowl down to -0.50 at the centre (measured from the GLB). Placed centred on the void, origin at the
+// The pink-zone tile (assets/models/pinkzone/pinkzone-tile-*.glb) is a closed bowl: collider flat at 0.25 native from radius 6
+// to the edge (11 native). The visible 'bowl' mesh sits ~0.05 native (0.10 m) BELOW the invisible tile_collider inside the
+// hollow (visible -0.55 vs collider -0.50 at the centre), so the orb rests on the visible bowl surface (Luke, Dec 23:
+// "it doesnt complely touch down"). Placed centred on the void, origin at the
 // deck origin, scale TILE_SCALE * pinkTileScale (voidMarkers.ts). The drop ray accepts the bowl floor only over these tiles.
 type PinkBowl = { x: number; z: number; top: number }
 let pinkBowls: PinkBowl[] = []
@@ -105,8 +116,11 @@ let yellowBowl: PinkBowl | null = null
 /** The Layer 3 green bowl while Layer 3 is active (null = inactive: that pink zone is a flat tile). */
 let greenBowl: PinkBowl | null = null
 
-/** Collider height relative to the tile top (native), by radius from the centre (native, 0..6 step 0.5). */
-const BOWL_PROFILE = [-0.75, -0.74, -0.73, -0.7, -0.67, -0.621, -0.569, -0.5, -0.426, -0.334, -0.238, -0.12, 0.0]
+/** Visible bowl ('bowl' mesh) surface height relative to the tile top (native), by radius from the centre (native, 0..6 step
+ *  0.5), ray-measured from pinkzone-tile-magenta/yellow/green/white.glb (all identical). The old values followed the invisible
+ *  tile_collider ([-0.75, -0.74, -0.73, -0.7, -0.67, -0.621, -0.569, -0.5, -0.426, -0.334, -0.238, -0.12, 0.0]), which is
+ *  ~0.05 native above the visible bowl floor, so the orb floated ~0.10 m over it. */
+const BOWL_PROFILE = [-0.8, -0.7898, -0.7795, -0.7507, -0.7199, -0.6719, -0.6201, -0.5516, -0.4782, -0.3875, -0.2912, -0.1537, -0.0057]
 const BOWL_HALF_NATIVE = 11
 function pinkScale(): number { return TILE_SCALE * CONFIG.voids.pinkTileScale }
 
@@ -181,7 +195,7 @@ export function pickKeySpot(tiles: Placed[], seed: number, cfg: KeyCfg = CONFIG.
   const k = Math.floor(rand() * cands.length)
   const { p, i } = cands[k]
   const c = centreOf(p), deck = p.y + DECK_TOP
-  return { tile: p, index: i, x: c.x, y: deck - (DECK_TOP - VISIBLE_TOP) + cfg.diameter / 2 + cfg.hover, z: c.z, deck, water: waterY, candidates: cands.length }
+  return { tile: p, index: i, x: c.x, y: deck - (DECK_TOP - VISIBLE_TOP) + orbOuterRadius() + cfg.hover, z: c.z, deck, water: waterY, candidates: cands.length }
 }
 
 // --- Scene -----------------------------------------------------------
@@ -201,6 +215,10 @@ interface OrbUnit {
   homeSpot: KeySpot | null
   restPos: { x: number; y: number; z: number } | null
   lastValidSpot: KeySpot | null
+  /** Last position where this orb was above a solid level tile / bowl above the water (respawn point after falling in water). */
+  lastAbove: AboveTile | null
+  /** The lastAbove recorded before lastAbove (used to step the respawn back from a ledge edge). */
+  prevAbove: AboveTile | null
   /** Resting in its own bowl (beacon hidden). */
   seated: boolean
   color: () => number[]
@@ -214,7 +232,7 @@ function makeUnit(id: OrbId): OrbUnit {
   const l3 = () => CONFIG.key.layer3
   return {
     id, orb: null, outlineEnt: null, beaconRoot: null, beaconInner: null, beaconOuter: null, clock: 0, beaconShown: false, beaconH: 1,
-    spot: null, homeSpot: null, restPos: null, lastValidSpot: null, seated: false,
+    spot: null, homeSpot: null, restPos: null, lastValidSpot: null, lastAbove: null, prevAbove: null, seated: false,
     color: id === 'green' ? () => l3().color : id === 'yellow' ? () => l2().color : id === 'blue' ? () => l2().color : () => CONFIG.key.color,
     beaconColor: id === 'green' ? () => l3().beaconColor : id === 'yellow' ? () => l2().beaconColor : id === 'blue' ? () => l2().beaconColor : () => CONFIG.key.beacon.color,
   }
@@ -295,6 +313,14 @@ function keySystem(dt: number): void {
   if (picking) pickupStep(dt)
   if (dropping) dropStep(dt)
   if (throwing) throwStep(dt)
+  // Track the last position above a solid level tile (respawn point if the orb ends up in the water).
+  if ((held || picking) && U.orb !== null) {
+    const pl = Transform.getOrNull(engine.PlayerEntity)
+    if (pl) noteAboveTile(U, pl.position.x, pl.position.z, pl.position.y + 0.6)
+  } else if (throwing && thrown !== null && !waterHolds.some(h => h.unit === U)) {
+    if (thrown.mode === 'rolling') noteAboveTile(U, thrown.x, thrown.z, thrown.y + 0.3)
+    else noteAboveTile(U, thrown.x, thrown.z, thrown.y + 1.0)
+  }
   const busy = held || picking || dropping || throwing
   if (busy && U.beaconShown && U.beaconRoot !== null) {
     const pl = Transform.getOrNull(engine.PlayerEntity)
@@ -834,6 +860,56 @@ function cancelWaterSplashHolds(): void {
   waterHolds = []
 }
 
+type AboveTile = { x: number; z: number; deck: number }
+/** Inset from the last above-tile position back along the path, metres, so a respawned orb does not sit on the ledge edge. */
+const RESPAWN_INSET_M = 0.6
+
+/** Solid level surface (tile collider mesh, bowl or court floor) under (x, z) at or below maxY and above the water, or null. */
+function levelDeckBelow(x: number, z: number, maxY: number): number | null {
+  let best: number | null = null
+  for (const m of solidMeshes) {
+    const h = meshFloorBelow(m, x, z, maxY)
+    if (h !== null && (best === null || h.y > best)) best = h.y
+  }
+  for (const b of orbBowlShapes()) {
+    if (Math.abs(x - b.x) > b.half || Math.abs(z - b.z) > b.half) continue
+    const s = bowlSurfaceY(b, x, z)
+    if (s <= maxY && (best === null || s > best)) best = s
+  }
+  if (best === null || best <= waterAt(x, z) + 0.05) return null
+  return best
+}
+
+/** Remember (x, z) for unit u if there is a solid level surface above the water under it. */
+function noteAboveTile(u: OrbUnit, x: number, z: number, maxY: number): void {
+  const deck = levelDeckBelow(x, z, maxY)
+  if (deck === null) return
+  const last = u.lastAbove
+  if (last !== null && Math.hypot(last.x - x, last.z - z) < 0.05 && Math.abs(last.deck - deck) < 0.05) return
+  if (last !== null && Math.hypot(last.x - x, last.z - z) >= 0.3) u.prevAbove = last
+  u.lastAbove = { x, z, deck }
+}
+
+/** Respawn spot after falling in water: the last position above a level tile, stepped back from the edge; null if none. */
+function waterRespawnSpot(u: OrbUnit): KeySpot | null {
+  const last = u.lastAbove
+  if (last === null || u.spot === null) return null
+  let x = last.x, z = last.z
+  const prev = u.prevAbove
+  if (prev !== null) {
+    const d = Math.hypot(prev.x - x, prev.z - z)
+    if (d > 1e-3) {
+      const k = Math.min(RESPAWN_INSET_M, d) / d
+      const bx = x + (prev.x - x) * k, bz = z + (prev.z - z) * k
+      if (levelDeckBelow(bx, bz, Math.max(last.deck, prev.deck) + 0.5) !== null) { x = bx; z = bz }
+    }
+  }
+  const deck = levelDeckBelow(x, z, last.deck + 0.5) ?? last.deck
+  if (deck <= getWaterLevel() + 0.05) return null
+  const y = deck - (DECK_TOP - VISIBLE_TOP) + orbOuterRadius() + CONFIG.key.hover
+  return { ...u.spot, x, y, z, deck, restY: y } as KeySpot
+}
+
 let fall: FallState | null = null
 /** Where the orb goes if the drop lands in water / off the walkways: its last valid resting spot. */
 let lastValidSpot: KeySpot | null = null
@@ -912,7 +988,7 @@ function probeGround(x: number, y: number, z: number, feet: number): void {
           fallToWater = false
           console.log('[Key] ground probe: floor found under a drop tile data called water')
         }
-        const rest = bestY - (DECK_TOP - VISIBLE_TOP) + (CONFIG.key.diameter / 2 + CONFIG.key.hover) / ny
+        const rest = bestY - (DECK_TOP - VISIBLE_TOP) + (orbOuterRadius() + CONFIG.key.hover) / ny
         dropDeck = bestY
         dropRestY = rest
         fall.targetY = rest
@@ -973,7 +1049,7 @@ function startDrop(silent = false, fromGlide = false, atFeet = false): void {
   if (bowl !== null && bowlY !== null && bowlY > waterAt(dropFrom.x, dropFrom.z) && (highDrop ? bowlY < dropFrom.y : Math.abs(bowlY - feet) <= pk.dropDeckReach + 0.75 * pinkScale() + 0.4)) {
     fallToWater = false
     dropDeck = bowlY
-    dropRestY = bowlY - (DECK_TOP - VISIBLE_TOP) + cfg.diameter / 2 + cfg.hover
+    dropRestY = bowlY - (DECK_TOP - VISIBLE_TOP) + orbOuterRadius() + cfg.hover
     dropTo = { x: dropFrom.x, y: dropRestY, z: dropFrom.z }
     fall = startFall(dropFrom.x, dropFrom.y, dropFrom.z, dropRestY)
     probeGround(dropFrom.x, dropFrom.y, dropFrom.z, feet)
@@ -987,7 +1063,7 @@ function startDrop(silent = false, fromGlide = false, atFeet = false): void {
     probeGround(dropFrom.x, dropFrom.y, dropFrom.z, feet)
   } else if (!fallToWater && deck !== null) {
     dropDeck = deck
-    dropRestY = deck - (DECK_TOP - VISIBLE_TOP) + (cfg.diameter / 2 + cfg.hover) / slopeCos
+    dropRestY = deck - (DECK_TOP - VISIBLE_TOP) + (orbOuterRadius() + cfg.hover) / slopeCos
     dropTo = { x: dropFrom.x, y: dropRestY, z: dropFrom.z }
     fall = startFall(dropFrom.x, dropFrom.y, dropFrom.z, dropRestY)
     probeGround(dropFrom.x, dropFrom.y, dropFrom.z, feet)
@@ -1032,12 +1108,12 @@ function startDrop(silent = false, fromGlide = false, atFeet = false): void {
     let restY: number | null = null
     let restDeck = 0
     if (fBowl !== null && fBowlY !== null && fBowlY > waterAt(fx, fz) && Math.abs(fBowlY - feet) <= pk.dropDeckReach + 0.75 * pinkScale() + 0.4) {
-      restY = fBowlY - (DECK_TOP - VISIBLE_TOP) + cfg.diameter / 2 + cfg.hover
+      restY = fBowlY - (DECK_TOP - VISIBLE_TOP) + orbOuterRadius() + cfg.hover
       restDeck = fBowlY
     } else if (fDeck !== null && fDeck > waterAt(fx, fz) && Math.abs(fDeck - feet) <= pk.dropDeckReach) {
       const fSlope = fTile !== null && fTile.type === 'ramp' && !fTile.kind && fDeck > fTile.y + DECK_TOP + 1e-3 && fDeck < fTile.y + DECK_TOP + STEP - 1e-3
         ? (CELL * 28 / 32) / Math.hypot(CELL * 28 / 32, STEP) : 1
-      restY = fDeck - (DECK_TOP - VISIBLE_TOP) + (cfg.diameter / 2 + cfg.hover) / fSlope
+      restY = fDeck - (DECK_TOP - VISIBLE_TOP) + (orbOuterRadius() + cfg.hover) / fSlope
       restDeck = fDeck
     }
     if (restY !== null) {
@@ -1072,7 +1148,8 @@ function startDrop(silent = false, fromGlide = false, atFeet = false): void {
       U.restPos = { x: fx, y: restY, z: fz }
       placeAtSpot({ ...U.spot, x: fx, y: restY, z: fz, deck: restDeck, restY } as KeySpot)
       if (!silent) playKeySound('drop')
-      if (!pk.beaconWhileHeld) hideBeacon()
+      // placeAtSpot already shows the beacon unless the orb is seated in a bowl; hiding it here left an orb taken out of a
+      // bowl and tap-dropped outside without its beacon (Luke, Dec 22).
       stopKeyEmote('drop: end hold loop')
       setLock(false)
       console.log('[Key] tap drop: placed at the feet (' + fx.toFixed(2) + ', ' + restY.toFixed(2) + ', ' + fz.toFixed(2) + ')' + (U.seated ? ' [SEATED IN BOWL]' : ''))
@@ -1124,7 +1201,7 @@ function placeAtSpot(s: KeySpot): void {
   U.spot = { ...s }
   const t = Transform.getMutable(U.orb)
   t.parent = engine.RootEntity
-  t.position = { x: s.x, y: (s as KeySpot & { restY?: number }).restY ?? (s.deck - (DECK_TOP - VISIBLE_TOP) + cfg.diameter / 2 + cfg.hover), z: s.z }
+  t.position = { x: s.x, y: (s as KeySpot & { restY?: number }).restY ?? (s.deck - (DECK_TOP - VISIBLE_TOP) + orbOuterRadius() + cfg.hover), z: s.z }
   setSolid(true)
   if (cfg.beacon.enabled && U.beaconRoot !== null) {
     U.beaconH = Math.max(1, b0Top(cfg) - s.deck - cfg.beacon.baseY)
@@ -1148,7 +1225,7 @@ function finishDrop(): void {
   dropping = false
   if (fallToWater) {
     // Flagtag: an item that ends up in the water respawns. Here it goes back to its last valid deck spot.
-    let back = U.lastValidSpot ?? U.spot
+    let back = waterRespawnSpot(U) ?? U.lastValidSpot ?? U.spot
     // The last valid spot may be a lower deck that the rising water has covered since: use the spawn spot instead.
     if (back.deck <= getWaterLevel() + 0.05 && U.homeSpot !== null) back = U.homeSpot
     fall = null
@@ -1195,6 +1272,10 @@ let throwFloor: ThrowFloorHit | null = null
 let throwId = 0
 let throwDownProbe: Entity | null = null
 let throwFwdProbe: Entity | null = null
+/** Wall hit recorded by the async forward probe, applied by applyThrowFwdWall() in throwStep. */
+let throwFwdWall: { id: number; x: number; z: number; hx: number; hz: number; nx: number; nz: number } | null = null
+/** throwFloor came from the synchronous tile-mesh lookup (not the raycast fallback). */
+let throwFloorFromMesh = false
 
 /** Current throw charge fraction 0..1 (0 if not charging). */
 export function getKeyChargeFraction(): number {
@@ -1316,7 +1397,7 @@ function applyRollSpin(dx: number, dz: number): void {
   if (U.orb === null) return
   const dist = Math.hypot(dx, dz)
   if (dist < 1e-5) return
-  const r = Math.max(0.05, CONFIG.key.diameter / 2)
+  const r = Math.max(0.05, orbOuterRadius())
   // Axis = normalize(cross((0,1,0), (dx, 0, dz))) = (dz/dist, 0, -dx/dist).
   const ax = dz / dist
   const az = -dx / dist
@@ -1430,7 +1511,7 @@ function probeThrowDown(id: number, x: number, y: number, z: number, playerFeetY
   Transform.getMutable(throwDownProbe).position = { x, y: y + 0.5, z }
   try {
     raycastSystem.registerGlobalDirectionRaycast(
-      { entity: throwDownProbe, opts: { direction: Vector3.Down(), maxDistance: 330, queryType: RaycastQueryType.RQT_QUERY_ALL, collisionMask: ColliderLayer.CL_PHYSICS } },
+      { entity: throwDownProbe, opts: { direction: Vector3.Down(), maxDistance: Math.max(4, y + 0.5 - (waterAt(x, z) - 3)), queryType: RaycastQueryType.RQT_QUERY_ALL, collisionMask: ColliderLayer.CL_PHYSICS } },
       (res) => {
         if (id !== throwId || !throwing || thrown === null) return
         let bestY: number | null = null
@@ -1452,6 +1533,7 @@ function probeThrowDown(id: number, x: number, y: number, z: number, playerFeetY
           }
         }
         throwFloor = bestY !== null ? { x, y: bestY, z, nx: bnx, ny: bny, nz: bnz } : null
+        throwFloorFromMesh = false
       }
     )
   } catch (err) { console.log('[Key] throw down probe failed:', err) }
@@ -1478,38 +1560,68 @@ function probeThrowForward(id: number, t: ThrowState): void {
         const h = res.hits[0]
         if (!h.position) return
         const ny = h.normalHit ? h.normalHit.y : 0
-        const rc = CONFIG.key.roll
-        if (ny < 0.55) {
-          // Steep wall / pier / parapet curb hit: ricochet horizontally across the wall normal.
-          const nxRaw = h.normalHit ? h.normalHit.x : -dir.x
-          const nzRaw = h.normalHit ? h.normalHit.z : -dir.z
-          const nl = Math.hypot(nxRaw, nzRaw) || 1
-          const nx = nxRaw / nl, nz = nzRaw / nl
-          const vDotN = thrown.vx * nx + thrown.vz * nz
-          if (vDotN < 0) {
-            if (rc.enabled) {
-              thrown.vx = (thrown.vx - 2 * vDotN * nx) * rc.wallRestitution
-              thrown.vz = (thrown.vz - 2 * vDotN * nz) * rc.wallRestitution
-            } else {
-              thrown.vx = 0; thrown.vz = 0; thrown.vy = Math.min(thrown.vy, 0)
-            }
-          }
-          thrown.x = h.position.x + nx * (r + 0.06)
-          thrown.z = h.position.z + nz * (r + 0.06)
-          thrown.sleepFor = 0
-          Transform.getMutable(U.orb!).position = { x: thrown.x, y: thrown.y, z: thrown.z }
-        }
+        if (ny >= 0.55) return
+        // Steep wall / pier / parapet curb hit. Only record it here: this callback runs a frame (or more) late, so writing
+        // the orb Transform from here teleported the orb back to a stale spot. throwStep applies it (applyThrowFwdWall).
+        const nxRaw = h.normalHit ? h.normalHit.x : -dir.x
+        const nzRaw = h.normalHit ? h.normalHit.z : -dir.z
+        const nl = Math.hypot(nxRaw, nzRaw) || 1
+        throwFwdWall = { id, x: t.x, z: t.z, hx: h.position.x, hz: h.position.z, nx: nxRaw / nl, nz: nzRaw / nl }
       }
     )
   } catch (err) { console.log('[Key] throw forward probe failed:', err) }
 }
+/**
+ * Apply a recorded forward-probe wall hit at the start of the next throwStep (never from the async callback).
+ * Skipped when the synchronous tile-mesh collision (moveOrbWithSolids) already turned the orb away from that wall.
+ */
+function applyThrowFwdWall(): void {
+  const w = throwFwdWall
+  throwFwdWall = null
+  if (w === null || thrown === null || w.id !== throwId) return
+  const rc = CONFIG.key.roll
+  const r = CONFIG.key.diameter / 2
+  const vDotN = thrown.vx * w.nx + thrown.vz * w.nz
+  if (vDotN >= 0) return // already bounced / moving away
+  if (rc.enabled) {
+    thrown.vx = (thrown.vx - 2 * vDotN * w.nx) * rc.wallRestitution
+    thrown.vz = (thrown.vz - 2 * vDotN * w.nz) * rc.wallRestitution
+  } else {
+    thrown.vx = 0; thrown.vz = 0; thrown.vy = Math.min(thrown.vy, 0)
+  }
+  // Push out only if the orb is still on the wall side of the recorded contact (it may have bounced off the mesh since).
+  const px = w.hx + w.nx * (r + 0.06), pz = w.hz + w.nz * (r + 0.06)
+  if ((thrown.x - px) * w.nx + (thrown.z - pz) * w.nz < 0) { thrown.x = px; thrown.z = pz }
+  thrown.sleepFor = 0
+}
 
+/**
+ * Floor under the thrown orb. Tile collider meshes are looked up synchronously (no latency, no raycast). Only when no tile
+ * mesh is under the orb (transition-a tiles, lily pads, other colliders) fall back to the async downward raycast.
+ */
+function updateThrowFloor(id: number): void {
+  if (thrown === null) return
+  const x = thrown.x, y = thrown.y, z = thrown.z
+  let best: { y: number; nx: number; ny: number; nz: number } | null = null
+  for (const m of solidMeshes) {
+    const h = meshFloorBelow(m, x, z, y + 0.25)
+    if (h !== null && (best === null || h.y > best.y)) best = h
+  }
+  // A tile surface under the water does not count: the orb may be on a lily pad there, which only the raycast sees.
+  if (best !== null && best.y > waterAt(x, z)) {
+    throwFloor = { x, y: best.y, z, nx: best.nx, ny: best.ny, nz: best.nz }
+    throwFloorFromMesh = true
+    return
+  }
+  if (throwFloorFromMesh) { throwFloor = null; throwFloorFromMesh = false }
+  probeThrowDown(id, x, y, z, thrown.playerFeetY, thrown.elapsed)
+}
 /** Handle airborne impact on a walkable surface (deck, ramp, or bowl): bounce or transition smoothly into rolling. */
 function handleSurfaceImpact(hitY: number, nx: number, ny: number, nz: number): void {
   if (thrown === null) return
   const cfg = CONFIG.key
   const rc = cfg.roll
-  const restY = hitY - (DECK_TOP - VISIBLE_TOP) + (cfg.diameter / 2 + cfg.hover) / Math.max(0.5, ny)
+  const restY = hitY - (DECK_TOP - VISIBLE_TOP) + (orbOuterRadius() + cfg.hover) / Math.max(0.5, ny)
   if (!rc.enabled) {
     finishThrowLand(thrown.x, restY, thrown.z, hitY)
     return
@@ -1567,7 +1679,7 @@ function orbSolidContact(x: number, y: number, z: number, r: number, bowls: Bowl
 const ORB_SUBSTEP_M = 0.15
 function moveOrbWithSolids(px: number, py: number, pz: number, rolling: boolean): SolidHit | null {
   if (thrown === null) return null
-  const r = CONFIG.key.diameter / 2
+  const r = orbOuterRadius() // collide with the outline shell, so the black outline does not sink into walls / floors
   const tx = thrown.x, ty = thrown.y, tz = thrown.z
   const dist = Math.hypot(tx - px, ty - py, tz - pz)
   const n = Math.max(1, Math.ceil(dist / ORB_SUBSTEP_M))
@@ -1611,7 +1723,34 @@ function throwStep(dt: number): void {
   const tc = cfg.throw
   const rc = cfg.roll
   const r = cfg.diameter / 2
-  const stepDt = Math.min(dt, 0.05)
+  // Real-time on slow frames: instead of clamping dt to 0.05 s (which threw time away below 20 fps, so the orb moved in
+  // slow motion and stuttered in the deployed World), simulate the whole frame in sub-steps of at most 0.02 s.
+  // Only extreme hitches (> 0.25 s) are capped.
+  applyThrowFwdWall()
+  updateThrowFloor(throwId)
+  let remaining = Math.min(dt, 0.25)
+  let firstStep = true
+  while (remaining > 1e-6 && throwing && thrown !== null) {
+    const stepDt = Math.min(remaining, 0.02)
+    remaining -= stepDt
+    if (!throwSubStep(stepDt, firstStep)) break
+    firstStep = false
+  }
+  if (!throwing || thrown === null || U.orb === null) return
+
+  // Refresh the forward physics probe for the next frame (the floor is looked up synchronously above).
+  if (thrown.elapsed >= 0.08 && Math.hypot(thrown.vx, thrown.vz) > 0.35) {
+    probeThrowForward(throwId, thrown)
+  }
+}
+
+/** One physics sub-step. Returns false when the throw ended (landed, splashed, out of bounds, timed out). */
+function throwSubStep(stepDt: number, firstStep: boolean): boolean {
+  if (U.orb === null || U.spot === null || thrown === null) { throwing = false; thrown = null; return false }
+  const cfg = CONFIG.key
+  const tc = cfg.throw
+  const rc = cfg.roll
+  const r = cfg.diameter / 2
   let water = waterAt(thrown.x, thrown.z)
   thrown.elapsed += stepDt
 
@@ -1627,7 +1766,7 @@ function throwStep(dt: number): void {
       const surfY = solidHit.bowlY ?? (thrown.y - (r + 0.002) * solidHit.ny)
       handleSurfaceImpact(surfY, solidHit.nx, solidHit.ny, solidHit.nz)
       Transform.getMutable(U.orb).position = { x: thrown.x, y: thrown.y, z: thrown.z }
-      return
+      return throwing && thrown !== null
     }
     Transform.getMutable(U.orb).position = { x: thrown.x, y: thrown.y, z: thrown.z }
     applyRollSpin(thrown.x - prevX, thrown.z - prevZ)
@@ -1638,20 +1777,20 @@ function throwStep(dt: number): void {
       const bowlY = bowlSurfaceY(bowl, thrown.x, thrown.z)
       if (bowlY > water) {
         const bn = bowlNormal(bowl, thrown.x, thrown.z)
-        const bowlRestY = bowlY - (DECK_TOP - VISIBLE_TOP) + (r + cfg.hover) / Math.max(0.5, bn.ny)
+        const bowlRestY = bowlY - (DECK_TOP - VISIBLE_TOP) + (orbOuterRadius() + cfg.hover) / Math.max(0.5, bn.ny)
         if (thrown.vy <= 0 && thrown.y <= bowlRestY + 0.15 && prevY >= bowlRestY - 1.5) {
           handleSurfaceImpact(bowlY, bn.nx, bn.ny, bn.nz)
-          return
+          return throwing && thrown !== null
         }
       }
     }
 
     // 2. Real physics floor from the continuous downward probe (decks, ramps, bridges).
     if (throwFloor !== null && throwFloor.y > water && Math.hypot(thrown.x - throwFloor.x, thrown.z - throwFloor.z) <= 2.5) {
-      const restY = throwFloor.y - (DECK_TOP - VISIBLE_TOP) + (r + cfg.hover) / Math.max(0.5, throwFloor.ny)
+      const restY = throwFloor.y - (DECK_TOP - VISIBLE_TOP) + (orbOuterRadius() + cfg.hover) / Math.max(0.5, throwFloor.ny)
       if (thrown.vy <= 0 && thrown.y <= restY + 0.05 && prevY >= restY - 2.0) {
         handleSurfaceImpact(throwFloor.y, throwFloor.nx, throwFloor.ny, throwFloor.nz)
-        return
+        return throwing && thrown !== null
       }
     }
   } else {
@@ -1677,7 +1816,7 @@ function throwStep(dt: number): void {
         // (x, z) before comparing it with the orb's deck height.
         const floorAtOrb = throwFloor.y - (throwFloor.nx * (thrown.x - throwFloor.x) + throwFloor.nz * (thrown.z - throwFloor.z)) / Math.max(0.5, throwFloor.ny)
         // A continuous slope drops by speed * tan(slope) * dt per frame, so scale the ledge tolerance with the distance moved.
-        const movedH = Math.hypot(thrown.vx, thrown.vz) * Math.min(dt, 0.05)
+        const movedH = Math.hypot(thrown.vx, thrown.vz) * stepDt
         const ledgeTol = rc.stepDownTol + movedH * 1.6
         if (thrown.deckY - floorAtOrb > ledgeTol) {
           // Rolled off a ledge: detach smoothly into airborne fall keeping horizontal velocity.
@@ -1688,7 +1827,8 @@ function throwStep(dt: number): void {
           thrown.nx = throwFloor.nx; thrown.ny = throwFloor.ny; thrown.nz = throwFloor.nz
           thrown.missFrames = 0
         }
-      } else {
+      } else if (firstStep) {
+        // Count missed floors once per frame (not per sub-step), so "2 misses" keeps its old meaning.
         thrown.missFrames++
         if (thrown.missFrames >= 2) {
           // No walkable floor under the orb: rolled off a ledge into open air / water.
@@ -1726,14 +1866,14 @@ function throwStep(dt: number): void {
       thrown.x += thrown.vx * stepDt
       thrown.z += thrown.vz * stepDt
       // LAB-84: rolling orb vs ramp side walls / steep faces / walls (sub-stepped).
-      thrown.y = thrown.deckY - (DECK_TOP - VISIBLE_TOP) + (r + cfg.hover) / Math.max(0.5, thrown.ny)
+      thrown.y = thrown.deckY - (DECK_TOP - VISIBLE_TOP) + (orbOuterRadius() + cfg.hover) / Math.max(0.5, thrown.ny)
       moveOrbWithSolids(prevX, thrown.y, prevZ, true)
       if (onBowl && bowl !== null) {
         thrown.deckY = bowlSurfaceY(bowl, thrown.x, thrown.z)
       } else if (thrown.ny < 0.999) {
         thrown.deckY += -(thrown.nx * (thrown.x - prevX) + thrown.nz * (thrown.z - prevZ)) / Math.max(0.5, thrown.ny)
       }
-      thrown.y = thrown.deckY - (DECK_TOP - VISIBLE_TOP) + (r + cfg.hover) / Math.max(0.5, thrown.ny)
+      thrown.y = thrown.deckY - (DECK_TOP - VISIBLE_TOP) + (orbOuterRadius() + cfg.hover) / Math.max(0.5, thrown.ny)
       thrown.vy = 0
 
       Transform.getMutable(U.orb).position = { x: thrown.x, y: thrown.y, z: thrown.z }
@@ -1750,7 +1890,7 @@ function throwStep(dt: number): void {
         thrown.sleepFor += stepDt
         if (thrown.sleepFor >= 0.15) {
           finishThrowLand(thrown.x, thrown.y, thrown.z, thrown.deckY)
-          return
+          return false
         }
       } else {
         thrown.sleepFor = 0
@@ -1765,23 +1905,19 @@ function throwStep(dt: number): void {
     // Splash only when it actually reached the water (not when it flew out of the scene bounds).
     if (thrown.y <= water + r * 0.5) {
       beginWaterSplash('throw', thrown.x, thrown.z, Math.hypot(thrown.vx, thrown.vy, thrown.vz))
-      return
+      return false
     }
     finishThrowWater()
-    return
+    return false
   }
   if (thrown.elapsed >= rc.maxSimSec) {
     if (thrown.mode === 'rolling' && thrown.deckY > water) finishThrowLand(thrown.x, thrown.y, thrown.z, thrown.deckY)
     else if (thrown.y <= water + r * 0.5) beginWaterSplash('throw', thrown.x, thrown.z, Math.hypot(thrown.vx, thrown.vy, thrown.vz))
     else finishThrowWater()
-    return
+    return false
   }
 
-  // Refresh downward + forward physics probes for the next frame.
-  probeThrowDown(throwId, thrown.x, thrown.y, thrown.z, thrown.playerFeetY, thrown.elapsed)
-  if (thrown.elapsed >= 0.08 && Math.hypot(thrown.vx, thrown.vz) > 0.35) {
-    probeThrowForward(throwId, thrown)
-  }
+  return true
 }
 
 function finishThrowLand(x: number, restY: number, z: number, deck: number): void {
@@ -1801,7 +1937,7 @@ function finishThrowWater(): void {
   thrown = null
   throwFloor = null
   throwId++
-  let back = U.lastValidSpot ?? U.spot
+  let back = waterRespawnSpot(U) ?? U.lastValidSpot ?? U.spot
   if (back.deck <= getWaterLevel() + 0.05 && U.homeSpot !== null) back = U.homeSpot
   placeAtSpot(back)
   U.restPos = null
@@ -1996,8 +2132,14 @@ function updateBowlDrain(): void {
   const m = magentaU
   const rp = m.restPos ?? m.spot
   const mBusy = m === U && (held || picking || dropping)
-  if (!prototypeAlwaysActive && !inside && m.orb !== null && m.spot !== null && rp !== null && !mBusy && rp.y < getWaterLevel() + 0.05
-    && orbVisible(m) && m.homeSpot !== null && (m.spot.x !== m.homeSpot.x || m.spot.z !== m.homeSpot.z)) {
+  // Safety net: a resting orb outside any bowl (not carried / dropped / thrown) always has its beacon, even if some path
+  // hid it without changing its seated state (e.g. taken out of a bowl and dropped outside).
+  for (const u of ALL_UNITS()) {
+    if (u.orb === null || u.spot === null || u.seated || u.beaconShown || !orbVisible(u)) continue
+    if (u === U && (held || picking || dropping || throwing)) continue
+    showBeacon(u)
+  }
+  if (!prototypeAlwaysActive && !inside && m.orb !== null && m.spot !== null && rp !== null && !mBusy && rp.y < getWaterLevel() + 0.05    && orbVisible(m) && m.homeSpot !== null && (m.spot.x !== m.homeSpot.x || m.spot.z !== m.homeSpot.z)) {
     const back = m.homeSpot
     m.restPos = null
     const prev = U
@@ -2272,7 +2414,7 @@ function pickLayer2OrbSpot(tiles: Placed[], seed: number, zone: LevelVoid, picks
   })
   const { p, i } = list[best]
   const c = centreOf(p), deck = p.y + DECK_TOP
-  return { tile: p, index: i, x: c.x, y: deck - (DECK_TOP - VISIBLE_TOP) + cfg.diameter / 2 + cfg.hover, z: c.z, deck, water: drainedWater, candidates: list.length }
+  return { tile: p, index: i, x: c.x, y: deck - (DECK_TOP - VISIBLE_TOP) + orbOuterRadius() + cfg.hover, z: c.z, deck, water: drainedWater, candidates: list.length }
 }
 
 function setupLayer2(tiles: Placed[], seed: number): void {
@@ -2551,7 +2693,7 @@ function pickLayer3OrbSpot(tiles: Placed[], seed: number, zone: LevelVoid, picks
   })
   const { p, i } = list[best]
   const c = centreOf(p), deck = p.y + DECK_TOP
-  return { tile: p, index: i, x: c.x, y: deck - (DECK_TOP - VISIBLE_TOP) + cfg.diameter / 2 + cfg.hover, z: c.z, deck, water: drainedWater, candidates: list.length }
+  return { tile: p, index: i, x: c.x, y: deck - (DECK_TOP - VISIBLE_TOP) + orbOuterRadius() + cfg.hover, z: c.z, deck, water: drainedWater, candidates: list.length }
 }
 
 function setupLayer3(tiles: Placed[], seed: number): void {
@@ -2691,7 +2833,7 @@ let prototypeAlwaysActive = false
 const PW_BLUE = [106/255, 153/255, 252/255]
 
 export function orbCenterY(deck: number): number {
-  return deck - (DECK_TOP - VISIBLE_TOP) + CONFIG.key.diameter / 2 + CONFIG.key.hover
+  return deck - (DECK_TOP - VISIBLE_TOP) + orbOuterRadius() + CONFIG.key.hover
 }
 
 function protoSpot(x: number, z: number, deck: number, water: number): KeySpot {
