@@ -3,7 +3,7 @@
  *   npx tsx scripts/lap-test.ts
  */
 import { CELL, MAZE_ORIGIN, Placed } from '../src/level/generator'
-import { planLapSegments } from '../src/client/waterLapPlan'
+import { planLapCorners, planLapSegments } from '../src/client/waterLapPlan'
 import { tileWalkBoxes } from '../src/level/walkBoxes'
 
 function tile(partial: Partial<Placed> & Pick<Placed, 'type' | 'x' | 'z'>): Placed {
@@ -25,6 +25,11 @@ console.log('[lap-test] lone segments', lone.length, 'pair segments', pair.lengt
 
 if (lone.length < 4) {
   console.error('[lap-test] expected a lone straight tile to expose several waterline edges')
+  process.exit(1)
+}
+const corners = planLapCorners(lone)
+if (corners.length < 4) {
+  console.error('[lap-test] expected outer corners on a lone tile', corners.length)
   process.exit(1)
 }
 const loneLen = lone.reduce((a, s) => a + s.len, 0)

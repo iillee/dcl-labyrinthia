@@ -320,34 +320,38 @@ export const CONFIG = {
     /** Foam that laps against the orange traversal tiles at the waterline (src/client/waterLap.ts). */
     lap: {
       enabled: true,
-      /** Pooled shoreline strips. Only the nearest segments to the player are shown. */
-      pool: 28,
-      /** Shoreline water-ring pool (idle pulses and the stronger drain bursts). */
-      drainRings: 12,
-      /** Metres from the player within which shoreline strips are assigned. */
-      rangeM: 80,
+      /** Pooled shoreline line tiles. Only the nearest edges to the player are shown. */
+      pool: 42,
+      /** Quarter-arc corner wraps. */
+      cornerPool: 16,
+      /** Shoreline water-ring pool (idle pulses and the drain cadence). */
+      drainRings: 8,
+      /** Metres from the player within which shoreline pieces are assigned. */
+      rangeM: 72,
+      /** Length of one staggered shoreline tile, metres. */
+      tileM: 6.5,
       /** Seconds per idle lap cycle. */
-      periodS: 2.6,
+      periodS: 2.8,
       /** Seconds per lap cycle while the water is draining. */
-      drainPeriodS: 1.15,
-      /** Idle strip width, metres. */
-      idleWidth: 2.1,
+      drainPeriodS: 1.05,
+      /** Idle strip width, metres. Thin line texture; width only reveals the peeling crests. */
+      idleWidth: 1.25,
       /** Strip width while draining, metres. */
-      drainWidth: 3.8,
-      /** How far the idle lap travels out from the tile, metres. */
-      idleWash: 0.35,
-      /** How far the drain surge washes out, metres. */
-      drainWash: 1.15,
+      drainWidth: 1.95,
+      /** How far the idle outer crest eases out, metres. */
+      idleWash: 0.12,
+      /** How far the drain crest eases out, metres. */
+      drainWash: 0.38,
       /** Idle pulse depth (0 = still, 1 = full in/out). */
-      idleAmp: 0.32,
+      idleAmp: 0.18,
       /** Pulse depth while the water is rising back. */
-      refillAmp: 0.46,
+      refillAmp: 0.28,
       /** Pulse depth while the water is draining. */
-      drainAmp: 0.78,
-      idleAlpha: 0.88,
-      drainAlpha: 0.96,
-      idleRingEveryS: 1.55,
-      drainRingEveryS: 0.38,
+      drainAmp: 0.42,
+      idleAlpha: 0.74,
+      drainAlpha: 0.9,
+      idleRingEveryS: 2.1,
+      drainRingEveryS: 0.62,
     },
     orbSplashSrc: 'assets/sounds/orb-splash.mp3',
     orbSplashVolume: 0.72,

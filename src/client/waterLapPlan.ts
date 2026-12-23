@@ -30,6 +30,16 @@ export type LapSeg = {
   waterY: number
 }
 
+export type LapCorner = {
+  x: number
+  z: number
+  /** Outward diagonal, each axis ±1. */
+  ox: number
+  oz: number
+  yaw: number
+  waterY: number
+}
+
 type Edge = { x0: number; z0: number; x1: number; z1: number; nx: number; nz: number }
 
 function boxesAtDepth(p: Placed, waterY: number): WalkBox[] {
@@ -181,6 +191,63 @@ export function planLapSegments(
     })
   }
   return merged
+}
+
+/** Outer corners where two shoreline edges meet, used for quarter-arc wraps. */
+export function planLapCorners(segs: LapSeg[]): LapCorner[] {
+  type End = { x: number; z: number; nx: number; nz: number; waterY: number }
+  const ends: End[] = []
+  for (const s of segs) {
+    if (s.nz !== 0) {
+      ends.push({ x: s.x - s.len / 2, z: s.z, nx: s.nx, nz: s.nz, waterY: s.waterY })
+      ends.push({ x: s.x + s.len / 2, z: s.z, nx: s.nx, nz: s.nz, waterY: s.waterY })
+    } else {
+      ends.push({ x: s.x, z: s.z - s.len / 2, nx: s.nx, nz: s.nz, waterY: s.waterY })
+      ends.push({ x: s.x, z: s.z + s.len / 2, nx: s.nx, nz: s.nz, waterY: s.waterY })
+    }
+  }
+  const corners: LapCorner[] = []
+  const used = new Set<string>()
+  for (let i = 0; i < ends.length; i++) {
+    for (let j = i + 1; j < ends.length; j++) {
+      const a = ends[i], b = ends[j]
+      if (Math.hypot(a.x - b.x, a.z - b.z) > 0.2) continue
+      if (a.nx === b.nx && a.nz === b.nz) continue
+      const ox = a.nx + b.nx, oz = a.nz + b.nz
+      if (ox === 0 || oz === 0) continue
+      const x = (a.x + b.x) / 2, z = (a.z + b.z) / 2
+      const key = x.toFixed(2) + ',' + z.toFixed(2)
+      if (used.has(key)) continue
+      used.add(key)
+      corners.push({ x, z, ox, oz, yaw: cornerYaw(ox, oz), waterY: (a.waterY + b.waterY) / 2 })
+    }
+  }
+  return corners
+}
+
+function cornerYaw(ox: number, oz: number): number {
+  // Corner texture draws arcs in local +X/+Y. After the plane is laid flat, +Y is world +Z.
+  if (ox > 0 && oz > 0) return 0
+  if (ox > 0 && oz < 0) return 90
+  if (ox < 0 && oz > 0) return -90
+  return 180
+}
+
+/** Break long edges into staggered tiles so the shoreline does not pulse as one bar. */
+export function splitLapTiles(segs: LapSeg[], tileM: number): LapSeg[] {
+  const out: LapSeg[] = []
+  const span = Math.max(3.5, tileM)
+  for (const s of segs) {
+    const n = Math.max(1, Math.round(s.len / span))
+    const piece = s.len / n
+    for (let i = 0; i < n; i++) {
+      const t = (i + 0.5) / n - 0.5
+      const dx = s.nz !== 0 ? t * s.len : 0
+      const dz = s.nx !== 0 ? t * s.len : 0
+      out.push({ ...s, x: s.x + dx, z: s.z + dz, len: piece + 0.18 })
+    }
+  }
+  return out
 }
 
 function mergeColinear(segs: LapSeg[]): LapSeg[] {
