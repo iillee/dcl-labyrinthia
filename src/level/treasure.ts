@@ -3,11 +3,25 @@ import { Color4, Color3, Quaternion, Vector3 } from '@dcl/sdk/math'
 import { getWaterLevel, getWaterDrainStage } from '../client/water'
 import { grantEquipment } from '../client/abilityState'
 import { Court, steps, chestsEnabled } from './expedition'
+import { onThemeChange, isNeon, NEON } from '../client/themeState'
 
 const wood = Color4.create(.34,.105,.035,1)
 const iron = Color4.create(.09,.08,.09,1)
 const gold = Color4.create(1,.61,.09,1)
 const v = Vector3.create
+
+/** Pedestal step blocks (stone), repainted when a d20 toggles the theme. */
+const stoneBlocks: { e: Entity; stone: Color4 }[] = []
+function stoneNow(stone: Color4): Color4 {
+  return isNeon() ? Color4.create(NEON.blocks[0], NEON.blocks[1], NEON.blocks[2], 1) : stone
+}
+onThemeChange(() => {
+  for (let i = stoneBlocks.length - 1; i >= 0; i--) {
+    const b = stoneBlocks[i]
+    if (!Transform.getOrNull(b.e)) { stoneBlocks.splice(i, 1); continue }
+    Material.setPbrMaterial(b.e, { albedoColor: stoneNow(b.stone), roughness: .85, metallic: 0 })
+  }
+})
 
 /** Four butt-jointed strips. Keep the dark joint independent of the
  * GLB back faces, with no overlapping top faces or extra colliders. */
@@ -46,7 +60,7 @@ export function treasure(c: Court, stone: Color4): () => void {
     if (physics) MeshCollider.setBox(e,ColliderLayer.CL_PHYSICS)
     return e
   }
-  for (const s of steps) block(root,0,s.bottom+s.height/2,0,s.width,s.height,s.width,stone,true)
+  for (const s of steps) stoneBlocks.push({ e: block(root,0,s.bottom+s.height/2,0,s.width,s.height,s.width,stoneNow(stone),true), stone })
   const borders = steps.map(s => outlineSquare(c.x,c.top+s.bottom+s.height,c.z,s.width-.12,.12))
   const clear = () => {
     for (const remove of borders) remove()

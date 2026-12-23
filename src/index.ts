@@ -18,8 +18,10 @@ import { setupOverviewCamera } from './client/overviewCamera'
 import { setupTouchControls } from './client/touchControls'
 import { initAudio } from './client/audio'
 import { setupWater } from './client/water'
+import { setupWaterLap } from './client/waterLap'
 import { setupLilypads } from './client/lilypads'
 import { setupSwim } from './client/swim'
+import { preloadThemeAssets } from './level/d20Switch'
 import { CONFIG } from './config'
 
 export async function main() {
@@ -35,8 +37,10 @@ export async function main() {
     setupTouchControls()
     setupOverviewCamera()
     setupWater()
+    setupWaterLap()
     setupLilypads()
     setupSwim()
+    preloadThemeAssets()
     // Dash uses ~system/RestrictedActions (emote), so it loads dynamically like session.ts. Burst is UI only (client/abilityState.ts).
     const { initDash } = await import('./client/dash')
     initDash()

@@ -15,9 +15,12 @@ import { placePrototypeKeyOrbs, PrototypeOrbLayout } from './keyOrb'
 import { placePrototypeWinBowl } from './winGate'
 import { setWaterLevel, setWaterStageTargets } from '../client/water'
 import { setLilypadLevel, setPrototypeLilypads } from '../client/lilypads'
+import { setLapLevel } from '../client/waterLap'
 import { clearCisterns, placeCisterns } from './cisterns'
 import { chestsEnabled } from './expedition'
 import { treasure } from './treasure'
+import { onThemeChange } from '../client/themeState'
+import { placeD20Switches, clearD20Switches } from './d20Switch'
 import { resetEquipment } from '../client/abilityState'
 import { generateExpedition, generateVerticalPrototype, protoDeckTopY, VerticalPrototypePlan } from './prototypeGen'
 
@@ -53,6 +56,17 @@ function bowlModifiers(recolorBlue: boolean) {
 }
 
 let ents: Entity[] = []
+/** Bowls / court tiles with their blue flag, so a d20 theme swap can repaint their body. */
+const themedBowls: { e: Entity; blue: boolean }[] = []
+// d20 theme swap: bowl / court tile bodies follow the level-block theme; bowl interiors keep their puzzle colours.
+onThemeChange(() => {
+  for (let i = themedBowls.length - 1; i >= 0; i--) {
+    const b = themedBowls[i]
+    if (!Transform.getOrNull(b.e)) { themedBowls.splice(i, 1); continue }
+    if (pendingBowls.some(p => p.e === b.e)) continue   // pumpBowls repaints it with the current theme once loaded
+    GltfNodeModifiers.createOrReplace(b.e, { modifiers: bowlModifiers(b.blue) })
+  }
+})
 let pendingBowls: { e: Entity; blue: boolean }[] = []
 let pumpOn = false
 const MASK = ColliderLayer.CL_PHYSICS | ColliderLayer.CL_POINTER
@@ -88,6 +102,7 @@ function spawnBowl(src: string, x: number, top: number, z: number, blue = false)
   GltfContainer.create(e, { src, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
   GltfNodeModifiers.create(e, { modifiers: bowlModifiers(blue) })
   ents.push(e)
+  themedBowls.push({ e, blue })
   pendingBowls.push({ e, blue })
   if (!pumpOn) {
     pumpOn = true
@@ -104,12 +119,14 @@ function stoneColor(): Color4 {
 
 const cleanup: Array<() => void> = []
 export function clearPrototypeLayout(): void {
+  clearD20Switches()
   for (const dispose of cleanup.splice(0)) dispose()
   resetEquipment(false)
   for (const e of ents) if (Transform.getOrNull(e)) engine.removeEntity(e)
   ents = []
   pendingBowls = []
   clearCisterns()
+  setLapLevel([])
 }
 
 export function buildPrototypeLayout(seed = CONFIG.seed): {
@@ -144,6 +161,8 @@ export function buildPrototypeLayout(seed = CONFIG.seed): {
     spawnBowl(CONFIG.pinkzone.flatTileSrc, c.x, c.top, c.z)
     cleanup.push(treasure(c, stoneColor()))
   }
+  // Floating d20 theme switches above the (chest-less) court pedestals.
+  placeD20Switches(plan.courts ?? [])
   const orbLayout: PrototypeOrbLayout = {
     courts: plan.courts,
     magentaBowl: { x: magenta.x, z: magenta.z, top: magenta.top },
@@ -158,6 +177,7 @@ export function buildPrototypeLayout(seed = CONFIG.seed): {
 
   // 7. Wall a few framed holes as cisterns. Their water does not follow the level drain.
   placeCisterns(plan.pools ?? [])
+  setLapLevel(plan.tiles)
 
   const lc = plan.metrics.layerCounts
   console.log(

@@ -17,7 +17,8 @@
  * Flagtag bob (±0.06 m, 3 s each way) is kept per pad, with alternating phase between pads.
  * Placement is deterministic from config.lilypads.seed, or the level seed when that is 0. Client only.
  */
-import { engine, Entity, Transform, GltfContainer, Tween, TweenSequence, EasingFunction, TweenLoop } from '@dcl/sdk/ecs'
+import { engine, Entity, Transform, GltfContainer, GltfContainerLoadingState, LoadingState, Tween, TweenSequence, EasingFunction, TweenLoop } from '@dcl/sdk/ecs'
+import { isNeon, onThemeChange } from './themeState'
 import { Quaternion, Vector3 } from '@dcl/sdk/math'
 import { CONFIG } from '../config'
 import { landingRipples, getWaterLevel, getWaterLevelVersion, getBaseWaterLevel } from './water'
@@ -259,6 +260,40 @@ export function planLilypads(seed: number): LilyChunk[] {
 }
 
 const PAD_SRC = 'assets/models/LilyPad_01/LilyPad_01.glb'
+/** Neon theme lily pads (Luke, Dec 23): same GLB, geometry, UVs and collider; its atlas copy recolours the pad
+ *  greens to golden yellow #FFE438 (assets/models/LilyPad_01/PiratesPack_TX-gold.png). */
+const PAD_GOLD_SRC = 'assets/models/LilyPad_01/LilyPad_01-gold.glb'
+const padSrc = () => isNeon() ? PAD_GOLD_SRC : PAD_SRC
+const padMask = () => CONFIG.lilypads.colliders ? 3 : 0
+/** Pads whose gold/default GLB is still loading after a theme swap: the collider mask is rewritten once it is in. */
+let padReloads: Entity[] = []
+let padReloadPump = false
+function pumpPadReloads(): void {
+  padReloads = padReloads.filter(e => {
+    const g = GltfContainer.getOrNull(e)
+    if (!g) return false
+    const st = GltfContainerLoadingState.getOrNull(e)?.currentState
+    if (st === LoadingState.FINISHED) {
+      const m = GltfContainer.getMutable(e)
+      m.visibleMeshesCollisionMask = 0
+      m.invisibleMeshesCollisionMask = padMask()
+      return false
+    }
+    return st !== LoadingState.NOT_FOUND && st !== LoadingState.FINISHED_WITH_ERROR
+  })
+  if (!padReloads.length) { engine.removeSystem('lilypad-theme-colliders'); padReloadPump = false }
+}
+onThemeChange(() => {
+  const src = padSrc()
+  for (const e of spawned) {
+    if (!GltfContainer.getOrNull(e)) continue
+    const g = GltfContainer.getMutable(e)
+    if (g.src === src) continue
+    g.src = src
+    padReloads.push(e)
+  }
+  if (padReloads.length && !padReloadPump) { padReloadPump = true; engine.addSystem(pumpPadReloads, 1, 'lilypad-theme-colliders') }
+})
 
 let spawned: Entity[] = []
 const poolRoots = new Map<number, Entity>()
@@ -326,6 +361,7 @@ function updateLandings(dt: number): void {
 }
 
 function clear(): void {
+  padReloads = []
   for (const e of spawned) engine.removeEntity(e)
   spawned = []
   contacts.length = 0
@@ -368,7 +404,7 @@ function spawn(seed: number): void {
       rotation: Quaternion.fromEulerDegrees(0, p.yaw, 0),
       scale: Vector3.create(p.s, sy, p.s),
     })
-    GltfContainer.create(e, { src: PAD_SRC, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: CONFIG.lilypads.colliders ? 3 : 0 })
+    GltfContainer.create(e, { src: padSrc(), visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: padMask() })
     if (CONFIG.lilypads.bob) {
       const up = (k % 2) === 0
       const start = Vector3.create(p.x, up ? y - BOB_AMOUNT : y + BOB_AMOUNT, p.z)
@@ -393,6 +429,10 @@ let built = false
 export function setupLilypads(): void {
   if (built || !CONFIG.lilypads.enabled) return
   built = true
+  // Preload the gold lily pad variant (hidden, zero scale) so the first d20 swap does not wait for a download.
+  const warm = engine.addEntity()
+  Transform.create(warm, { position: Vector3.create(0, -50, 0), scale: Vector3.Zero() })
+  GltfContainer.create(warm, { src: PAD_GOLD_SRC, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
   padRoot = engine.addEntity()
   Transform.create(padRoot, { position: Vector3.Zero() })
   engine.addSystem(() => {

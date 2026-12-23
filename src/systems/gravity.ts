@@ -29,14 +29,22 @@ export function startFall(x: number, y: number, z: number, targetY: number): Fal
 /** Advance one frame. Returns true once landed. */
 export function stepFall(f: FallState, dt: number, gravity = GRAVITY, maxFallS = 6): boolean {
   if (f.landed) return true
-  const clampedDt = Math.min(dt, 0.1) // Flagtag clamps dt to 0.1 s
-  f.elapsed += clampedDt
-  f.velocity += gravity * clampedDt
-  f.y -= f.velocity * clampedDt
-  if (f.y <= f.targetY || f.elapsed >= maxFallS) {
-    f.y = f.targetY
-    f.velocity = 0
-    f.landed = true
+  // Sub-step instead of clamping: a single clamp (Flagtag's 0.1 s) threw away time on slow frames, so drops fell in slow
+  // motion whenever the frame rate dropped (deployed World). Integrate the whole frame in pieces of at most 0.02 s;
+  // only extreme hitches (> 0.25 s) are capped.
+  let remaining = Math.min(dt, 0.25)
+  while (remaining > 1e-6) {
+    const h = Math.min(remaining, 0.02)
+    remaining -= h
+    f.elapsed += h
+    f.velocity += gravity * h
+    f.y -= f.velocity * h
+    if (f.y <= f.targetY || f.elapsed >= maxFallS) {
+      f.y = f.targetY
+      f.velocity = 0
+      f.landed = true
+      break
+    }
   }
   return f.landed
 }

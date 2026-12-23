@@ -150,6 +150,36 @@ export function meshTopAt(m: SolidMesh, x: number, z: number): number | null {
   return h.length ? h[h.length - 1] : null
 }
 
+/**
+ * Highest upward-facing collider surface of mesh m at (x, z) that is at or below maxY, with its (upward) normal,
+ * or null. Synchronous replacement for the async downward raycast floor probe (multi-level tiles: picks the surface
+ * under the orb, not a deck above it).
+ */
+export function meshFloorBelow(
+  m: SolidMesh, x: number, z: number, maxY: number
+): { y: number; nx: number; ny: number; nz: number } | null {
+  if (x < m.minx || x > m.maxx || z < m.minz || z > m.maxz || maxY < m.miny) return null
+  let best: { y: number; nx: number; ny: number; nz: number } | null = null
+  for (const t of m.tris) {
+    if (Math.abs(t.ny) < 0.5) continue // walls / steep faces are not floors (same filter as the raycast probe)
+    if (x < t.minx - 1e-6 || x > t.maxx + 1e-6 || z < t.minz - 1e-6 || z > t.maxz + 1e-6) continue
+    const v = t.v
+    const d = (v[5] - v[8]) * (v[0] - v[6]) + (v[6] - v[3]) * (v[2] - v[8])
+    if (Math.abs(d) < 1e-9) continue
+    const w1 = ((v[5] - v[8]) * (x - v[6]) + (v[6] - v[3]) * (z - v[8])) / d
+    const w2 = ((v[8] - v[2]) * (x - v[6]) + (v[0] - v[6]) * (z - v[8])) / d
+    const w3 = 1 - w1 - w2
+    if (w1 < -1e-7 || w2 < -1e-7 || w3 < -1e-7) continue
+    const hy = w1 * v[1] + w2 * v[4] + w3 * v[7]
+    if (hy > maxY) continue
+    if (best === null || hy > best.y) {
+      const s = t.ny < 0 ? -1 : 1 // collider winding is not consistently outward
+      best = { y: hy, nx: t.nx * s, ny: Math.min(1, t.ny * s), nz: t.nz * s }
+    }
+  }
+  return best
+}
+
 function insideMesh(m: SolidMesh, x: number, y: number, z: number): boolean {
   const h = verticalHits(m, x, z)
   if (h.length < 2) return false

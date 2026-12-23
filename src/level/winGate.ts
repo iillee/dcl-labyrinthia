@@ -15,6 +15,7 @@ import { Vector3, Quaternion, Color3, Color4 } from '@dcl/sdk/math'
 import { CONFIG } from '../config'
 import { Placed, STEP, TILE_SCALE } from './generator'
 import { tileMaterial } from './render'
+import { onThemeChange } from '../client/themeState'
 import { drainStageWaters } from './waterLevel'
 import { findVoidCandidates, Void } from './voids'
 import { getWaterY, getWaterDrainStage } from '../client/water'
@@ -143,6 +144,15 @@ export function confirmWinReset(): void {
   suppressedUntilExit = false
   restartCurrentSeed()
 }
+
+// d20 theme swap: the finish bowl's body follows the level-block theme (its white bowl node is untouched).
+onThemeChange(() => {
+  if (tileEntity === null || !GltfContainer.getOrNull(tileEntity)) return
+  if (GltfContainerLoadingState.getOrNull(tileEntity)?.currentState !== LoadingState.FINISHED) return   // pumpWinTileCollider repaints it
+  GltfNodeModifiers.createOrReplace(tileEntity, {
+    modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, CONFIG.pinkzone.magentaTileSrc) }],
+  })
+})
 
 export function clearWinGate(): void {
   requiredDrainStage = 3

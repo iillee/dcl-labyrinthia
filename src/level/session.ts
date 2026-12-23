@@ -14,6 +14,7 @@ import { isOverviewActive, exitOverview } from '../client/overviewCamera'
 import { movePlayerTo } from '~system/RestrictedActions'
 import { getWadeSeconds, resetWade } from '../client/water'
 import { setLilypadLevel } from '../client/lilypads'
+import { setLapLevel } from '../client/waterLap'
 import { syncEntity } from '@dcl/sdk/network'
 import { CONFIG } from '../config'
 import { SeedHolder, seedHolder } from './components'
@@ -456,6 +457,7 @@ export function setupLevel(): void {
           chooseSpawn(sh.tiles, res.winning ?? res.startSeed, placeVoids(sh.tiles, res.winning ?? res.startSeed))
           placeWater(sh.tiles, res.winning ?? res.startSeed)
           setLilypadLevel(sh.tiles, res.winning ?? res.startSeed)
+          setLapLevel(sh.tiles)
           placeKeyOrb(sh.tiles, res.winning ?? res.startSeed)
           placeWinBowl(sh.tiles, res.winning ?? res.startSeed, lastVoidMarks)
           stable = null
