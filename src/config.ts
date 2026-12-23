@@ -321,30 +321,32 @@ export const CONFIG = {
     lap: {
       enabled: true,
       /** Pooled shoreline strips. Only the nearest segments to the player are shown. */
-      pool: 22,
-      /** Extra water-ring bursts along the shoreline while the water is draining. */
-      drainRings: 8,
+      pool: 28,
+      /** Shoreline water-ring pool (idle pulses and the stronger drain bursts). */
+      drainRings: 12,
       /** Metres from the player within which shoreline strips are assigned. */
-      rangeM: 58,
+      rangeM: 80,
       /** Seconds per idle lap cycle. */
       periodS: 2.6,
       /** Seconds per lap cycle while the water is draining. */
       drainPeriodS: 1.15,
       /** Idle strip width, metres. */
-      idleWidth: 1.25,
+      idleWidth: 2.1,
       /** Strip width while draining, metres. */
-      drainWidth: 2.55,
+      drainWidth: 3.8,
       /** How far the idle lap travels out from the tile, metres. */
-      idleWash: 0.22,
+      idleWash: 0.35,
       /** How far the drain surge washes out, metres. */
-      drainWash: 0.85,
+      drainWash: 1.15,
       /** Idle pulse depth (0 = still, 1 = full in/out). */
-      idleAmp: 0.28,
+      idleAmp: 0.32,
       /** Pulse depth while the water is rising back. */
-      refillAmp: 0.42,
+      refillAmp: 0.46,
       /** Pulse depth while the water is draining. */
-      drainAmp: 0.72,
-      idleAlpha: 0.62,
+      drainAmp: 0.78,
+      idleAlpha: 0.88,
+      drainAlpha: 0.96,
+      idleRingEveryS: 1.55,
       drainRingEveryS: 0.38,
     },
     orbSplashSrc: 'assets/sounds/orb-splash.mp3',
