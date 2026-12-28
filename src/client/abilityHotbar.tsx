@@ -261,7 +261,12 @@ export function AbilityHotbar() {
   const bomb = getBurstHud()
   const KP = CONFIG.key.pickup.prompt
   // General interaction button: always shown. Idle (dimmed, INTERACT (F)) until something is in range.
-  const offer = KP.enabled ? getInteract() : null
+  const rawOffer = KP.enabled ? getInteract() : null
+  // Throw / drop release flash (Luke, Dec 23): the interact system latches this frame's offer at the end of the frame, and the
+  // F release that throws / drops the orb is handled there too, after keyInput() offered "Drop". So on the release frame the
+  // latched offer still says "Drop" while the orb is no longer held, and the slot swapped the orb icon for a lit "F" (plus the
+  // DROP (F) chip) for a frame. The orb's Drop offer is only valid while an orb is held: ignore a stale one.
+  const offer = rawOffer !== null && rawOffer.label === KP.dropText && !isHoldingKey() ? null : rawOffer
   const keyMode = offer === null ? null : offer.label
   const keyHud: Hud = { show: true, enabled: keyMode !== null, ready: keyMode !== null, cooldown: 0, cooldownFrac: 0 }
   // While holding the orb, the F letter (desktop) / centre text (mobile) is replaced by the held orb icon; the DROP (F) chip stays.

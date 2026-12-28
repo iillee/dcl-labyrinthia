@@ -9,7 +9,6 @@ import {
 import { Color3, Color4, Quaternion, Vector3 } from '@dcl/sdk/math'
 import { CONFIG } from '../config'
 import { TILE_SCALE, Placed } from './generator'
-import { E, W } from './tiles'
 import { buildLevel, tileMaterial } from './render'
 import { placePrototypeKeyOrbs, PrototypeOrbLayout } from './keyOrb'
 import { placePrototypeWinBowl } from './winGate'
@@ -17,12 +16,18 @@ import { setWaterLevel, setWaterStageTargets } from '../client/water'
 import { setLilypadLevel, setPrototypeLilypads } from '../client/lilypads'
 import { setLapLevel } from '../client/waterLap'
 import { clearCisterns, placeCisterns } from './cisterns'
+import { planCityBuildings, cityObstacleBoxes, cityWallBox } from './cityPlan'
+import { clearCityBuildings, placeCityBuildings } from './cityBuildings'
+import { setLapBarriers, cisternWallBox, setLapWalls } from '../client/waterLapPlan'
+import { setCityObstacles } from '../client/lilypads'
 import { chestsEnabled } from './expedition'
 import { treasure } from './treasure'
 import { onThemeChange } from '../client/themeState'
 import { placeD20Switches, clearD20Switches } from './d20Switch'
 import { resetEquipment } from '../client/abilityState'
 import { generateExpedition, generateVerticalPrototype, protoDeckTopY, VerticalPrototypePlan } from './prototypeGen'
+import { buildMoss, clearMoss } from '../client/moss'
+import { buildAmbientLife, clearAmbientLife } from '../client/ambientLife'
 
 export { protoDeckTopY }
 
@@ -126,7 +131,12 @@ export function clearPrototypeLayout(): void {
   ents = []
   pendingBowls = []
   clearCisterns()
+  clearCityBuildings()
+  clearMoss()
+  clearAmbientLife()
+  setCityObstacles([])
   setLapLevel([])
+  setLapWalls([])
 }
 
 export function buildPrototypeLayout(seed = CONFIG.seed): {
@@ -139,13 +149,18 @@ export function buildPrototypeLayout(seed = CONFIG.seed): {
   const plan = CONFIG.prototypeLayout.expedition ? generateExpedition(seed) : generateVerticalPrototype(seed)
   resetEquipment(chestsEnabled && !!plan.recipe)
 
-  // 1. Spawn the real modular tiles32 GLBs via render.ts
+  // Experimental city infill: plan BEFORE buildLevel so upgraded maze junctions (turn/straight -> fork/cross)
+  // spawn natively via render.ts with zero double-spawned tiles, and ambient lily pads stay out of buildings.
+  const city = planCityBuildings(plan)
+
+  // 1. Spawn the real modular tiles32 GLBs via render.ts (including any junction upgrades for rooftop bridges/ramps)
   buildLevel(plan.tiles)
 
   // 3. Configure 4-stage water (0..3 bowls occupied) and the moving crossing
   setWaterLevel(plan.stageWaters[0])
   setWaterStageTargets(plan.stageWaters)
   // Natural ambient lily pad field (avoids tile footprints) + the guaranteed natural-sized Green crossing chain.
+  setCityObstacles(cityObstacleBoxes(city))
   setLilypadLevel(plan.tiles, seed, plan)
   setPrototypeLilypads(plan.lilypads, true)
 
@@ -176,8 +191,32 @@ export function buildPrototypeLayout(seed = CONFIG.seed): {
   placePrototypeKeyOrbs(orbLayout, plan.tiles)
 
   // 7. Wall a few framed holes as cisterns. Their water does not follow the level drain.
-  placeCisterns(plan.pools ?? [])
-  setLapLevel(plan.tiles)
+  placeCisterns(city.pools)
+  placeCityBuildings(city)
+  // Hanging moss / lichen on exposed exterior top deck rims and corners (static, no colliders).
+  buildMoss(plan.tiles, city.tiles, seed, {
+    roofs: city.roofs,
+    walls: [...city.walls, ...city.pools.flatMap(c => c.walls)],
+    caps: [
+      ...Object.values(plan.bowls).map(b => ({ x: b.x, z: b.z, top: b.top })),
+      ...(plan.courts ?? []).map(c => ({ x: c.x, z: c.z, top: c.top })),
+    ],
+  })
+  // Pooled koi (cisterns + sea around the player) and dragonflies: 29 pooled entities, no colliders.
+  buildAmbientLife(plan, city, seed)
+  // City walls that reach down to the water are shoreline barriers too, like the cistern walls.
+  setLapBarriers([
+    ...city.pools.flatMap(c => c.walls.map(w => cisternWallBox(w, TILE_SCALE))),
+    ...city.walls.filter(w => w.bottomY < plan.stageWaters[0]).map(w => cityWallBox(w)),
+  ])
+  setLapWalls([
+    ...city.walls,
+    ...city.pools.flatMap(c => c.walls.map(w => ({ x: w.x, y: w.y, z: w.z, r: w.r, src: CONFIG.cisterns.src }))),
+  ])
+  setLapLevel([
+    ...plan.tiles,
+    ...city.tiles.map((t): Placed => ({ type: t.type, r: t.r, x: t.x, z: t.z, y: t.y, order: 0, ...(t.lat ? { lat: 1 as const } : {}) })),
+  ])
 
   const lc = plan.metrics.layerCounts
   console.log(

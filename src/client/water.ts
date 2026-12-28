@@ -14,7 +14,7 @@ import {
   TextureFilterMode, TextureWrapMode, GltfContainerLoadingState, LoadingState,
 } from '@dcl/sdk/ecs'
 import { Color3, Color4, Quaternion, Vector2, Vector3 } from '@dcl/sdk/math'
-import { isNeon, onThemeChange, NEON } from './themeState'
+import { onThemeChange, themeWater } from './themeState'
 import { isMobile } from '@dcl/sdk/platform'
 import { CONFIG } from '../config'
 import { WATER_SURFACE } from './waterLook'
@@ -40,6 +40,29 @@ const GRIND_LEAD_S = 1.2
 /** Feet this far under the surface still count as wading (deeper = sinking, no wade effects). */
 const WADE_BAND = 2.0
 const HEAD_HEIGHT = 1.7
+
+// ─── Layered translucent water so koi read under the surface (Luke, Dec 27) ───
+// The top surface becomes LAYERED_WATER.topAlpha opaque, and 3 more planes of the same water sit below it, all riding the
+// live sea height. Koi swim between the top surface and plane 2 (see AMBIENT sea/cistern depths in ambientLife.ts).
+// Stacked 0.8 planes pass only 0.2^4 = 0.16% of what is below, but large alpha-blended planes sort by their centre in the
+// explorer, so the bottom plane is fully opaque by default: it writes depth and guarantees the submerged level stays hidden.
+export const LAYERED_WATER = {
+  enabled: true,
+  /** Opacity of the top surface (plane 1). */
+  topAlpha: 0.8,
+  /** Opacity of planes 2 and 3. */
+  midAlpha: 0.8,
+  /** Opacity of the bottom plane (plane 4). 1 = opaque depth-writing backstop. */
+  bottomAlpha: 1.0,
+  /** Depth (m) of planes 2, 3 and 4 below the top surface. Plane 2 must stay below the lowest koi belly. */
+  depths: [1.1, 2.1, 3.1] as readonly number[],
+  /** Thickness (m) of each lower plane box. */
+  thickness: 0.02,
+}
+/** Deep cistern basins: the invisible swim floor is SWIM_DEPTH (1.45 m) under the pool surface, so plane 2 at 1.1 m sits
+ *  below the koi and above it; planes 3 and 4 sit under the invisible floor and back the pool against the level below.
+ *  Shallow halls have a visible stone floor only 0.35 m under the water, which already backs them, so they get none. */
+export const CISTERN_LAYER_DEPTHS: readonly number[] = [1.1, 2.1, 3.1]
 
 export const waterState = { underwater: false }
 
@@ -68,19 +91,19 @@ function repeatTex(src: string) {
 
 /** Current water colour: the look's own colour, or #00E5FF while the neon theme is on. */
 function waterColor() {
-  return isNeon() ? NEON.water : W.color
+  return themeWater() ?? W.color
 }
 
 function shade() {
   const c = waterColor()
   const hi = W.glossReflectivity
   return {
-    albedoColor: Color4.create(c.r, c.g, c.b, W.clear ? W.clearAlpha : W.color.a),
+    albedoColor: Color4.create(c.r, c.g, c.b, LAYERED_WATER.enabled ? LAYERED_WATER.topAlpha : W.clear ? W.clearAlpha : W.color.a),
     metallic: W.metallic,
     roughness: W.gloss ? W.glossRoughness : W.roughness,
     specularIntensity: W.gloss ? W.glossSpecular : W.specular,
     reflectivityColor: W.gloss ? Color3.create(hi.r, hi.g, hi.b) : Color3.create(c.r, c.g, c.b),
-    transparencyMode: W.clear ? MaterialTransparencyMode.MTM_ALPHA_BLEND : MaterialTransparencyMode.MTM_OPAQUE,
+    transparencyMode: LAYERED_WATER.enabled || W.clear ? MaterialTransparencyMode.MTM_ALPHA_BLEND : MaterialTransparencyMode.MTM_OPAQUE,
     castShadows: false as const,
     texture: repeatTex(W.albedoSrc),
     bumpTexture: Material.Texture.Common({
@@ -110,6 +133,45 @@ export function waterAt(x: number, z: number): number {
   return y
 }
 
+/** Same look as the sea surface, at a given opacity (lower water layers). */
+function layerShade(alpha: number): SeaShade {
+  const base = CONFIG.water.pixelwarsSea ? seaSwellShade() : shade()
+  const c = waterColor()
+  return {
+    ...base,
+    albedoColor: Color4.create(c.r, c.g, c.b, alpha),
+    transparencyMode: alpha < 0.999 ? MaterialTransparencyMode.MTM_ALPHA_BLEND : MaterialTransparencyMode.MTM_OPAQUE,
+  }
+}
+
+let layersRoot: Entity = 0 as Entity
+/** 3 planes of the same water under the sea surface, children of a root that follows the live sea height. */
+function buildSeaLayers(): void {
+  if (!LAYERED_WATER.enabled) return
+  const S = sceneSize()
+  layersRoot = engine.addEntity()
+  Transform.create(layersRoot, { position: Vector3.create(S / 2, surfaceY, S / 2) })
+  const s = waterSize()
+  LAYERED_WATER.depths.forEach((d, i) => {
+    const bottom = i === LAYERED_WATER.depths.length - 1
+    const kind: WaterKind = bottom ? 'layerBottom' : 'layerMid'
+    const e = engine.addEntity()
+    Transform.create(e, { parent: layersRoot, position: Vector3.create(0, -d, 0), scale: Vector3.create(s - 1, LAYERED_WATER.thickness, s - 1) })
+    if (isCircle()) MeshRenderer.setCylinder(e, 0.5, 0.5)
+    else MeshRenderer.setBox(e)
+    Material.setPbrMaterial(e, layerShade(bottom ? LAYERED_WATER.bottomAlpha : LAYERED_WATER.midAlpha))
+    themedWater.push({ e, kind, gltf: false })
+    scrollTexture(e)
+  })
+  console.log('[Water] layered sea: top alpha ' + LAYERED_WATER.topAlpha + ', lower planes at -' + LAYERED_WATER.depths.join(' / -') + ' m (bottom alpha ' + LAYERED_WATER.bottomAlpha + ')')
+}
+
+function moveLayersRoot(y: number): void {
+  if (!layersRoot) return
+  const t = Transform.getMutableOrNull(layersRoot)
+  if (t) t.position.y = y
+}
+
 /** A still patch of the same water as the level sea. Not moved by the level drain. */
 export function spawnStillWater(x: number, y: number, z: number, sizeX: number, sizeZ = sizeX): Entity {
   const e = engine.addEntity()
@@ -120,6 +182,24 @@ export function spawnStillWater(x: number, y: number, z: number, sizeX: number, 
   themedWater.push({ e, kind: 'still', gltf: false })
   scrollTexture(e)
   return e
+}
+
+/** Lower water planes under a deep cistern pool surface (not moved by the level drain). Returns the created entities. */
+export function spawnPoolLayers(x: number, y: number, z: number, sizeX: number, sizeZ = sizeX): Entity[] {
+  if (!LAYERED_WATER.enabled) return []
+  const out: Entity[] = []
+  CISTERN_LAYER_DEPTHS.forEach((d, i) => {
+    const bottom = i === CISTERN_LAYER_DEPTHS.length - 1
+    const e = engine.addEntity()
+    // Inset a hair so the side faces never sit flush with the pool walls.
+    Transform.create(e, { position: Vector3.create(x, y - d, z), scale: Vector3.create(Math.max(0.1, sizeX - 0.04), LAYERED_WATER.thickness, Math.max(0.1, sizeZ - 0.04)) })
+    MeshRenderer.setBox(e)
+    Material.setPbrMaterial(e, layerShade(bottom ? LAYERED_WATER.bottomAlpha : LAYERED_WATER.midAlpha))
+    themedWater.push({ e, kind: bottom ? 'layerBottom' : 'layerMid', gltf: false })
+    scrollTexture(e)
+    out.push(e)
+  })
+  return out
 }
 
 
@@ -161,12 +241,14 @@ const SEA = {
 let seaRoot: Entity = 0 as Entity
 
 type SeaShade = Parameters<typeof Material.setPbrMaterial>[1]
-type WaterKind = 'swell' | 'rim' | 'haze' | 'wave' | 'flat' | 'still'
+type WaterKind = 'swell' | 'rim' | 'haze' | 'wave' | 'flat' | 'still' | 'layerMid' | 'layerBottom'
 const seaPending: { e: Entity; shade: SeaShade; scroll: boolean; kind: WaterKind }[] = []
 /** Every water surface that takes the theme colour (haze rings excluded), for the d20 theme swap. */
 const themedWater: { e: Entity; kind: WaterKind; gltf: boolean }[] = []
 function kindShade(kind: WaterKind): SeaShade {
   if (kind === 'rim') return seaRimShade()
+  if (kind === 'layerMid') return layerShade(LAYERED_WATER.midAlpha)
+  if (kind === 'layerBottom') return layerShade(LAYERED_WATER.bottomAlpha)
   if (kind === 'haze') return seaHazeShade()
   if (kind === 'swell' || (kind === 'still' && CONFIG.water.pixelwarsSea)) return seaSwellShade()
   return shade()
@@ -221,12 +303,12 @@ function seaMesh(src: string, shade: SeaShade, scroll: boolean, pos = Vector3.Ze
 function seaSwellShade(): SeaShade {
   const c = waterColor()
   return {
-    albedoColor: Color4.create(c.r, c.g, c.b, 1),
+    albedoColor: Color4.create(c.r, c.g, c.b, LAYERED_WATER.enabled ? LAYERED_WATER.topAlpha : 1),
     metallic: W.metallic,
     roughness: W.gloss ? W.glossRoughness : W.roughness,
     specularIntensity: W.gloss ? W.glossSpecular : W.specular,
-    reflectivityColor: W.gloss && !isNeon() ? Color3.create(W.glossReflectivity.r, W.glossReflectivity.g, W.glossReflectivity.b) : Color3.create(c.r, c.g, c.b),
-    transparencyMode: MaterialTransparencyMode.MTM_OPAQUE,
+    reflectivityColor: W.gloss && !themeWater() ? Color3.create(W.glossReflectivity.r, W.glossReflectivity.g, W.glossReflectivity.b) : Color3.create(c.r, c.g, c.b),
+    transparencyMode: LAYERED_WATER.enabled ? MaterialTransparencyMode.MTM_ALPHA_BLEND : MaterialTransparencyMode.MTM_OPAQUE,
     castShadows: false,
     texture: repeatTex(W.albedoSrc),
     bumpTexture: Material.Texture.Common({ src: W.softNormalSrc, wrapMode: TextureWrapMode.TWM_REPEAT, filterMode: TextureFilterMode.TFM_TRILINEAR }),
@@ -238,7 +320,7 @@ function seaRimShade(): SeaShade {
   const c = waterColor()
   return {
     texture: Material.Texture.Common({ src: SEA.horizon }),
-    albedoColor: Color4.create(c.r, c.g, c.b, 1),
+    albedoColor: Color4.create(c.r, c.g, c.b, LAYERED_WATER.enabled ? LAYERED_WATER.topAlpha : 1),
     emissiveTexture: Material.Texture.Common({ src: SEA.horizonGlow }),
     emissiveColor: Color3.create(SEA.rim.r, SEA.rim.g, SEA.rim.b),
     emissiveIntensity: 1,
@@ -246,7 +328,7 @@ function seaRimShade(): SeaShade {
     roughness: W.roughness,
     specularIntensity: W.specular,
     reflectivityColor: Color3.create(c.r, c.g, c.b),
-    transparencyMode: MaterialTransparencyMode.MTM_OPAQUE,
+    transparencyMode: LAYERED_WATER.enabled ? MaterialTransparencyMode.MTM_ALPHA_BLEND : MaterialTransparencyMode.MTM_OPAQUE,
     castShadows: false,
   }
 }
@@ -345,11 +427,13 @@ export function setWaterLevel(y: number): void {
   // Pixelwars sea: only the root moves; its children (meshes, haze) are placed relative to it.
   const move = seaRoot ? surfaceEnts.filter(e => e === seaRoot) : surfaceEnts
   for (const e of move) { const t = Transform.getMutableOrNull(e); if (t) t.position.y = y }
+  moveLayersRoot(y)
   console.log('[Water] surface moved to y=' + y.toFixed(2))
 }
 function moveSurface(y: number): void {
   const move = seaRoot ? surfaceEnts.filter(e => e === seaRoot) : surfaceEnts
   for (const e of move) { const t = Transform.getMutableOrNull(e); if (t) t.position.y = y }
+  moveLayersRoot(y)
 }
 
 // ─── Core-loop drain (Luke, Dec 17) ───────────────────────────────────────────
@@ -814,6 +898,7 @@ export function setupWater(): void {
   else if (!CONFIG.water.waves) addFlatPlane()
   else if (isMobile()) addWaveMesh(liteSrc(), true)
   else watchMobile(addWaveMesh(fullSrc(), true))
+  buildSeaLayers()
   initPool()
   // Preload the lily pad / wade ripple texture (water-ring.png) with the full ring pool.
   if (CONFIG.water.ripples) while (rings.length < RING_POOL) makeRing()

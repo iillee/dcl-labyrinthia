@@ -1,16 +1,11 @@
 /**
- * cisterns.ts — arch-infill walls around fully framed deck holes, each with its own water plane.
+ * cisterns.ts — arch-infill walls around framed multi-hole cistern chambers, each with its own water plane.
  *
- * A cistern starts as a 4-sided level hole (voids.ts): the square between four tiles. Neighbouring holes
- * on the same deck join into one larger cistern. Walls go on the outer arches only; a shared side stays
- * open, and the water continues under that walkway. The cistern water uses the same look as the level sea,
- * fills each enclosed hole, and catches the shared lily pads as the sea drains. The plane is independent of setWaterDrainStage;
- * draining a cistern later is a separate step. Bowl holes are left open.
- *
- * Infill GLB (assets/models/archinfill/arch-infill.glb), tiles32 native, placed at TILE_SCALE.
- * The engine mirrors glTF X, same as the tile colliders: the back face sits on local x = 0 and the
- * moulding runs to local x = -10. Length is along Z, deck origin like the other tiles.
- * Body is tinted with the same tileMaterial terracotta as the walkways.
+ * Supports two cistern feels:
+ * Every cistern pool (formerly 'shallow' halls and 'deep' basins alike) now uses the same water as the open sea (Luke, Dec 27):
+ * the 80% top surface + 3 lower water planes (LAYERED_WATER) and an invisible swim collider at SWIM_DEPTH below the pool surface.
+ * The old visible stone floor of the shallow halls is gone: seen through the 80% top it washed the pool colour out.
+ * Upper-layer tile piers dropping into the chamber interior are preserved (Basilica Cistern vibe).
  */
 import {
   engine, Entity, Transform, GltfContainer, GltfContainerLoadingState, GltfNodeModifiers,
@@ -18,14 +13,24 @@ import {
 } from '@dcl/sdk/ecs'
 import { Quaternion, Vector3 } from '@dcl/sdk/math'
 import { CONFIG } from '../config'
-import { TILE_SCALE } from './generator'
+import { TILE_SCALE, MIN_Y } from './generator'
 import { tileMaterial } from './render'
 import { CisternPick } from './cisternPick'
-import { spawnStillWater, SWIM_DEPTH, setPoolSurfaces } from '../client/water'
-import { cisternWallBox, setLapBarriers } from '../client/waterLapPlan'
+import { spawnStillWater, spawnPoolLayers, SWIM_DEPTH, setPoolSurfaces } from '../client/water'
+import { cisternWallBox, setLapBarriers, setLapPools } from '../client/waterLapPlan'
 import { onThemeChange } from '../client/themeState'
 
 const MASK = ColliderLayer.CL_PHYSICS | ColliderLayer.CL_POINTER
+/** Deck top above a tile origin (native 0.25 at TILE_SCALE), as in waterLevel.ts. */
+const DECK_TOP = 0.25 * TILE_SCALE
+/** Gap from a deck top to the stage sea water just below it: lowest deck top (MIN_Y + DECK_TOP = 3.38) - CONFIG.water.y (1.58) = 1.80 m.
+ *  Measured on seeds 10175 / 515007 / 12345: every cistern deck sits exactly 1.800 m above the stage water below it. */
+export const SEA_DECK_GAP = MIN_Y + DECK_TOP - CONFIG.water.y
+/** Water height of a cistern pool: the same elevation as the stage sea water beside its deck (Luke, Dec 27),
+ *  i.e. SEA_DECK_GAP (1.80 m) below the rim. Replaces the old 0.5 m (shallow halls) / 1.2 m (deep basins) drops. */
+export function cisternWaterY(c: { walkTopY: number }): number {
+  return c.walkTopY - SEA_DECK_GAP
+}
 
 export type { CisternPick }
 
@@ -33,6 +38,8 @@ let ents: Entity[] = []
 let pending: Entity[] = []
 let walls: Entity[] = []
 let pumpOn = false
+
+const poolWaterY = cisternWaterY
 
 function pumpWalls(): void {
   pending = pending.filter(e => {
@@ -62,7 +69,7 @@ function spawnWall(w: CisternPick['walls'][number]): void {
     scale: Vector3.create(TILE_SCALE, TILE_SCALE, TILE_SCALE),
   })
   GltfContainer.create(e, { src: CONFIG.cisterns.src, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
-  GltfNodeModifiers.create(e, { modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, CONFIG.cisterns.src) }] })
+  GltfNodeModifiers.createOrReplace(e, { modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, CONFIG.cisterns.src) }] })
   ents.push(e)
   walls.push(e)
   pending.push(e)
@@ -73,10 +80,12 @@ function spawnWall(w: CisternPick['walls'][number]): void {
 }
 
 function spawnPool(pick: CisternPick): void {
-  const y = pick.walkTopY - CONFIG.cisterns.waterDrop
+  const y = poolWaterY(pick)
   for (const p of pick.pools) {
+    // Same layered water as the open sea: 80% top surface + 3 lower planes (1.1 / 2.1 / 3.1 m below, bottom one opaque).
     ents.push(spawnStillWater(p.x, y, p.z, p.sx, p.sz))
-    // The scene-wide swim floor drains away. Keep a floor below each local patch.
+    ents.push(...spawnPoolLayers(p.x, y, p.z, p.sx, p.sz))
+    // Invisible swim floor, top at SWIM_DEPTH (1.45 m) below the pool surface, like the sea swim floor. No visible floor.
     const floor = engine.addEntity()
     Transform.create(floor, {
       position: Vector3.create(p.x, y - SWIM_DEPTH - 0.5, p.z),
@@ -87,7 +96,7 @@ function spawnPool(pick: CisternPick): void {
   }
 }
 
-// d20 theme swap: repaint loaded cistern walls; walls still loading are repainted by pumpWalls (tileMaterial reads the theme).
+// d20 theme swap: repaint loaded cistern walls (pool water follows the theme through water.ts themedWater).
 onThemeChange(() => {
   walls = walls.filter(e => Transform.getOrNull(e))
   for (const e of walls) {
@@ -95,9 +104,9 @@ onThemeChange(() => {
     GltfNodeModifiers.createOrReplace(e, { modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, CONFIG.cisterns.src) }] })
   }
 })
-
 export function clearCisterns(): void {
   setLapBarriers([])
+  setLapPools([])
   for (const e of ents) if (Transform.getOrNull(e)) engine.removeEntity(e)
   setPoolSurfaces([])
   ents = []
@@ -109,16 +118,16 @@ export function clearCisterns(): void {
   }
 }
 
-/** Wall a few framed holes and give each its own water. Call after the tiles and bowls exist. */
+/** Wall framed multi-hole cisterns and give each its own layered water (same setup for every pool). */
 export function placeCisterns(picks: CisternPick[]): void {
   clearCisterns()
-  setPoolSurfaces(picks.flatMap(c => c.pools.map(p => ({ ...p, y: c.walkTopY - CONFIG.cisterns.waterDrop }))))
-  // Arch-infill walls seal cisterns off from the open sea: shoreline ripples skip enclosed water.
+  setPoolSurfaces(picks.flatMap(c => c.pools.map(p => ({ ...p, y: poolWaterY(c) }))))
+  setLapPools(picks.flatMap(c => c.pools.map(p => ({ ...p, y: poolWaterY(c) }))))
   setLapBarriers(picks.flatMap(c => c.walls.map(w => cisternWallBox(w, TILE_SCALE))))
   for (const pick of picks) {
     for (const w of pick.walls) spawnWall(w)
     spawnPool(pick)
   }
-  const bits = picks.map(p => `(${p.center.x.toFixed(0)},${p.center.z.toFixed(0)} L${p.deckLevel} x${p.holes.length} y${(p.walkTopY - CONFIG.cisterns.waterDrop).toFixed(1)})`)
+  const bits = picks.map(p => `(${p.center.x.toFixed(0)},${p.center.z.toFixed(0)} L${p.deckLevel} x${p.holes.length} ${p.kind ?? 'deep'} pil=${p.pillars ?? 0} y${poolWaterY(p).toFixed(1)})`)
   console.log(`[Cisterns] ${picks.length} pools, own water (ignores level drain): ${bits.join(' ') || 'none'}`)
 }

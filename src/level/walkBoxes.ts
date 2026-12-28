@@ -5,6 +5,7 @@ type Lat = 0 | 1
 const HALF_CELL = CELL / 2
 const PIER_HALF = 5 * TILE_SCALE
 const DECK_TOP = 0.25 * TILE_SCALE
+const ARCH_BAND = 15.5 * TILE_SCALE
 export interface WalkBox { x0: number; x1: number; z0: number; z1: number }
 
 export function cellCenter(lat: Lat, gx: number, gz: number): { x: number; z: number } {
@@ -28,19 +29,24 @@ export function tileWalkBoxes(p: Placed): WalkBox[] {
   return boxes
 }
 
-/** Cisterns occupy solid vertical prisms down to grade. Check each bay
- * and its connectors separately so an elbow leaves its fourth corner free.
- * Shared edges are intentional. A deck above the rim may span the opening,
- * but its continuous central pier must also stay outside. */
+/** Cisterns occupy open vaulted chambers at rimY. Same-level or lower walkways
+ * and landmarks cannot cut through the basin. Upper-layer tiles whose arches
+ * clear the rim ARE allowed to drop their central piers straight through the
+ * cistern interior (Basilica Cistern effect). */
 export function cisternIsClear(openings: WalkBox[], rimY: number, tiles: Placed[],
   landmarks: { x: number; z: number }[]): boolean {
   const hits = (b: WalkBox) => openings.some(a =>
     b.x0 < a.x1 && b.x1 > a.x0 && b.z0 < a.z1 && b.z1 > a.z0)
-  if (landmarks.some(p => hits({x0:p.x-22, x1:p.x+22, z0:p.z-22, z1:p.z+22}))) return false
+  if (landmarks.some(p => hits({ x0: p.x - 22, x1: p.x + 22, z0: p.z - 22, z1: p.z + 22 }))) return false
   for (const tile of tiles) {
     const boxes = tileWalkBoxes(tile)
-    if (hits(boxes[0])) return false
-    if (tile.y + DECK_TOP <= rimY + 0.01 && boxes.some(hits)) return false
+    const tileTop = tile.y + DECK_TOP
+    if (tileTop <= rimY + 0.01) {
+      if (boxes.some(hits)) return false
+    } else {
+      // Upper tile: its central pier may stand inside the cistern, provided its arch clears the rim.
+      if (boxes.some(hits) && tile.y - ARCH_BAND < rimY + 2.0) return false
+    }
   }
   return true
 }

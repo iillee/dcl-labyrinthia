@@ -2054,8 +2054,35 @@ function unitResting(u: OrbUnit): boolean {
   if (u === U && (held || picking || dropping || throwing)) return false
   return orbVisible(u)
 }
+/**
+ * Bowl drain delay (Luke, Dec 23): a dropped / thrown orb rolling inside a bowl only counted as seated once the throw physics
+ * put it to sleep (speed < sleepSpeed for 0.15 s within 1.2 native of the centre, or on a flat-enough patch). The heavy orb
+ * swings back and forth across the bowl for seconds before that, so the drain started late. Now an orb that is rolling on the
+ * bowl surface inside the rim counts as seated as soon as it is trapped: its speed is below what it would need to climb back
+ * out over the rim (energy check, with margin). A fast orb skimming across the bowl is not trapped and does not count; an
+ * airborne orb (still flying / bouncing) never counts until it is rolling on the surface.
+ */
+function rollingTrappedInBowl(u: OrbUnit, b: PinkBowl): boolean {
+  if (u !== U || !throwing || thrown === null || thrown.mode !== 'rolling') return false
+  if (waterHolds.some(h => h.unit === u)) return false
+  const sc = pinkScale()
+  const d = Math.hypot(thrown.x - b.x, thrown.z - b.z)
+  if (d > BOWL_RIM_NATIVE * sc) return false
+  if (pinkBowlAt(thrown.x, thrown.z) !== b) return false
+  // Must be riding this bowl's surface (not rolling on a deck above / beside it).
+  if (Math.abs(bowlSurfaceY(b, thrown.x, thrown.z) - thrown.deckY) > 0.3) return false
+  const rise = Math.max(0, b.top - bowlSurfaceY(b, thrown.x, thrown.z)) * BOWL_CAPTURE_MARGIN
+  const gEff = CONFIG.key.throw.gravity * CONFIG.key.roll.slopeGravityMult
+  const escapeSpeed = Math.sqrt(2 * gEff * rise)
+  return Math.hypot(thrown.vx, thrown.vz) < Math.max(BOWL_CAPTURE_MIN_SPEED, escapeSpeed)
+}
+/** Extra climb (fraction of the height to the rim) required before an orb counts as able to leave the bowl. */
+const BOWL_CAPTURE_MARGIN = 1.15
+/** Floor for the capture speed (m/s) near the rim, where the height to the rim is ~0. */
+const BOWL_CAPTURE_MIN_SPEED = 0.6
 function inBowl(u: OrbUnit, b: PinkBowl | null): boolean {
-  if (b === null || !unitResting(u)) return false
+  if (b === null) return false
+  if (!unitResting(u)) return rollingTrappedInBowl(u, b)
   const p = u.restPos ?? u.spot!
   return Math.hypot(p.x - b.x, p.z - b.z) <= BOWL_RIM_NATIVE * pinkScale()
 }

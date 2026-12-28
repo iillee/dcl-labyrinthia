@@ -3,7 +3,7 @@ import { Color4, Color3, Quaternion, Vector3 } from '@dcl/sdk/math'
 import { getWaterLevel, getWaterDrainStage } from '../client/water'
 import { grantEquipment } from '../client/abilityState'
 import { Court, steps, chestsEnabled } from './expedition'
-import { onThemeChange, isNeon, NEON } from '../client/themeState'
+import { onThemeChange, themeBlocks } from '../client/themeState'
 
 const wood = Color4.create(.34,.105,.035,1)
 const iron = Color4.create(.09,.08,.09,1)
@@ -13,7 +13,8 @@ const v = Vector3.create
 /** Pedestal step blocks (stone), repainted when a d20 toggles the theme. */
 const stoneBlocks: { e: Entity; stone: Color4 }[] = []
 function stoneNow(stone: Color4): Color4 {
-  return isNeon() ? Color4.create(NEON.blocks[0], NEON.blocks[1], NEON.blocks[2], 1) : stone
+  const t = themeBlocks()
+  return t ? Color4.create(t[0], t[1], t[2], 1) : stone
 }
 onThemeChange(() => {
   for (let i = stoneBlocks.length - 1; i >= 0; i--) {

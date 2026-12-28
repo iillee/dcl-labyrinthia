@@ -10,7 +10,7 @@
  * Respawn uses the normal spawn teleport (session.ts teleportPlayerToSpawn). No level or generation restart.
  * Tuning: CONFIG.drown in src/config.ts. Hooked in from swim.ts (setupDrown()).
  */
-import { engine, Transform, InputModifier } from '@dcl/sdk/ecs'
+import { engine, Entity, Transform, InputModifier, AudioSource, AssetLoad } from '@dcl/sdk/ecs'
 import { Color4 } from '@dcl/sdk/math'
 import ReactEcs, { Label, UiEntity } from '@dcl/sdk/react-ecs'
 import { isMobile } from '@dcl/sdk/platform'
@@ -37,6 +37,28 @@ let teleported = false
 let inputLocked = false
 let built = false
 
+/** Luke's drown clip (Dec 27): 0.96 s, peak -11.6 dBFS. Global one-shot on a camera-parented AudioSource (like uiSounds.ts),
+ *  so it plays at full volume and is not cut off by the respawn teleport. */
+const DROWN_SOUND_SRC = 'assets/sounds/drown.wav'
+const DROWN_SOUND_VOLUME = 1
+let drownSoundEnt: Entity = 0 as Entity
+
+function initDrownSound(): void {
+  if (drownSoundEnt) return
+  AssetLoad.create(engine.addEntity(), { assets: [DROWN_SOUND_SRC] })
+  drownSoundEnt = engine.addEntity()
+  Transform.create(drownSoundEnt, { parent: engine.CameraEntity })
+  AudioSource.create(drownSoundEnt, { audioClipUrl: DROWN_SOUND_SRC, playing: false, loop: false, volume: DROWN_SOUND_VOLUME, global: true })
+}
+
+/** Plays once per drown: called only from die(), which runs once when air reaches 0. */
+function playDrownSound(): void {
+  initDrownSound()
+  const a = AudioSource.getMutableOrNull(drownSoundEnt)
+  if (a) { a.playing = false; a.currentTime = 0 }
+  AudioSource.createOrReplace(drownSoundEnt, { audioClipUrl: DROWN_SOUND_SRC, playing: true, loop: false, volume: DROWN_SOUND_VOLUME, global: true, currentTime: 0 })
+}
+
 function setInputLocked(lock: boolean): void {
   if (lock === inputLocked) return
   try {
@@ -61,12 +83,14 @@ function die(): void {
   teleported = false
   drownState.barVisible = false
   setInputLocked(true)
+  playDrownSound()
   console.log('[Drown] drowned')
 }
 
 export function setupDrown(): void {
   if (built || !D.enabled) return
   built = true
+  initDrownSound()
   engine.addSystem((dt: number) => {
     if (!Transform.has(engine.PlayerEntity)) return
 

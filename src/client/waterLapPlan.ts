@@ -151,6 +151,8 @@ type Footprint = {
   boxes: WalkBox[]
   /** Ramp cross-section outline at the water plane (world XZ), if this tile is a ramp. */
   outline?: Edge[]
+  /** Wall footprints are already filtered to those the water meets. */
+  wall?: boolean
 }
 
 const outlineCache = new Map<string, Edge[]>()
@@ -285,6 +287,31 @@ function rampHitsWater(p: Placed, waterY: number): boolean {
   return top > waterY + 0.04 && bottom < waterY
 }
 
+
+/** Portions of edge e whose water-side probe lies inside a wall footprint (analytic, boxes only). */
+function wallCuts(e: Edge, self: number, footprints: Footprint[], lo: number, hi: number): Array<[number, number]> {
+  const horiz = e.nz !== 0
+  const cuts: Array<[number, number]> = []
+  for (let j = 0; j < footprints.length; j++) {
+    if (j === self) continue
+    const o = footprints[j]
+    if (!o.wall || !o.boxes.length) continue
+    for (const b of o.boxes) {
+      if (horiz) {
+        const probe = e.z0 + e.nz * 0.15
+        if (!(probe > b.z0 && probe < b.z1)) continue
+        const a = Math.max(lo, b.x0), c = Math.min(hi, b.x1)
+        if (c > a) cuts.push([a, c])
+      } else {
+        const probe = e.x0 + e.nx * 0.15
+        if (!(probe > b.x0 && probe < b.x1)) continue
+        const a = Math.max(lo, b.z0), c = Math.min(hi, b.z1)
+        if (c > a) cuts.push([a, c])
+      }
+    }
+  }
+  return cuts
+}
 /**
  * Outer waterline edges for the current tiles. `waterAt` is the live surface (sea or a cistern pool).
  * `near` optionally keeps only segments within `range` of a point (player culling).
@@ -295,7 +322,16 @@ export function planLapSegments(
   near?: { x: number; z: number; range: number },
 ): LapSeg[] {
   if (!CONFIG.water.enabled || !CONFIG.water.lap.enabled || !tiles.length) return []
-  const footprints: Footprint[] = tiles.map(p => {
+  const margin = 96
+  const localTiles = near
+    ? tiles.filter(p => {
+        const c = boxesCenter(p)
+        const dx = c.x - near.x, dz = c.z - near.z
+        const reach = near.range + margin
+        return dx * dx + dz * dz <= reach * reach
+      })
+    : tiles
+  const footprints: Footprint[] = localTiles.map(p => {
     const y = waterAt(
       // cell centre is not needed; origin-relative centre of the pier is enough for the first pass
       boxesCenter(p).x,
@@ -309,8 +345,19 @@ export function planLapSegments(
     return { boxes: tileHitsWater(p, y) ? boxesAtDepth(p, y) : [] }
   })
 
+  for (const w of lapWalls) {
+    if (near) {
+      const dx = w.x - near.x, dz = w.z - near.z
+      const reach = near.range + margin + 32
+      if (dx * dx + dz * dz > reach * reach) continue
+    }
+    const wy = waterAt(w.x, w.z)
+    const boxes = lapWallBoxes(w, wy)
+    if (boxes.length) footprints.push({ boxes, wall: true })
+  }
+
   const segs: LapSeg[] = []
-  for (let i = 0; i < tiles.length; i++) {
+  for (let i = 0; i < footprints.length; i++) {
     const fp = footprints[i]
     if (!fp.boxes.length && !(fp.outline && fp.outline.length)) continue
     const ramp = !!fp.outline
@@ -318,31 +365,51 @@ export function planLapSegments(
       const mx = (e.x0 + e.x1) / 2
       const mz = (e.z0 + e.z1) / 2
       const waterY = waterAt(mx + e.nx * OUT, mz + e.nz * OUT)
-      if (ramp ? !rampHitsWater(tiles[i], waterY) : !tileHitsWater(tiles[i], waterY)) continue
-      // Drop seams that sit against another tile's wet footprint.
-      let shared = false
-      for (let j = 0; j < tiles.length; j++) {
+      if (!fp.wall && (ramp ? !rampHitsWater(localTiles[i], waterY) : !tileHitsWater(localTiles[i], waterY))) continue
+      // Drop seams that sit against another wet footprint. Only the covered part of the edge is
+      // removed, so the exposed pier-end beside a recessed wall still laps and meets the wall face.
+      const horiz = e.nz !== 0
+      const lo = horiz ? Math.min(e.x0, e.x1) : Math.min(e.z0, e.z1)
+      const hi = horiz ? Math.max(e.x0, e.x1) : Math.max(e.z0, e.z1)
+      // Original seam rule: an edge whose midpoint sits against another tile is dropped whole.
+      // Only walls trim partially, so the exposed pier-end beside a recessed wall still laps.
+      let sharedTile = false
+      let touchWall = false
+      for (let j = 0; j < footprints.length; j++) {
         if (j === i) continue
         const o = footprints[j]
         if (!o.boxes.length && !(o.outline && o.outline.length)) continue
-        if (insideFootprint(o, mx + e.nx * OUT, mz + e.nz * OUT, 0.15)) { shared = true; break }
+        if (!insideFootprint(o, mx + e.nx * 0.15, mz + e.nz * 0.15, 0.15)) continue
+        if (o.wall) touchWall = true
+        else { sharedTile = true; break }
       }
-      if (shared) continue
-      const len = Math.hypot(e.x1 - e.x0, e.z1 - e.z0)
-      if (len < MIN_EDGE) continue
-      if (near) {
-        const dx = mx - near.x, dz = mz - near.z
-        const reach = near.range + len / 2
-        if (dx * dx + dz * dz > reach * reach) continue
+      if (sharedTile) continue
+      const cuts = touchWall ? wallCuts(e, i, footprints, lo, hi) : []
+      for (const [a, c] of subtract(lo, hi, cuts)) {
+        const len = c - a
+        if (len < MIN_EDGE) continue
+        const mid = (a + c) / 2
+        const px = horiz ? mid : e.x0
+        const pz = horiz ? e.z0 : mid
+        const waterY2 = waterAt(px + e.nx * OUT, pz + e.nz * OUT)
+        if (near) {
+          const dx = px - near.x, dz = pz - near.z
+          const reach = near.range + len / 2
+          if (dx * dx + dz * dz > reach * reach) continue
+        }
+        segs.push({ x: px, z: pz, len, yaw: yawOf(e.nx, e.nz), nx: e.nx, nz: e.nz, waterY: waterY2 })
       }
-      segs.push({ x: mx, z: mz, len, yaw: yawOf(e.nx, e.nz), nx: e.nx, nz: e.nz, waterY })
     }
   }
   const merged = mergeColinear(segs)
   // Cisterns / closed courtyards: drop edges whose water side is an enclosed pocket, not the open sea.
-  const open = merged.filter(dropEnclosed(footprints))
+  const open = merged.filter(dropEnclosed(footprints, near))
+  // Range culling can drop the far tiles that close a cistern, so the flood fill alone
+  // leaks. Cistern pools are registered explicitly: any shoreline whose water side sits in a
+  // pool at that pool's own water height is interior and gets no ripple.
+  const kept = lapPools.length ? open.filter(seg => !inCisternPool(seg)) : open
   merged.length = 0
-  merged.push(...open)
+  merged.push(...kept)
   markConcaveEnds(merged, footprints)
   if (near) {
     merged.sort((a, b) => {
@@ -596,6 +663,188 @@ export function assignStickySlots<T>(
   return out
 }
 
+
+// ─── Arch-infill walls (city + cistern) ─────────────────────────────────────
+
+export type LapWall = {
+  x: number; y: number; z: number; r: number
+  src?: string
+  /** World Y of the bottom of this wall piece (shortened bNN walls end higher). */
+  bottomY?: number
+}
+
+let lapWalls: LapWall[] = []
+
+/** Register arch-infill walls so shoreline ripples follow their recessed faces. */
+export function setLapWalls(walls: LapWall[]): void {
+  lapWalls = walls.map(w => ({ ...w }))
+}
+
+const WALL_TOP_NATIVE = -4.25
+const WALL_FULL_BOTTOM_NATIVE = -101.25
+
+/**
+ * Plan cross-section of arch-infill.glb (gltf native, before the DCL X flip).
+ * ends = outer |z| of the bands whose x-range is [4,6], [3,7], [2,8], [1,9].
+ * A band is absent when its end equals the previous end. Below the spring (-15.3) the
+ * shaft profile is constant and reaches the neighbouring piers at |z| = 11.08.
+ */
+const WALL_PROFILE: Array<{ y: number; ends: [number, number, number, number] }> = [
+  { y: -4.26, ends: [0, 0, 0, 0.08] },
+  { y: -4.51, ends: [0, 0, 0, 1.98] },
+  { y: -4.76, ends: [0, 0, 0, 3.18] },
+  { y: -5.01, ends: [0, 0, 0, 3.78] },
+  { y: -5.26, ends: [0, 0, 0.08, 4.39] },
+  { y: -5.51, ends: [0, 0, 1.98, 4.99] },
+  { y: -5.76, ends: [0, 0, 3.00, 5.55] },
+  { y: -6.01, ends: [0, 0, 3.61, 5.88] },
+  { y: -6.26, ends: [0, 0.08, 4.21, 6.20] },
+  { y: -6.51, ends: [0, 1.98, 4.81, 6.53] },
+  { y: -6.76, ends: [0, 2.83, 5.23, 6.86] },
+  { y: -7.01, ends: [0, 3.43, 5.55, 7.18] },
+  { y: -7.26, ends: [0.08, 4.03, 5.88, 7.51] },
+  { y: -7.51, ends: [1.98, 4.58, 6.20, 7.81] },
+  { y: -7.76, ends: [2.65, 4.90, 6.53, 8.00] },
+  { y: -8.01, ends: [3.25, 5.23, 6.86, 8.20] },
+  { y: -8.26, ends: [3.86, 5.55, 7.14, 8.39] },
+  { y: -8.51, ends: [4.25, 5.88, 7.33, 8.58] },
+  { y: -8.76, ends: [4.58, 6.20, 7.52, 8.77] },
+  { y: -9.01, ends: [4.90, 6.46, 7.71, 8.96] },
+  { y: -9.26, ends: [5.23, 6.66, 7.91, 9.16] },
+  { y: -9.51, ends: [5.55, 6.85, 8.10, 9.35] },
+  { y: -9.76, ends: [5.79, 7.04, 8.29, 9.54] },
+  { y: -10.01, ends: [5.98, 7.23, 8.48, 9.64] },
+  { y: -10.26, ends: [6.17, 7.42, 8.67, 9.74] },
+  { y: -10.51, ends: [6.37, 7.62, 8.77, 9.85] },
+  { y: -10.76, ends: [6.56, 7.80, 8.88, 9.95] },
+  { y: -11.01, ends: [6.75, 7.91, 8.98, 10.05] },
+  { y: -11.26, ends: [6.94, 8.01, 9.08, 10.16] },
+  { y: -11.51, ends: [7.04, 8.11, 9.19, 10.26] },
+  { y: -11.76, ends: [7.14, 8.22, 9.29, 10.36] },
+  { y: -12.01, ends: [7.25, 8.32, 9.39, 10.47] },
+  { y: -12.26, ends: [7.35, 8.42, 9.50, 10.57] },
+  { y: -12.51, ends: [7.46, 8.53, 9.60, 10.64] },
+  { y: -12.76, ends: [7.56, 8.63, 9.68, 10.68] },
+  { y: -13.01, ends: [7.66, 8.71, 9.71, 10.71] },
+  { y: -13.26, ends: [7.74, 8.74, 9.74, 10.74] },
+  { y: -13.51, ends: [7.78, 8.78, 9.78, 10.78] },
+  { y: -13.76, ends: [7.81, 8.81, 9.81, 10.81] },
+  { y: -14.01, ends: [7.84, 8.84, 9.84, 10.84] },
+  { y: -14.26, ends: [7.87, 8.87, 9.87, 10.87] },
+  { y: -14.51, ends: [7.91, 8.91, 9.91, 10.91] },
+  { y: -14.76, ends: [7.94, 8.94, 9.94, 10.94] },
+  { y: -15.01, ends: [7.97, 8.97, 9.97, 10.97] },
+  { y: -15.26, ends: [8.01, 9.01, 10.01, 11.08] },
+  { y: -15.51, ends: [8, 9, 10, 11.08] },
+]
+const WALL_BAND_X: Array<[number, number]> = [[4, 6], [3, 7], [2, 8], [1, 9]]
+/** Doorway opening half-width, native (20 m). */
+const DOOR_OPEN_HALF = 5
+
+function doorCrownNative(src: string | undefined): number | null {
+  if (!src || src.indexOf('door') < 0) return null
+  const m = /door-s(\d)/.exec(src)
+  if (!m) return -10.25
+  const crowns: Record<string, number> = { '3': -19.10, '4': -29.85, '5': -40.60, '6': -51.40, '7': -62.15, '8': -72.90 }
+  return crowns[m[1]] ?? -10.25
+}
+
+function profileEnds(nativeY: number): [number, number, number, number] {
+  const keys = WALL_PROFILE
+  if (nativeY <= keys[keys.length - 1].y) return keys[keys.length - 1].ends
+  if (nativeY >= keys[0].y) return keys[0].ends
+  for (let i = 0; i < keys.length - 1; i++) {
+    const a = keys[i], b = keys[i + 1]
+    if (nativeY <= a.y && nativeY >= b.y) {
+      const t = (a.y - nativeY) / (a.y - b.y)
+      return [0, 1, 2, 3].map(k => a.ends[k] + (b.ends[k] - a.ends[k]) * t) as [number, number, number, number]
+    }
+  }
+  return keys[keys.length - 1].ends
+}
+
+function rotateLocal(x: number, z: number, r: number): [number, number] {
+  switch (((r % 4) + 4) % 4) {
+    case 1: return [z, -x]
+    case 2: return [-x, -z]
+    case 3: return [-z, x]
+    default: return [x, z]
+  }
+}
+
+/** glTF-native rectangle -> world XZ box. DCL flips glTF X on import; rotation matches spawnWall (r * 90). */
+function gltfRectToWorld(w: LapWall, gx0: number, gx1: number, gz0: number, gz1: number): WalkBox {
+  const corners: Array<[number, number]> = [[-gx0, gz0], [-gx0, gz1], [-gx1, gz0], [-gx1, gz1]]
+  const xs: number[] = [], zs: number[] = []
+  for (const [lx, lz] of corners) {
+    const [rx, rz] = rotateLocal(lx, lz, w.r)
+    xs.push(w.x + rx * TILE_SCALE)
+    zs.push(w.z + rz * TILE_SCALE)
+  }
+  return { x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) }
+}
+
+function wallBottomY(w: LapWall): number {
+  return w.bottomY ?? (w.y + WALL_FULL_BOTTOM_NATIVE * TILE_SCALE)
+}
+
+function wallHitsWater(w: LapWall, waterY: number): boolean {
+  const top = w.y + WALL_TOP_NATIVE * TILE_SCALE
+  return top > waterY + 0.04 && wallBottomY(w) < waterY - 0.02
+}
+
+/** One rectangle on the recessed main face, or two jambs when a doorway is open. */
+function wallRectsNative(w: LapWall, nativeY: number, splitDoor: boolean): Array<[number, number, number, number]> {
+  const ends = profileEnds(nativeY)
+  const outer = ends[3]
+  if (outer < 0.05) return []
+  let x0 = 4, x1 = 6
+  let prev = 0
+  for (let k = 0; k < 4; k++) {
+    if (ends[k] - prev > 0.02) {
+      x0 = WALL_BAND_X[k][0]
+      x1 = WALL_BAND_X[k][1]
+      break
+    }
+    prev = Math.max(prev, ends[k])
+  }
+  const crown = doorCrownNative(w.src)
+  const open = splitDoor && crown !== null && nativeY < crown - 0.01
+  if (!open) return [[x0, x1, -outer, outer]]
+  if (outer <= DOOR_OPEN_HALF + 0.05) return []
+  return [[x0, x1, DOOR_OPEN_HALF, outer], [x0, x1, -outer, -DOOR_OPEN_HALF]]
+}
+/** World boxes of a wall's solid cross-section at waterY. Empty if the water misses the wall. */
+export function lapWallBoxes(w: LapWall, waterY: number): WalkBox[] {
+  if (!wallHitsWater(w, waterY)) return []
+  const nativeY = (waterY - w.y) / TILE_SCALE
+  return wallRectsNative(w, nativeY, true).map(([x0, x1, z0, z1]) => gltfRectToWorld(w, x0, x1, z0, z1))
+}
+
+/** Static barrier boxes (shaft profile, doorways open) used to keep enclosed pockets closed. */
+function wallBarrierBoxes(w: LapWall): WalkBox[] {
+  return wallRectsNative(w, -20, true).map(([x0, x1, z0, z1]) => gltfRectToWorld(w, x0, x1, z0, z1))
+}
+
+/** Cistern pool surfaces (world XZ rect + own water height). Interior shorelines are suppressed. */
+let lapPools: Array<{ x: number; z: number; y: number; sx: number; sz: number }> = []
+
+/** Register cistern pool rectangles. Call whenever cisterns are placed or cleared. */
+export function setLapPools(next: Array<{ x: number; z: number; y: number; sx: number; sz: number }>): void {
+  lapPools = next.map(p => ({ x: p.x, z: p.z, y: p.y, sx: p.sx, sz: p.sz }))
+}
+
+function inCisternPool(s: LapSeg): boolean {
+  const px = s.x + s.nx * OUT
+  const pz = s.z + s.nz * OUT
+  for (const p of lapPools) {
+    if (Math.abs(s.waterY - p.y) > 0.25) continue
+    if (Math.abs(px - p.x) <= p.sx / 2 + 0.05 && Math.abs(pz - p.z) <= p.sz / 2 + 0.05) return true
+    if (Math.abs(s.x - p.x) <= p.sx / 2 - 0.05 && Math.abs(s.z - p.z) <= p.sz / 2 - 0.05) return true
+  }
+  return false
+}
+
 // ─── Enclosed water (cisterns, closed-off courtyards) ─────────────────────────
 
 /** Extra solid barriers at the waterline that are not tiles: cistern arch-infill walls. */
@@ -648,8 +897,15 @@ function cellIndex(lines: number[], v: number): number {
  * wall edges), starting from outside the bounding box. Water cells never reached from outside are
  * enclosed pockets.
  */
-function dropEnclosed(footprints: Footprint[]): (s: LapSeg) => boolean {
-  const boxes: WalkBox[] = [...lapBarriers]
+function cxLine(lines: number[], i: number, n: number): number {
+  if (i === 0) return lines[0] - 1
+  if (i === n - 1) return lines[lines.length - 1] + 1
+  return (lines[i - 1] + lines[i]) / 2
+}
+function dropEnclosed(footprints: Footprint[], near?: { x: number; z: number; range: number }): (s: LapSeg) => boolean {
+  // Registered walls replace the coarse outer-envelope barrier boxes: those envelopes fill the
+  // recess in front of the wall face and would swallow the wall shoreline.
+  const boxes: WalkBox[] = lapWalls.length ? lapWalls.filter(w => !near || ((w.x - near.x) * (w.x - near.x) + (w.z - near.z) * (w.z - near.z)) <= (near.range + 160) * (near.range + 160)).flatMap(wallBarrierBoxes) : [...lapBarriers]
   const outlines: Edge[][] = []
   for (const f of footprints) {
     boxes.push(...f.boxes)
@@ -664,13 +920,35 @@ function dropEnclosed(footprints: Footprint[]): (s: LapSeg) => boolean {
   const cx = (i: number) => i === 0 ? xs[0] - 1 : i === xs.length ? xs[xs.length - 1] + 1 : (xs[i - 1] + xs[i]) / 2
   const cz = (j: number) => j === 0 ? zs[0] - 1 : j === zs.length ? zs[zs.length - 1] + 1 : (zs[j - 1] + zs[j]) / 2
   const solid = new Uint8Array(nx * nz)
-  for (let i = 0; i < nx; i++) {
-    const x = cx(i)
-    for (let j = 0; j < nz; j++) {
-      const z = cz(j)
-      let hit = boxes.some(b => x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1)
-      if (!hit) hit = outlines.some(o => pointInOutline(x, z, o))
-      if (hit) solid[i * nz + j] = 1
+  // Mark cells covered by each box instead of testing every cell against every box.
+  const firstCell = (lines: number[], v: number, n: number) => {
+    // smallest i whose centre cx(i) > v
+    let i = 0
+    while (i < n && cxLine(lines, i, n) <= v) i++
+    return i
+  }
+  const lastCell = (lines: number[], v: number, n: number) => {
+    // largest i whose centre < v
+    let i = n - 1
+    while (i >= 0 && cxLine(lines, i, n) >= v) i--
+    return i
+  }
+  for (const b of boxes) {
+    const i0 = firstCell(xs, b.x0, nx), i1 = lastCell(xs, b.x1, nx)
+    const j0 = firstCell(zs, b.z0, nz), j1 = lastCell(zs, b.z1, nz)
+    for (let i = i0; i <= i1; i++) {
+      const row = i * nz
+      for (let j = j0; j <= j1; j++) solid[row + j] = 1
+    }
+  }
+  if (outlines.length) {
+    for (let i = 0; i < nx; i++) {
+      const x = cx(i)
+      for (let j = 0; j < nz; j++) {
+        if (solid[i * nz + j]) continue
+        const z = cz(j)
+        if (outlines.some(o => pointInOutline(x, z, o))) solid[i * nz + j] = 1
+      }
     }
   }
   const open = new Uint8Array(nx * nz)

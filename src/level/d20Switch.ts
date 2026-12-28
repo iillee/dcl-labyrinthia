@@ -1,19 +1,20 @@
 /**
  * d20Switch.ts — Flagtag's d20 teleport-orb item, floating above the stepped pedestals where the chests used to be
- * (the item courts, src/level/treasure.ts). Walking onto a pedestal toggles the colour scheme
- * (default <-> neon: blocks #FF2D8F, water #00E5FF, lily pads #FFE438). See src/client/themeState.ts.
+ * (the item courts, src/level/treasure.ts). The d20 hangs above head height, so the player has to jump up into it;
+ * each jump into it cycles the colour scheme default -> neon -> sunset -> default (src/client/themeState.ts).
  *
  * Look copied from Flagtag src/systems/teleportOrbs.ts: d20-gold body + d20-wire-gold edges (1.02x), scale 0.7,
  * slow two-axis spin and a gentle bob, plus a warm point light.
- * No collider, so the player walks right through it. Debounce: a pedestal only fires on entering its top step, and
- * re-arms only after the player steps off it; a short global cooldown stops double toggles.
+ * No collider, so the player passes right through it. Standing or walking on the pedestal never fires it: the player's
+ * feet (PlayerEntity position) must rise at least JUMP_RISE above the top step, within HIT_R of the centre. It re-arms
+ * once the player lands back down (or moves away); a short global cooldown stops one jump firing twice.
  */
 import {
   engine, Entity, Transform, GltfContainer, LightSource, AudioSource, AssetLoad,
 } from '@dcl/sdk/ecs'
 import { Color3, Quaternion, Vector3 } from '@dcl/sdk/math'
 import { Court, steps } from './expedition'
-import { toggleTheme } from '../client/themeState'
+import { cycleTheme } from '../client/themeState'
 
 const D20_SRC = 'assets/models/d20-gold.glb'
 const D20_WIRE_SRC = 'assets/models/d20-wire-gold.glb'
@@ -24,13 +25,18 @@ const SPIN_X = 0.3          // rad/s, as Flagtag
 const SPIN_Y = 0.5
 const BOB_SPEED = 2.0
 const BOB_RANGE = 0.075
-/** d20 centre height above the pedestal's top step (Flagtag floats its orbs ~1 m over the ground). */
-const HOVER = 1.6
-/** Top step is 8 x 8 m: enter within this distance of the centre (and on the top step) to fire. */
-const ENTER_R = 3.9
-/** Must move beyond this distance (or leave the top step) before the same pedestal can fire again. */
-const EXIT_R = 4.6
-const COOLDOWN_S = 0.8
+/** d20 centre height above the pedestal's top step. Bottom of the ~1.2 m d20 sits ~2.3 m up, above a standing
+ *  avatar's head (~1.9 m), so it reads as a jump block. */
+const HOVER = 2.9
+/** Horizontal distance from the d20 centre within which a jump counts as hitting it. */
+const HIT_R = 1.9
+/** Feet must be at least this far above the top step (standing height) to fire: only a jump reaches it. */
+const JUMP_RISE = 0.55
+/** Re-arm once the feet are back below this height above the top step (landed) ... */
+const REARM_RISE = 0.3
+/** ... or once the player is this far horizontally from the centre. */
+const REARM_R = 2.6
+const COOLDOWN_S = 0.15
 const PULSE_S = 0.7
 
 const PEDESTAL_TOP = steps.reduce((h, s) => h + s.height, 0)
@@ -46,15 +52,17 @@ type Switch = {
 let switches: Switch[] = []
 let clock = 0
 let cooldown = 0
-let chime: Entity | null = null
+let chimes: Entity[] = []
+let chimeIdx = 0
 let preloaded = false
 
-/** Preload the d20 GLBs, the gold lily pad variant and the chime at startup so the first toggle is instant. */
+/** Preload the d20 GLBs, the gold and mint lily pad variants and the trigger sound at startup so the first toggle is instant. */
 export function preloadThemeAssets(): void {
   if (preloaded) return
   preloaded = true
   AssetLoad.create(engine.addEntity(), {
-    assets: [D20_SRC, D20_WIRE_SRC, CHIME_SRC, 'assets/models/LilyPad_01/LilyPad_01-gold.glb', 'assets/models/LilyPad_01/PiratesPack_TX-gold.png'],
+    assets: [D20_SRC, D20_WIRE_SRC, CHIME_SRC, 'assets/models/LilyPad_01/LilyPad_01-gold.glb', 'assets/models/LilyPad_01/PiratesPack_TX-gold.png',
+      'assets/models/LilyPad_01/LilyPad_01-mint.glb', 'assets/models/LilyPad_01/PiratesPack_TX-mint.png'],
   })
   // Hidden warm-up copies: a zero-scale d20 pair under the scene keeps the models decoded and ready.
   for (const src of [D20_SRC, D20_WIRE_SRC]) {
@@ -62,9 +70,13 @@ export function preloadThemeAssets(): void {
     Transform.create(e, { position: Vector3.create(0, -50, 0), scale: Vector3.Zero() })
     GltfContainer.create(e, { src, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
   }
-  chime = engine.addEntity()
-  Transform.create(chime, { parent: engine.CameraEntity })
-  AudioSource.create(chime, { audioClipUrl: CHIME_SRC, playing: false, loop: false, volume: 0.8, global: true })
+  // Two-slot audio pool so rapid jumps cleanly interrupt the previous playback (playing: false)
+  // and trigger a fresh false -> true start from 0 on the alternate entity.
+  chimes = [engine.addEntity(), engine.addEntity()]
+  for (const e of chimes) {
+    Transform.create(e, { parent: engine.CameraEntity })
+    AudioSource.create(e, { audioClipUrl: CHIME_SRC, playing: false, loop: false, volume: 0.8, global: true })
+  }
   engine.addSystem(update, 5, 'd20-theme-switches')
 }
 
@@ -106,11 +118,17 @@ export function clearD20Switches(): void {
 }
 
 function fire(s: Switch): void {
-  const theme = toggleTheme()
+  const theme = cycleTheme()
   s.pulse = PULSE_S
   cooldown = COOLDOWN_S
-  if (chime !== null) {
-    AudioSource.createOrReplace(chime, { audioClipUrl: CHIME_SRC, playing: true, loop: false, volume: 0.8, global: true, currentTime: 0 })
+  if (chimes.length === 2) {
+    // Stop the currently playing slot immediately so rapid jumps interrupt instead of overlapping or ignoring.
+    const prev = chimes[chimeIdx]
+    const prevSrc = AudioSource.getMutableOrNull(prev)
+    if (prevSrc) prevSrc.playing = false
+    chimeIdx = 1 - chimeIdx
+    const next = chimes[chimeIdx]
+    AudioSource.createOrReplace(next, { audioClipUrl: CHIME_SRC, playing: true, loop: false, volume: 0.8, global: true, currentTime: 0 })
   }
   console.log('[d20] switch triggered -> ' + theme)
 }
@@ -123,13 +141,14 @@ function update(dt: number): void {
   for (const s of switches) {
     if (p) {
       const d = Math.hypot(p.x - s.x, p.z - s.z)
-      const onTop = p.y > s.topY - 0.6 && p.y < s.topY + 2.6
+      const rise = p.y - s.topY
       if (!s.inside) {
-        if (d < ENTER_R && onTop) {
+        // Jump into the d20: close to its centre horizontally and clearly above standing height.
+        if (d < HIT_R && rise >= JUMP_RISE && rise < HOVER + 1.5) {
           s.inside = true
           if (cooldown <= 0) fire(s)
         }
-      } else if (d > EXIT_R || !onTop) {
+      } else if (rise < REARM_RISE || d > REARM_R) {
         s.inside = false
       }
     }

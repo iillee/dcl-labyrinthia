@@ -142,7 +142,7 @@ export const CONFIG = {
     spawnPrefer: 128,
     spawnFalloff: 256,
     /** Min plan distance between two chosen hole centres. */
-    minSpacing: 96,
+    minSpacing: 64,
     weights: { enclosure: 0.45, visibility: 0.3, size: 0.1, spawn: 0.15 },
     /** Seeded tie-break noise added to quality (± jitter / 2). */
     jitter: 0.02,
@@ -391,21 +391,20 @@ export const CONFIG = {
   lilypads: {
     enabled: true,
     /** Target number of pads on square water (fewer if the spacing cannot fit them). Circular water scales this by area. */
-    count: 360,
+    count: 520,
     /** Equally likely draws for a 44 m bay, whether open or walled. */
     bayCounts: [0, 1, 1, 2, 2, 3],
     /** Pad diameter range in metres (a pad is about 0.82 m across at scale 1). Was 2-4 m; the max is now 5x that (Luke, Dec 17). */
     diameterMin: 2,
-    diameterMax: 20,
+    diameterMax: 4.5,
     /**
      * Size mix, placed largest band first so the big pads find room. share = fraction of count.
      * small = the old 2-4 m pads, medium about 1-2x those, large 2-3x, hero 3-5x (up to 20 m).
      */
     bands: [
-      { diameterMin: 12, diameterMax: 20, share: 0.06 },
-      { diameterMin: 8, diameterMax: 12, share: 0.14 },
-      { diameterMin: 4, diameterMax: 8, share: 0.3 },
-      { diameterMin: 2, diameterMax: 4, share: 0.5 },
+      { diameterMin: 3.6, diameterMax: 4.5, share: 0.12 },
+      { diameterMin: 2.8, diameterMax: 3.6, share: 0.28 },
+      { diameterMin: 2.0, diameterMax: 2.8, share: 0.60 },
     ],
     /** Pads wider than this (m) stop getting thicker: their Y scale stays at this diameter's scale, so big pads stay flat. */
     thicknessCapDiameter: 4,
@@ -421,6 +420,35 @@ export const CONFIG = {
     landingDip: 0.085,
     /** Walkable colliders on the pads (the model's invisible LilyPad_01_collider node, physics + pointer, as in Flagtag). */
     colliders: true,
+    /**
+     * Broad lily pad drift GLBs (assets/models/LilyPad_01/LilyCluster_*.glb): 11-22 varied-size pads each, no flowers.
+     * One entity per drift; its invisible LilyCluster_collider node is walkable when lilypads.colliders is on.
+     * No per-pad bob; sea drifts hang under the same root as the ambient pads so they follow the live water height.
+     */
+    clusters: {
+      enabled: true,
+      /** Target number of cluster entities in total (cisterns + sea). Each broad drift holds 11-22 pads. */
+      count: 150,
+      /** Upper bound on clusters placed inside all continuous cistern pools together. */
+      cisternMax: 56,
+      /** Cistern clusters per 1,000 m2 of cistern water (before cisternMax). */
+      cisternPer1000m2: 4.0,
+      /** Share of the sea clusters that drift along pier / wall shorelines or around big stepping pads (rest = open water). */
+      shoreShare: 0.45,
+      /** Share of the shoreline clusters that gather around big stepping pads instead of pier / wall edges. */
+      padShare: 0.3,
+      /** How far (m) a shoreline cluster may drift out from the pier / wall edge or the stepping pad edge. */
+      shoreReach: 14,
+      /** Uniform scale range of a cluster (1 = modelled size: small ~13 m, med ~16 m, long ~23 m, broad ~19 m, wide ~22 m). */
+      scaleMin: 0.9,
+      scaleMax: 1.05,
+      /** Relative pick weights of the five drift models. */
+      weights: { small: 2, med: 2.5, long: 2, broad: 2.5, wide: 2 },
+      /** Gap (m) kept between any pad in a cluster and piers, walls, city buildings and other clusters. */
+      gap: 0.6,
+      /** Extra spacing (m) between neighbouring drifts on the sea, so coverage spreads out instead of clumping. */
+      spread: 10,
+    },
   },
 
   /** true = show the old always-visible debug panel top-left. false = its text lives inside the gear dropdown instead. */
@@ -754,17 +782,17 @@ export const CONFIG = {
       /** Vertical restitution on landing bounce (0 = dead stop, 1 = elastic). */
       bounceRestitution: 0.15, // bowling ball: dull thud, tiny hop (was 0.45)
       /** Horizontal velocity retention on each bounce impact (0..1). */
-      bounceHorizDamp: 0.92, // keep rolling momentum through the small hop (was 0.85)
+      bounceHorizDamp: 0.78, // keep rolling momentum through the small hop (was 0.85)
       /** Minimum normal impact speed (m/s) to bounce; slower impacts transition straight into rolling. */
       minBounceSpeed: 2.2, // slower impacts go straight into rolling (was 1.4)
       /** Horizontal restitution when ricocheting off steep walls / piers / parapet curbs. */
       wallRestitution: 0.3, // heavy dull deflection off walls, keeps tangent momentum (was 0.6)
       /** Rolling deceleration on flat decks (m/s^2). */
-      flatFriction: 1.1, // long smooth roll with real momentum (was 3.4)
+      flatFriction: 2.8, // long smooth roll with real momentum (was 3.4)
       /** Extra linear velocity damping while rolling (1/s). */
-      rollDrag: 0.08, // was 0.25
+      rollDrag: 0.22, // was 0.25
       /** Extra damping inside a concave bowl (1/s) so the orb settles smoothly into the center without orbiting endlessly. */
-      bowlDamp: 2.2,
+      bowlDamp: 3.2,
       /** Multiplier on gravity projected along slopes (ramps & bowls). */
       slopeGravityMult: 1.3, // heavy pull down ramps, heavy resistance uphill (was 1.0)
       /** Surface normal.y above this is treated as flat ground (not a slope). */
@@ -836,12 +864,56 @@ export const CONFIG = {
    *  decks, piers and landmarks before the plan is accepted. Neighbouring holes on the same deck join into one
    *  larger cistern, up to maxHoles, with walls only on the outer arches. Each keeps its own water plane when the level
    *  water drains. Bowl holes are skipped. Body colour is CONFIG.tileColor (terracotta), same as the tiles. */
+  // ─── City infill buildings (experimental, branch exp/city-infill) ─────────────
+  /** Blank-capped arched buildings in the pockets between paths, plus arch-infill walls under bowls and pedestals.
+   *  Roofs are pinkzone-tile-flat.glb (no water, walkable). Walls that would cut a lower undercrossing are shortened
+   *  to stop above it, or skipped. Roof heights vary by roofWeights so the skyline is not flat. */
+  cityBuildings: {
+    enabled: true,
+    /** Most existing framed courtyards capped flush at their rim level. */
+    maxCourtyards: 24,
+    /** Most newly assembled multi-tile buildings (2x2 rings and 2x3 / 3x2 masses). */
+    maxAssembled: 18,
+    /** New assembled buildings stay within the maze bounding box grown by this many cells. */
+    assembledMargin: 1,
+    /** Clear gap in metres between assembled building footprints. */
+    assembledGap: 20,
+    /** Safety inset in metres inside the fog ring's inner edge; no building face may come closer to the fog. */
+    fogInset: 8,
+    /** Share of clear candidate pockets that become buildings. */
+    fillRatio: 0.85,
+    /** Minimum surrounding tiles (of the 4 around the lattice corner) for a pocket to count. */
+    minNeighbors: 2,
+    /** Skip pockets closer than this to a bowl, court pedestal, orb or spawn. */
+    landmarkClear: 40,
+    wallUnderBowls: true,
+    wallUnderPedestals: true,
+    /** Clear height kept between a shortened wall bottom and the lower walkway under it. */
+    headroom: 3.5,
+    /** How far an upper walkway's arch hangs below its tile origin (native 31 x TILE_SCALE). */
+    upperArchHang: 62,
+    /** Skip a building if every side wall was skipped. */
+    requireWall: false,
+    /** Relative weights for roof raise +0, +1, +2 deck levels (blank-capped buildings only). */
+    roofWeights: [0.5, 0.3, 0.2],
+    /** Ruined broken-column tiles: jagged piers swapped in for non-critical connecting tiles (and a few spurs). */
+    ruinsEnabled: false,
+    /** Chance each eligible connecting tile (city bridge / loop tile, maze connector or dead end) is tried as a ruin. */
+    ruinChance: 0.25,
+    /** Most ruined columns per seed. */
+    maxRuins: 10,
+    /** If swaps give fewer than this, add spur ruins beside walkways up to this count. */
+    minRuins: 6,
+    /** Share of assembled rooftops that must stay reachable on foot after ruin swaps. */
+    roofReachMin: 0.75,
+    ruinSrcs: ['assets/models/tiles32_shortcol/tile32-ruin-a.glb', 'assets/models/tiles32_shortcol/tile32-ruin-b.glb'],
+  },
   cisterns: {
     enabled: true,
     /** How many cisterns to wall in the current layout. A cistern may cover several joined holes. */
-    count: 3,
+    count: 5,
     /** Most holes one cistern may join. Larger clusters stay split so a whole deck does not become one pool. */
-    maxHoles: 4,
+    maxHoles: 9,
     /** Metres between cistern centres, so two pools do not share a wall. */
     minSpacing: 96,
     /** Skip a hole whose centre is this close to a bowl. */

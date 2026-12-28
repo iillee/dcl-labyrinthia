@@ -1,26 +1,51 @@
 /**
- * themeState.ts — the d20 colour-scheme toggle (Luke, Dec 23).
- * Two schemes: 'default' (the usual terracotta blocks, blue water, green lily pads) and 'neon'
- * (level blocks #FF2D8F, water #00E5FF, lily pads golden yellow #FFE438).
- * Walking over a d20 on a chest pedestal toggles between them (src/level/d20Switch.ts).
+ * themeState.ts — the d20 colour schemes (Luke, Dec 23).
+ * Three schemes, cycled by jumping into a d20 above a chest pedestal (src/level/d20Switch.ts):
+ *   'default' (the usual terracotta blocks, blue water, green lily pads)
+ *   -> 'neon'   (level blocks #FF2D8F, water #00E5FF, lily pads golden yellow #FFE438)
+ *   -> 'sunset' (level blocks #FFE000, water #43168F, lily pads mint teal #2EE8B6)
+ *   -> 'default' ...
  * Kept free of imports so any module can read the theme without import cycles.
  */
-export type Theme = 'default' | 'neon'
+export type Theme = 'default' | 'neon' | 'sunset'
 
-export const NEON = {
-  /** Level blocks #FF2D8F. */
-  blocks: [1, 45 / 255, 143 / 255] as [number, number, number],
-  /** Water #00E5FF. */
-  water: { r: 0, g: 229 / 255, b: 1 },
-  /** Lily pads: golden yellow #FFE438 (baked into LilyPad_01-gold.glb / PiratesPack_TX-gold.png). */
-  lilyHex: '#FFE438',
+export const SCHEMES: Record<Exclude<Theme, 'default'>, {
+  blocks: [number, number, number]
+  water: { r: number; g: number; b: number }
+  lilyHex: string
+}> = {
+  neon: {
+    /** Level blocks #FF2D8F. */
+    blocks: [1, 45 / 255, 143 / 255],
+    /** Water #00E5FF. */
+    water: { r: 0, g: 229 / 255, b: 1 },
+    /** Lily pads: golden yellow #FFE438 (LilyPad_01-gold.glb / PiratesPack_TX-gold.png). */
+    lilyHex: '#FFE438',
+  },
+  sunset: {
+    /** Level blocks #FFE000 (matches the Layer 2 yellow orb in CONFIG.key.layer2.color). */
+    blocks: [1, 0.878431, 0],
+    /** Water #43168F (deepened royal purple). */
+    water: { r: 67 / 255, g: 22 / 255, b: 143 / 255 },
+    /** Lily pads: mint teal #2EE8B6 (LilyPad_01-mint.glb / PiratesPack_TX-mint.png). */
+    lilyHex: '#2EE8B6',
+  },
 }
+
+const ORDER: Theme[] = ['default', 'neon', 'sunset']
 
 let theme: Theme = 'default'
 const listeners = new Set<(t: Theme) => void>()
 
 export function getTheme(): Theme { return theme }
-export function isNeon(): boolean { return theme === 'neon' }
+/** Level-block tint for the current scheme, or null for the default (use the configured tile colour). */
+export function themeBlocks(): [number, number, number] | null {
+  return theme === 'default' ? null : SCHEMES[theme].blocks
+}
+/** Water colour for the current scheme, or null for the default (use the water look's own colour). */
+export function themeWater(): { r: number; g: number; b: number } | null {
+  return theme === 'default' ? null : SCHEMES[theme].water
+}
 
 export function onThemeChange(fn: (t: Theme) => void): void { listeners.add(fn) }
 
@@ -33,7 +58,8 @@ export function setTheme(next: Theme): void {
   console.log('[Theme] ' + theme)
 }
 
-export function toggleTheme(): Theme {
-  setTheme(theme === 'default' ? 'neon' : 'default')
+/** default -> neon -> sunset -> default. */
+export function cycleTheme(): Theme {
+  setTheme(ORDER[(ORDER.indexOf(theme) + 1) % ORDER.length])
   return theme
 }

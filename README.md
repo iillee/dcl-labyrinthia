@@ -14,7 +14,10 @@ It grew out of a level-generation test bed built on the Pixelwars maze generator
   - **Layer 3:** the green orb and green bowl appear, and seating the orb drains the water to Layer 4.
   - Tall colored light beams mark the orbs and bowls.
 - **White finish bowl.** After the last drain, a white bowl with a white beacon is revealed at the bottom. It is only placed in a real empty low-layer hole below the Stage 2 water level, never on top of a walkway tile. If a seed has no such hole, generation deterministically moves on to the next seed, so every client ends up on the same maze. Walking into the bowl ends the run.
-- **Movement.** Walk, jump, double jump and glide, dash with **E**, and swim in the water. Swimming drains an air meter, and running out of air respawns you at the spawn tile. You can climb out at a deck edge by jumping.
+- **Movement.** Walk, jump, double jump and glide, dash with **E**, and swim in the water. Swimming drains an air meter, and running out of air respawns you at the spawn tile. You can climb out at a deck edge by jumping. Double jump is disabled while swimming and stays disabled in mid-air after jumping out of the water until you land on a deck, stairs or lily pad. Running out of air plays a drown sound.
+- **City infill (branch `exp/city-infill`).** Blank-capped arched buildings fill pockets between paths, with arch-infill walls under bowls and pedestals; walls that would cut a lower undercrossing are shortened or skipped. Neighbouring cistern holes join into continuous cistern pools.
+- **Water and ambient life.** The water is drawn as layered translucent planes (top surface 80% opacity) so fish below it are visible. Lily pads include broad drift clusters (`LilyCluster_*.glb`); sea pads and drifts that end up above a drained water level are hidden, and landing on a pad plays `lilypad-land.wav`. Hanging moss drapes grow on exposed exterior top deck rims and corners. Pooled koi (24) swim in the cisterns and the sea with upright tails, avoid solid walls and piers (sometimes diving to pass), and still swim under raised walkways. Five dragonflies visit now and then and play a spatial buzz when close.
+- **Colour schemes.** Jumping into a d20 on a chest pedestal cycles default, neon and sunset colour schemes.
 - **Overview camera.** **4** (or the eye button) switches to an angled overhead view. While it is open, **1** zooms in, **2** zooms out and **3** rotates it 90°.
 - **UI and audio.** A top-centre bar holds the overview eye, a die that asks "Do you want to reset?", and a star that opens the Daily Leaderboard. The ability hotbar sits at the bottom centre. Resets play a sliding screen mask. All UI text uses Interstate (`src/shared/uiFonts.ts`). Sounds cover UI clicks, the dash, orb pickup, drop and throw, the water and the win.
 - **Daily puzzle.** In daily mode (the default, `CONFIG.daily`), the seed comes from the UTC date, so everyone gets the same maze each day. A hidden run timer starts on the first movement and stops in the finish bowl. The finish popup shows "DAILY PUZZLE COMPLETE!", your time and today's best. The die, key **1**, or "Yes" on the finish popup restarts today's daily with fresh orbs and water. The daily leaderboard is **session-local** for now: it shows only this player's finished runs today, kept in memory. A saved, server-side leaderboard and the planned daily Credits prize are not built yet.
@@ -27,18 +30,21 @@ src/
   index.ts             entry point; the server branch only relays the synced seed
   ui.tsx               top-centre bar (eye, die, leaderboard star) and debug stats
   level/               generator, tiles, shifted tiers, voids, dressing, spawn,
+                       city infill (cityPlan.ts, cityBuildings.ts), under-tile colliders,
                        session (seed -> generate -> build), daily puzzle + timer,
                        orbs/bowls (keyOrb.ts), water level, white finish bowl (winGate.ts)
-  client/              water, lilypads, swim + drowning, dash, overview camera,
+  client/              water, lilypads, swim + drowning, dash, overview camera, moss,
+                       ambient life (koi, dragonflies), colour themes,
                        touch controls, audio, hotbar, leaderboard, win popup,
                        reset confirm, screen mask
   shared/              Interstate UI fonts (uiFonts.ts), safe systems
   systems/             gravity
 assets/
   models/              tiles (tiles32_tall is the live "plain" set), pink-zone bowls, water, lilypads
+                       and drift clusters, arch-infill walls, city ruins, moss, koi, dragonflies
   textures/            masonry and water textures
   images/              UI icons, beacon textures, navmap thumbnail (images/labyrinthia.png)
-  sounds/              UI, dash, orb, water and win sounds
+  sounds/              UI, dash, orb, water, drown, lily-pad landing, dragonfly and win sounds
   animations/          orb pickup/hold/put-down and swim emotes
   fonts/               Interstate Regular/Bold + NOTICE
   scene/               main.composite

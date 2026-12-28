@@ -15,7 +15,8 @@ import { Vector3, Quaternion, Color4 } from '@dcl/sdk/math'
 import { CONFIG } from '../config'
 import { Placed, TILE_SCALE, CELL, ROT_OFFSET, MAZE_ORIGIN, BASE_Y, baseSpawnTile } from './generator'
 import { TILES, TILESET } from './tiles'
-import { isNeon, onThemeChange, NEON } from '../client/themeState'
+import { addUnderTileColliders } from './underTileColliders'
+import { getTheme, themeBlocks, onThemeChange } from '../client/themeState'
 
 let spawned: Entity[] = []
 let spawnTileEntity: Entity | null = null
@@ -141,10 +142,10 @@ const matCache = new Map<string, PBMaterial>()
 /** Per-tile baked masonry (CONFIG.masonry) x tint for a tier (CONFIG.tierColors[tier] ?? CONFIG.tileColor). */
 export function tileMaterial(tier: number, model: string): PBMaterial {
   const tile = model.split('/').pop()!.replace(/\.glb$/, '')
-  const key = tier + '|' + tile + (isNeon() ? '|neon' : '')
+  const key = tier + '|' + tile + ('|' + getTheme())
   let m = matCache.get(key)
   if (!m) {
-    const [r, g, b] = isNeon() ? NEON.blocks : rgb((CONFIG.tierColors[tier] as TileColor | undefined) ?? CONFIG.tileColor)
+    const [r, g, b] = themeBlocks() ?? rgb((CONFIG.tierColors[tier] as TileColor | undefined) ?? CONFIG.tileColor)
     // Each tile GLB has its own non-overlapping UV atlas, so the texture is CLAMPed (not repeated); trilinear = mipmapped.
     const tex = (CONFIG.masonry === 'painted' || CONFIG.masonry === 'accent' || CONFIG.masonry === 'hybrid') && CONFIG.tileSet === 'tiles32'
       ? (CONFIG.masonry === 'hybrid'
@@ -201,6 +202,8 @@ function spawnTile(p: Placed, full: boolean): Entity {
     })
   }
   spawned.push(e)
+  // shortcol tile_collider stops ~2 native under the deck: add arch-band + pier colliders down to y = 0.
+  for (const c of addUnderTileColliders(e, src, p.y, fullScale)) spawned.push(c)
   // The GLB pier stops 100 m under the deck. High tiers would leave it hanging, so carry it on to the ground
   // with a plain 10×10 box (no collider: nothing can walk there).
   const pierBottom = p.y - TILESET.pierDepth * TILE_SCALE * TILES[p.type].modelScale

@@ -19,7 +19,7 @@
  */
 import {
   engine, Entity, Transform, MeshCollider, ColliderLayer, AvatarLocomotionSettings, Physics,
-  inputSystem, InputAction, PointerEventType, raycastSystem, RaycastQueryType,
+  inputSystem, InputAction, PointerEventType, raycastSystem, RaycastQueryType, InputModifier,
 } from '@dcl/sdk/ecs'
 import { Vector3 } from '@dcl/sdk/math'
 import { CONFIG } from '../config'
@@ -235,6 +235,57 @@ function setSwimEmote(swimming: boolean): void {
   playEmote(want, prev === 'none' ? 'entered water' : 'switch from ' + prev)
 }
 
+
+// ─── double jump disabled in the water and mid-air after jumping out (Luke, Dec 27) ───
+// InputModifier is shared by dash, drown, roll and the key orb. Swim only ever creates / edits / removes the modifier it
+// created itself (swimOwned), so it never stomps another system's lock; while another system holds one, swim leaves it.
+let swimOwned: object | null = null
+function ownsModifier(): boolean {
+  // getOrNull returns a read-only copy; compare the underlying component from getMutableOrNull (same as keyOrb.ts).
+  return swimOwned !== null && InputModifier.getMutableOrNull(engine.PlayerEntity) === swimOwned
+}
+let waterNoDoubleJump = false
+let waterPrevY = 0
+let waterHasPrevY = false
+let landedDryFor = 0
+function swimModifier(): void {
+  swimOwned = InputModifier.createOrReplace(engine.PlayerEntity, {
+    mode: InputModifier.Mode.Standard({ disableDoubleJump: true }),
+  })
+}
+function updateDoubleJumpLock(dt: number, swimming: boolean, p: Vector3, waterY: number): void {
+  const vy = waterHasPrevY && dt > 1e-4 ? (p.y - waterPrevY) / dt : 0
+  waterPrevY = p.y; waterHasPrevY = true
+  if (swimming) {
+    waterNoDoubleJump = true
+    landedDryFor = 0
+  } else if (waterNoDoubleJump) {
+    // Keep double-jump disabled while airborne after jumping out of water; re-enable once landed on a deck, stairs, or lily pad.
+    if (p.y >= waterY - IN_WATER_DEPTH && Math.abs(vy) < 0.15) {
+      landedDryFor += dt
+      if (landedDryFor >= 0.12) { waterNoDoubleJump = false; landedDryFor = 0 }
+    } else {
+      landedDryFor = 0
+    }
+  }
+  try {
+    if (waterNoDoubleJump) {
+      if (swimOwned !== null && InputModifier.has(engine.PlayerEntity)) {
+        // already holding our own modifier
+      } else if (!InputModifier.has(engine.PlayerEntity)) {
+        swimModifier()
+      } else {
+        swimOwned = null   // another system holds the modifier; it manages its own lock
+      }
+    } else if (ownsModifier()) {
+      InputModifier.deleteFrom(engine.PlayerEntity)
+      swimOwned = null
+    } else {
+      swimOwned = null
+    }
+  } catch (err) { console.log('[Swim] double-jump lock failed:', err) }
+}
+
 export const swimState = { swimming: false }
 
 let climbCd = 0
@@ -262,6 +313,7 @@ export function setupSwim(): void {
     updateIdleChoice(dt, swimming)
     setSwimEmote(swimming)
     updateBob(dt, swimming)
+    updateDoubleJumpLock(dt, swimming, p, waterY)
     if (!EDGE_CLIMB) return
     placeProbes(p, waterY, swimming)
     updateEdge()
