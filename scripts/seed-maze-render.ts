@@ -33,7 +33,7 @@ function model(src: string): V[][] {
   return out
 }
 const W = 1400, H = 1300, px = Buffer.alloc(W * H * 3, 235), zb = new Float32Array(W * H).fill(-1e9)
-const COL: V[] = [[], [214, 97, 97], [120, 175, 150], [228, 176, 76], [130, 108, 200]]
+const COL: V[] = [[], [214, 107, 71], [255, 184, 21], [219, 41, 180], [45, 140, 245]]
 function tri(a: V, b: V, c: V, rgb: V): void {
   const d = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
   if (Math.abs(d) < 1e-6) return

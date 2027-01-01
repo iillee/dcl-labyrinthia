@@ -14,6 +14,7 @@ import { getPlayer } from '@dcl/sdk/players'
 import { movePlayerTo } from '~system/RestrictedActions'
 import { CONFIG } from '../config'
 import { setPoolSurfaces, setWaterLevel, spawnPoolLayers, spawnStillWater, SWIM_DEPTH } from '../client/water'
+import { D20_ACT_COLORS } from '../level/d20Colors'
 import { getRestartNonce, onLevelBuilt, setupDaily } from '../level/daily'
 import { reportSpawnTeleport, setOtherRespawn } from '../level/session'
 import { info } from '../level/state'
@@ -26,16 +27,9 @@ import { EXPIRE_MS, HEARTBEAT_S, room } from './net'
 import { mazeState } from './state'
 
 const PARKED_Y = -5000
-/** The middle of each seed's colour strip (scripts/make-seed-gradients.cjs), so a d20 has the colour of the walls behind it. */
-const COLORS: Record<SeedId, readonly [number, number, number]> = {
-  1: [0.82, 0.41, 0.39], // coral
-  2: [0.48, 0.67, 0.58], // sage
-  3: [0.84, 0.62, 0.25], // gold
-  4: [0.47, 0.41, 0.73], // violet
-}
-/** World heights at the bottom and top of the colour strips. */
-const GRADIENT_BOTTOM = WATER_Y - 10
-const GRADIENT_TOP = 290
+/** Luke: the three original act gradients (orange, yellow, pink) and a blue one for S4. d20s use the original act colours. */
+const GRADIENTS: Record<SeedId, string> = { 1: 'default', 2: 'sunset', 3: 'neon', 4: 'blue' }
+const COLORS: Record<SeedId, readonly [number, number, number]> = { 1: D20_ACT_COLORS.A, 2: D20_ACT_COLORS.C, 3: D20_ACT_COLORS.B, 4: [0.15, 0.5, 1] }
 /** A tile that never reports as loaded gets its collider after this long anyway. */
 const LOAD_MAX_S = 20
 const PULSE_S = 0.7
@@ -67,13 +61,13 @@ let holdWait = 0
 
 /** The seed's height gradient, laid over the tile's UVs by world height (as tileMaterial in level/render.ts). */
 function seedMaterial(seed: SeedId, y: number): PBMaterial {
-  const span = GRADIENT_TOP - GRADIENT_BOTTOM
+  const { minY, maxY, uvSpan } = CONFIG.heightGradient, span = maxY - minY
   const texture = Material.Texture.Common({
-    src: 'assets/textures/seed-gradient-' + seed + '.png',
+    src: 'assets/textures/height-gradient-' + GRADIENTS[seed] + '.png',
     wrapMode: TextureWrapMode.TWM_CLAMP,
     filterMode: TextureFilterMode.TFM_BILINEAR,
-    offset: Vector2.create(0, (y - GRADIENT_BOTTOM) / span),
-    tiling: Vector2.create(1, CONFIG.heightGradient.uvSpan / span),
+    offset: Vector2.create(0, (y - minY) / span),
+    tiling: Vector2.create(1, uvSpan / span),
   })
   return { material: { $case: 'pbr', pbr: { texture, albedoColor: Color4.White(), roughness: 0.85, metallic: 0, specularIntensity: 0.3 } } }
 }

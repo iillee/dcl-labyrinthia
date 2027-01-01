@@ -45,7 +45,7 @@ Turn on with `seedMaze.enabled` in `src/config.ts`; `seedMaze.maze` picks one of
 - Luke: all the original UI. Overview, restart, leaderboard, dash and action slots, air bar, loading mask and win screen are in. The seed and player count sit under the top bar.
 - The run [agent-decided]: touching the white light finishes it. Times are kept per maze for the session and never count as daily times. Restart and retry go back to the start in S1. Drowning returns you to the last deck, like a fall, and keeps the seed.
 - Left out for now: orbs, bowls (plain platforms instead), draining, moss, lily pads, koi. Dash and double jump are on, gliding is off.
-- Colours [agent-decided]: S1 coral, S2 sage, S3 gold, S4 violet, as height gradients (`scripts/make-seed-gradients.cjs`).
+- Colours (Luke): the three original act gradients, S1 orange, S2 yellow, S3 pink, and a new blue one for S4 (`scripts/make-seed-gradients.cjs`).
 - Look at a maze without the game: `npx tsx scripts/seed-maze-render.ts out.png 1`.
 - Tried and dropped: plain blocks, hand-placed tiles with one-way ledges (looked like missing ramps), a separate small generator.
 
