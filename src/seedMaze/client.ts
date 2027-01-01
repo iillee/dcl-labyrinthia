@@ -1,0 +1,230 @@
+/**
+ * client.ts - the seed maze test: four small worlds on the same spot, and gates that swap between them in place.
+ * Turned on by CONFIG.seedMaze.enabled; the daily game does not run then. Plan: design/seed-maze.md.
+ *
+ * Swap: each seed is one root entity, parked far below while hidden. A swap moves two roots and the gates that differ.
+ * The player is never moved. The pad of the gate in use belongs to both seeds and is not touched.
+ */
+import {
+  engine, Entity, Transform, MeshRenderer, MeshCollider, Material, ColliderLayer, GltfContainer, GltfNodeModifiers,
+  InputModifier, AudioSource, AvatarModifierArea, AvatarModifierType,
+} from '@dcl/sdk/ecs'
+import { Color3, Color4, Quaternion, Vector3 } from '@dcl/sdk/math'
+import { getPlayer } from '@dcl/sdk/players'
+import { movePlayerTo } from '~system/RestrictedActions'
+import { setWaterLevel } from '../client/water'
+import {
+  blocksFor, cellX, cellZ, clearOfGate, D20_HOVER, FALL_Y, Gate, GATES, jumpsIntoGate, otherSeed, PAD_STEPS, PAD_TOP,
+  SEED_IDS, SeedId, SPAWN, tierAt, tierY, WATER_Y,
+} from './layout'
+import { EXPIRE_MS, HEARTBEAT_S, room } from './net'
+import { mazeState } from './state'
+
+const PARKED_Y = -5000
+/** From Luke's renders: coral (S1), sage (S2), gold (S3), violet (S9's palette, so S4 is easy to tell from S1 and S3). */
+const COLORS: Record<SeedId, readonly [number, number, number]> = {
+  1: [0.84, 0.38, 0.38],
+  2: [0.55, 0.72, 0.64],
+  3: [0.9, 0.7, 0.32],
+  4: [0.5, 0.42, 0.78],
+}
+const TIER_SHADE = [0.72, 0.88, 1.08]
+const PULSE_S = 0.7
+const D20_SCALE = 0.85
+
+interface GateView { gate: Gate; root: Entity; orb: Entity; wire: Entity; x: number; y: number; z: number; pulse: number; phase: number; destination: SeedId | 0 }
+
+const roots = {} as Record<SeedId, Entity>
+const gates: GateView[] = []
+let active: SeedId = 1
+/** A gate that just fired waits for the player to land before it can fire again. */
+let waitFor: GateView | null = null
+let clock = 0
+let chime: Entity
+let safe = { x: cellX(SPAWN.col), y: tierY(1), z: cellZ(SPAWN.row) }
+let rescueWait = 0
+
+function buildSeed(seed: SeedId): void {
+  const root = engine.addEntity()
+  Transform.create(root, { position: Vector3.create(0, seed === active ? 0 : PARKED_Y, 0) })
+  roots[seed] = root
+  for (const b of blocksFor(seed)) {
+    const e = engine.addEntity()
+    Transform.create(e, {
+      parent: root,
+      position: Vector3.create(b.x, b.y, b.z),
+      rotation: Quaternion.fromEulerDegrees(b.rx, 0, b.rz),
+      scale: Vector3.create(b.sx, b.sy, b.sz),
+    })
+    MeshRenderer.setBox(e)
+    MeshCollider.setBox(e, ColliderLayer.CL_PHYSICS | ColliderLayer.CL_POINTER)
+    const k = TIER_SHADE[b.tier - 1], c = COLORS[seed]
+    Material.setPbrMaterial(e, { albedoColor: Color4.create(c[0] * k, c[1] * k, c[2] * k, 1), roughness: 1, metallic: 0, specularIntensity: 0 })
+  }
+}
+
+/** White light on S1's high block: visible from the start, reachable only through other seeds. */
+function buildLandmark(): void {
+  const e = engine.addEntity()
+  Transform.create(e, { parent: roots[1], position: Vector3.create(cellX(7), tierY(3) + 10, cellZ(4)), scale: Vector3.create(0.8, 20, 0.8) })
+  MeshRenderer.setCylinder(e)
+  Material.setPbrMaterial(e, { albedoColor: Color4.White(), emissiveColor: Color3.White(), emissiveIntensity: 2, castShadows: false })
+}
+
+function buildGate(gate: Gate, i: number): void {
+  const x = cellX(gate.col), z = cellZ(gate.row), y = tierY(tierAt(gate.seeds[0], gate.col, gate.row))
+  const root = engine.addEntity()
+  Transform.create(root, { position: Vector3.create(x, PARKED_Y, z) })
+  let top = 0
+  for (const s of PAD_STEPS) {
+    const e = engine.addEntity()
+    // Starts 1 m below the deck, so the pad alone still holds a player while the decks swap.
+    Transform.create(e, { parent: root, position: Vector3.create(0, top + (s.height - 1) / 2, 0), scale: Vector3.create(s.width, s.height + 1, s.width) })
+    MeshRenderer.setBox(e)
+    MeshCollider.setBox(e, ColliderLayer.CL_PHYSICS)
+    Material.setPbrMaterial(e, { albedoColor: Color4.create(0.8, 0.8, 0.82, 1), roughness: 1, metallic: 0, specularIntensity: 0 })
+    top += s.height
+  }
+  const orb = engine.addEntity(), wire = engine.addEntity()
+  Transform.create(orb, { parent: root, position: Vector3.create(0, PAD_TOP + D20_HOVER, 0), scale: Vector3.create(D20_SCALE, D20_SCALE, D20_SCALE) })
+  GltfContainer.create(orb, { src: 'assets/models/d20-gold.glb', visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
+  Transform.create(wire, { parent: orb, scale: Vector3.create(1.02, 1.02, 1.02) })
+  GltfContainer.create(wire, { src: 'assets/models/d20-wire-gold.glb', visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
+  gates.push({ gate, root, orb, wire, x, y, z, pulse: 0, phase: i * 1.3, destination: 0 })
+}
+
+/** Show the gates of the current seed, coloured by where they lead. Gates that stay put get no Transform write. */
+function showGates(): void {
+  for (const g of gates) {
+    const on = g.gate.seeds.includes(active), y = on ? g.y : PARKED_Y
+    if (Transform.get(g.root).position.y !== y) Transform.getMutable(g.root).position.y = y
+    if (!on) continue
+    const to = otherSeed(g.gate, active)
+    if (g.destination === to) continue
+    g.destination = to
+    const [r, gr, b] = COLORS[to]
+    for (const [e, glow] of [[g.orb, 2], [g.wire, 5]] as const) {
+      GltfNodeModifiers.createOrReplace(e, { modifiers: [{ path: '', material: { material: { $case: 'pbr', pbr: {
+        albedoColor: Color4.create(r, gr, b, 1), emissiveColor: Color3.create(r, gr, b), emissiveIntensity: glow, roughness: 0.4, metallic: 0,
+      } } } }] })
+    }
+  }
+}
+
+function swapTo(next: SeedId, via: GateView): void {
+  const from = active
+  Transform.getMutable(roots[next]).position.y = 0
+  Transform.getMutable(roots[active]).position.y = PARKED_Y
+  active = next
+  mazeState.seed = next
+  waitFor = via
+  via.pulse = PULSE_S
+  safe = { x: via.x, y: via.y, z: via.z }
+  showGates()
+  AudioSource.createOrReplace(chime, { audioClipUrl: 'assets/sounds/d20-trigger.wav', playing: true, loop: false, volume: 0.8, global: true, currentTime: 0 })
+  reportSeed()
+  updateHiddenPlayers()
+  console.log('[SeedMaze] S' + from + ' -> S' + next + ' through gate ' + via.gate.id)
+}
+
+function gateSystem(dt: number): void {
+  clock += dt
+  for (const g of gates) {
+    if (!g.gate.seeds.includes(active)) continue
+    g.pulse = Math.max(0, g.pulse - dt)
+    const boost = g.pulse > 0 ? Math.sin(Math.PI * (1 - g.pulse / PULSE_S)) : 0
+    g.phase += dt * (1 + 7 * boost)
+    const t = Transform.getMutable(g.orb), k = D20_SCALE * (1 + 0.28 * boost)
+    t.position.y = PAD_TOP + D20_HOVER + 0.075 * Math.sin(clock * 2)
+    t.rotation = Quaternion.fromEulerDegrees(g.phase * 17, g.phase * 29, 0)
+    t.scale = Vector3.create(k, k, k)
+  }
+  const p = Transform.getOrNull(engine.PlayerEntity)?.position
+  if (!p) return
+  if (waitFor) {
+    if (!clearOfGate(p.x - waitFor.x, p.z - waitFor.z, p.y - waitFor.y - PAD_TOP)) return
+    waitFor = null
+  }
+  for (const g of gates) {
+    if (!g.gate.seeds.includes(active)) continue
+    if (jumpsIntoGate(p.x - g.x, p.z - g.z, p.y - g.y - PAD_TOP)) { swapTo(otherSeed(g.gate, active), g); return }
+  }
+}
+
+/** Remember the last deck stood on (cell centre, so never an edge) and bring a falling player back to it. */
+function fallSystem(dt: number): void {
+  rescueWait = Math.max(0, rescueWait - dt)
+  const p = Transform.getOrNull(engine.PlayerEntity)?.position
+  if (!p || rescueWait > 0) return
+  const col = Math.round((p.x - cellX(0)) / (cellX(1) - cellX(0))), row = Math.round((p.z - cellZ(0)) / (cellZ(1) - cellZ(0)))
+  const tier = tierAt(active, col, row)
+  if (tier && Math.abs(p.y - tierY(tier)) < 0.2) { safe = { x: cellX(col), y: tierY(tier), z: cellZ(row) }; return }
+  if (p.y >= FALL_Y) return
+  rescueWait = 1
+  void movePlayerTo({ newRelativePosition: Vector3.create(safe.x, safe.y + PAD_TOP + 0.15, safe.z) })
+    .catch(e => console.log('[SeedMaze] rescue failed:', e))
+}
+
+// ─── Players in other seeds are hidden ───────────────────────────────────────
+const others = new Map<string, { seed: number; at: number }>()
+let hideArea: Entity | null = null
+let sinceReport = HEARTBEAT_S
+let sinceHide = 0
+
+function reportSeed(): void {
+  if (!room.isReady()) return
+  sinceReport = 0
+  void room.send('seedMazeAt', { seed: active })
+}
+
+/** Hide everyone except this player and players known to be in the same seed. Unknown players stay hidden. */
+function updateHiddenPlayers(): void {
+  const now = Date.now(), me = getPlayer()?.userId?.toLowerCase()
+  if (!me) return
+  const visible = [me]
+  let elsewhere = 0
+  for (const [address, o] of others) {
+    if (now - o.at > EXPIRE_MS) { others.delete(address); continue }
+    if (address === me) continue
+    if (o.seed === active) visible.push(address)
+    else elsewhere++
+  }
+  mazeState.here = visible.length - 1
+  mazeState.elsewhere = elsewhere
+  const area = Vector3.create(400, 200, 400)
+  if (hideArea === null) {
+    hideArea = engine.addEntity()
+    Transform.create(hideArea, { position: Vector3.create(cellX(SPAWN.col), tierY(1), cellZ(5)), scale: area })
+  }
+  // Rewritten every second even when unchanged: the explorer can miss an avatar that was still loading when it entered.
+  AvatarModifierArea.createOrReplace(hideArea, { area, modifiers: [AvatarModifierType.AMT_HIDE_AVATARS], excludeIds: visible })
+}
+
+function playersSystem(dt: number): void {
+  sinceReport += dt
+  sinceHide += dt
+  mazeState.connected = room.isReady()
+  if (sinceReport >= HEARTBEAT_S) reportSeed()
+  if (sinceHide >= 1) { sinceHide = 0; updateHiddenPlayers() }
+}
+
+export function setupSeedMaze(): void {
+  for (const s of SEED_IDS) buildSeed(s)
+  buildLandmark()
+  GATES.forEach(buildGate)
+  showGates()
+  setWaterLevel(WATER_Y)
+  // Jump stays on for the gates. Double jump and glide would skip the height differences.
+  InputModifier.createOrReplace(engine.PlayerEntity, { mode: InputModifier.Mode.Standard({ disableDoubleJump: true, disableGliding: true }) })
+  chime = engine.addEntity()
+  Transform.create(chime, { parent: engine.CameraEntity })
+  AudioSource.create(chime, { audioClipUrl: 'assets/sounds/d20-trigger.wav', playing: false, loop: false, volume: 0.8, global: true })
+  room.onMessage('seedMazePlayer', d => {
+    others.set(d.address.toLowerCase(), { seed: d.seed, at: Date.now() })
+    updateHiddenPlayers()
+  })
+  engine.addSystem(gateSystem, 0, 'seed-maze-gates')
+  engine.addSystem(fallSystem, 0, 'seed-maze-falls')
+  engine.addSystem(playersSystem, 0, 'seed-maze-players')
+  console.log('[SeedMaze] built ' + SEED_IDS.length + ' seeds, ' + gates.length + ' gates')
+}

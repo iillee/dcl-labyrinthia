@@ -23,17 +23,26 @@ import { setupLilypads } from './client/lilypads'
 import { setupSwim } from './client/swim'
 import { preloadThemeAssets } from './level/d20Switch'
 import { CONFIG } from './config'
+import { startSeedMazeServer } from './seedMaze/net'
 
 export async function main() {
   if (isServer()) {
     console.log('[Labyrinthia] server: relaying seed only')
     syncEntity(seedHolder, [SeedHolder.componentId], 3000)
+    if (CONFIG.seedMaze.enabled) startSeedMazeServer()
     return
   }
   console.log('[Boot] main() start')
   // UI first, so something shows even if level setup fails.
   setupUi()
   console.log('[Boot] ui mounted')
+  if (CONFIG.seedMaze.enabled) {
+    initAudio()
+    setupWater()
+    const { setupSeedMaze } = await import('./seedMaze/client')
+    setupSeedMaze()
+    return
+  }
   try {
     initAudio()
     setupTouchControls()

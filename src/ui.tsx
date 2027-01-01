@@ -19,6 +19,7 @@ import { DailyLeaderboardPanel } from './client/leaderboardUi'
 import { toggleDailyLeaderboard, isDailyLeaderboardOpen, closeDailyLeaderboard } from './level/daily'
 import { ResetConfirmPanel, isResetConfirmOpen, toggleResetConfirm, closeResetConfirm } from './client/resetConfirmUi'
 import { ScreenMask, initScreenMask } from './client/screenMaskUi'
+import { mazeState } from './seedMaze/state'
 import { DebugDrainButton } from './client/debugDrainUi' // TEMP debug drain
 
 const MENU_OPEN_FILL = Color4.create(1, 0.88, 0.15, 1) // same yellow plate as the eye while overview is on
@@ -157,7 +158,24 @@ function Root() {
   )
 }
 
+/** Seed maze test: the daily game's HUD does not apply, so show only which seed this is and who is around. */
+function SeedMazeLabel() {
+  const m = mazeState
+  const players = m.connected ? `${m.here} other players here, ${m.elsewhere} in other seeds` : 'Connecting to other players…'
+  return (
+    <UiEntity uiTransform={{ positionType: 'absolute', position: { top: 12, left: 0 }, width: '100%', justifyContent: 'center', pointerFilter: 'none' }}>
+      <UiEntity uiTransform={{ padding: { top: 6, bottom: 6, left: 14, right: 14 }, borderRadius: 10 }} uiBackground={{ color: Color4.create(0, 0, 0, 0.6) }}>
+        <Label value={`Seed ${m.seed}  ·  ${players}`} fontSize={16} color={Color4.White()} {...UI_FONT_BOLD} textAlign="middle-center" />
+      </UiEntity>
+    </UiEntity>
+  )
+}
+
 export function setupUi(): void {
+  if (CONFIG.seedMaze.enabled) {
+    ReactEcsRenderer.setUiRenderer(SeedMazeLabel)
+    return
+  }
   initScreenMask()
   ReactEcsRenderer.setUiRenderer(Root)
 }

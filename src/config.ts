@@ -872,6 +872,12 @@ export const CONFIG = {
     },
   },
 
+  /** Seed maze test (design/seed-maze.md): four small seeds with gates that swap the world in place.
+   *  true = play the test instead of the daily game. Keep false for any deploy of the daily game. */
+  seedMaze: {
+    enabled: true,
+  },
+
   // ─── Hand-placed puzzle prototype (LAB-74, Luke Dec 18) ──────────────────────
   /** enabled: true = build the fixed hand-placed 4-layer prototype arena (src/level/prototypeLayout.ts) instead of the
    *  procedural maze, for playtesting the per-orb water drain + spatial puzzle. enabled: false = normal procedural generation. */

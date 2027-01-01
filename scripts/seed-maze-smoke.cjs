@@ -1,0 +1,97 @@
+// Headless test of the seed maze runtime (src/seedMaze): two clients and the relay server, each in its own engine.
+const assert = require('assert'), path = require('path')
+const root = path.resolve(__dirname, '..')
+const esbuild = require(require.resolve('esbuild', { paths: [root] }))
+
+const code = esbuild.buildSync({
+  stdin: { resolveDir: root, loader: 'ts', contents: `
+    export * as ecs from '@dcl/sdk/ecs'
+    export { setupSeedMaze } from './src/seedMaze/client'
+    export { startSeedMazeServer } from './src/seedMaze/net'
+    export { mazeState } from './src/seedMaze/state'
+    export * as layout from './src/seedMaze/layout'` },
+  bundle: true, write: false, platform: 'node', format: 'cjs', logLevel: 'error', external: ['~system/*', '@dcl/sdk/network', '@dcl/sdk/players'],
+}).outputFiles[0].text
+
+const SERVER = 'server', handlers = {}
+function peer(id) {
+  const moves = []
+  handlers[id] = {}
+  const room = {
+    isReady: () => true,
+    onMessage: (type, fn) => { handlers[id][type] = fn },
+    send: async (type, data, opt) => {
+      const to = id === SERVER ? (opt?.to?.map(a => a.toLowerCase()) ?? Object.keys(handlers).filter(k => k !== SERVER)) : [SERVER]
+      // Clients send with mixed-case addresses, as wallets often are.
+      for (const t of to) handlers[t][type]?.(data, { from: id === SERVER ? SERVER : id.toUpperCase() })
+    },
+  }
+  const mod = { exports: {} }
+  new Function('module', 'exports', 'require', 'console', code)(mod, mod.exports, n => {
+    if (n === '@dcl/sdk/network') return { registerMessages: () => room }
+    if (n === '@dcl/sdk/players') return { getPlayer: () => ({ userId: id.toUpperCase() }) }
+    if (n === '~system/RestrictedActions') return { movePlayerTo: async r => { moves.push(r.newRelativePosition); return {} } }
+    if (n.startsWith('~system/')) return new Proxy({}, { get: () => async () => ({}) })
+    return require(n)
+  }, { ...console, log() {} })
+  return { ...mod.exports, moves, id }
+}
+
+async function main() {
+  peer(SERVER).startSeedMazeServer()
+  const a = peer('0xaa'), b = peer('0xbb'), L = a.layout
+  const step = async (c, n = 1, dt = 0.05) => { for (let i = 0; i < n; i++) await c.ecs.engine.update(dt) }
+  const put = (c, x, y, z) => c.ecs.Transform.createOrReplace(c.ecs.engine.PlayerEntity, { position: { x, y, z } })
+  const gate = id => L.GATES.find(g => g.id === id)
+  const at = id => { const g = gate(id); return [L.cellX(g.col), L.tierY(L.tierAt(g.seeds[0], g.col, g.row)) + L.PAD_TOP, L.cellZ(g.row)] }
+  const stand = async (c, id) => { const [x, y, z] = at(id); put(c, x, y, z); await step(c, 2) }
+  const jump = async (c, id) => { await stand(c, id); const [x, y, z] = at(id); put(c, x, y + 0.9, z); await step(c, 4) }
+  const visible = c => [...c.ecs.engine.getEntitiesWith(c.ecs.AvatarModifierArea)].map(([, v]) => v.excludeIds)[0]
+  const boxes = c => [...c.ecs.engine.getEntitiesWith(c.ecs.MeshCollider, c.ecs.Transform)]
+  const worldY = (c, e) => { let y = 0; for (let t = c.ecs.Transform.getOrNull(e); t; t = t.parent ? c.ecs.Transform.getOrNull(t.parent) : null) y += t.position.y; return y }
+  const shown = c => boxes(c).filter(([e]) => worldY(c, e) > 0).length
+
+  for (const c of [a, b]) { c.setupSeedMaze(); put(c, 736, L.TIER1_Y, 736) }
+  await step(a, 120); await step(b, 120); await step(a, 2)
+  assert.deepEqual(visible(a), ['0xaa', '0xbb'], 'same seed: both visible')
+  assert.equal(a.mazeState.here, 1)
+  const floors = s => L.blocksFor(s).length + L.GATES.filter(g => g.seeds.includes(s)).length * L.PAD_STEPS.length
+  assert.equal(shown(a), floors(1), 'only S1 and its gates are in the world')
+
+  await jump(a, '1-2')
+  assert.equal(a.mazeState.seed, 2)
+  assert.equal(shown(a), floors(2), 'only S2 and its gates are in the world')
+  assert.equal(a.moves.length, 0, 'the swap never moves the player')
+  await step(b, 2)
+  assert.deepEqual(visible(a), ['0xaa'], 'A no longer sees B'); assert.deepEqual(visible(b), ['0xbb'], 'B no longer sees A')
+  assert.equal(b.mazeState.elsewhere, 1)
+
+  await step(a, 40)
+  assert.equal(a.mazeState.seed, 2, 'staying in the air does not swap twice')
+  await jump(b, '1-2')
+  assert.deepEqual(visible(b), ['0xbb', '0xaa'], 'together again in S2'); assert.deepEqual(visible(a), ['0xaa', '0xbb'])
+  await jump(a, '1-2')
+  assert.equal(a.mazeState.seed, 1, 'two-way')
+
+  // The loop back to S1's high block, and a gate that is not part of the current seed.
+  await jump(a, '3-4'); assert.equal(a.mazeState.seed, 1, 'S1 has no 3-4 gate')
+  for (const [id, s] of [['1-2', 2], ['2-3', 3], ['3-4', 4], ['1-4', 1]]) { await jump(a, id); assert.equal(a.mazeState.seed, s, 'after ' + id) }
+
+  // Fall rescue: back onto the pad, low enough not to fire the gate.
+  const [gx, gy, gz] = at('1-4')
+  put(a, gx + 60, L.FALL_Y - 1, gz); await step(a, 2)
+  assert.equal(a.moves.length, 1)
+  const m = a.moves[0]
+  assert.equal(m.x, gx); assert(m.y >= gy && m.y < gy + 0.3)
+  put(a, m.x, m.y, m.z); await step(a, 10); assert.equal(a.mazeState.seed, 1, 'rescue does not swap')
+
+  // Someone who leaves is forgotten.
+  const real = Date.now; Date.now = () => real() + 60000
+  await step(a, 30); Date.now = real
+  assert.equal(a.mazeState.here + a.mazeState.elsewhere, 0)
+  // Bad seeds are ignored by the server.
+  handlers[SERVER].seedMazeAt({ seed: 9 }, { from: '0xcc' }); handlers[SERVER].seedMazeAt({ seed: 1 }, undefined)
+  assert.equal(a.mazeState.here + a.mazeState.elsewhere, 0)
+  console.log('[SeedMazeSmoke] passed: in-place swaps, two-way gates, hidden players, fall rescue')
+}
+main().catch(e => { console.error(e); process.exit(1) })
