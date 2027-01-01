@@ -876,6 +876,8 @@ export const CONFIG = {
    *  true = play the test instead of the daily game. Keep false for any deploy of the daily game. */
   seedMaze: {
     enabled: true,
+    /** Tile size in metres. 64 = the daily maze's scale (20 m walkways, 21.5 m levels). 32 = half size. */
+    cellSize: 64,
   },
 
   // ─── Hand-placed puzzle prototype (LAB-74, Luke Dec 18) ──────────────────────

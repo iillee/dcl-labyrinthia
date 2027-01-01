@@ -47,15 +47,23 @@ async function main() {
   const stand = async (c, id) => { const [x, y, z] = at(id); put(c, x, y, z); await step(c, 2) }
   const jump = async (c, id) => { await stand(c, id); const [x, y, z] = at(id); put(c, x, y + 0.9, z); await step(c, 4) }
   const visible = c => [...c.ecs.engine.getEntitiesWith(c.ecs.AvatarModifierArea)].map(([, v]) => v.excludeIds)[0]
-  const boxes = c => [...c.ecs.engine.getEntitiesWith(c.ecs.MeshCollider, c.ecs.Transform)]
+  const TILE = /tiles32_shortcol/
+  const tiles = c => [...c.ecs.engine.getEntitiesWith(c.ecs.GltfContainer, c.ecs.Transform)].filter(([, g]) => TILE.test(g.src))
   const worldY = (c, e) => { let y = 0; for (let t = c.ecs.Transform.getOrNull(e); t; t = t.parent ? c.ecs.Transform.getOrNull(t.parent) : null) y += t.position.y; return y }
-  const shown = c => boxes(c).filter(([e]) => worldY(c, e) > 0).length
+  const shown = c => tiles(c).filter(([e]) => worldY(c, e) > 0).length
+  const loaded = (c, ok) => { for (const [e] of tiles(c)) if (ok(e)) c.ecs.GltfContainerLoadingState.createOrReplace(e, { currentState: c.ecs.LoadingState.FINISHED, nodePaths: [],meshNames: [],materialNames: [], skinNames: [], animationNames: [] }) }
 
   for (const c of [a, b]) { c.setupSeedMaze(); put(c, 736, L.TIER1_Y, 736) }
+  // S1 loads first: a gate to a seed that is still loading stays shut.
+  loaded(a, e => worldY(a, e) > 0); await step(a, 40)
+  await jump(a, '1-2'); assert.equal(a.mazeState.seed, 1, 'S2 is not loaded yet')
+  put(a, 736, L.TIER1_Y, 736)
+  for (const c of [a, b]) loaded(c, () => true)
   await step(a, 120); await step(b, 120); await step(a, 2)
   assert.deepEqual(visible(a), ['0xaa', '0xbb'], 'same seed: both visible')
   assert.equal(a.mazeState.here, 1)
-  const floors = s => L.blocksFor(s).length + L.GATES.filter(g => g.seeds.includes(s)).length * L.PAD_STEPS.length
+  assert(tiles(a).every(([, g]) => g.invisibleMeshesCollisionMask === 3 && g.visibleMeshesCollisionMask === 0), 'every tile is solid')
+  const floors = s => L.tilesFor(s).length
   assert.equal(shown(a), floors(1), 'only S1 and its gates are in the world')
 
   await jump(a, '1-2')
@@ -79,7 +87,7 @@ async function main() {
 
   // Fall rescue: back onto the pad, low enough not to fire the gate.
   const [gx, gy, gz] = at('1-4')
-  put(a, gx + 60, L.FALL_Y - 1, gz); await step(a, 2)
+  put(a, gx + L.CELL_M / 2, L.FALL_Y - 1, gz); await step(a, 2)
   assert.equal(a.moves.length, 1)
   const m = a.moves[0]
   assert.equal(m.x, gx); assert(m.y >= gy && m.y < gy + 0.3)

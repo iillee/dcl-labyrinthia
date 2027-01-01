@@ -7,15 +7,17 @@
  */
 import {
   engine, Entity, Transform, MeshRenderer, MeshCollider, Material, ColliderLayer, GltfContainer, GltfNodeModifiers,
-  InputModifier, AudioSource, AvatarModifierArea, AvatarModifierType,
+  GltfContainerLoadingState, LoadingState, PBMaterial, TextureFilterMode, TextureWrapMode, InputModifier, AudioSource, AvatarModifierArea, AvatarModifierType,
 } from '@dcl/sdk/ecs'
-import { Color3, Color4, Quaternion, Vector3 } from '@dcl/sdk/math'
+import { Color3, Color4, Quaternion, Vector2, Vector3 } from '@dcl/sdk/math'
 import { getPlayer } from '@dcl/sdk/players'
 import { movePlayerTo } from '~system/RestrictedActions'
+import { CONFIG } from '../config'
 import { setWaterLevel } from '../client/water'
+import { addUnderTileColliders } from '../level/underTileColliders'
 import {
-  blocksFor, cellX, cellZ, clearOfGate, D20_HOVER, FALL_Y, Gate, GATES, jumpsIntoGate, otherSeed, PAD_STEPS, PAD_TOP,
-  SEED_IDS, SeedId, SPAWN, tierAt, tierY, WATER_Y,
+  CELL_M, cellX, cellZ, clearOfGate, D20_HOVER, FALL_Y, Gate, GATES, jumpsIntoGate, otherSeed, PAD_STEPS, PAD_TOP,
+  SEED_IDS, SeedId, SPAWN, TIER_M, tierAt, tierY, TILE_SCALE, tilesFor, WATER_Y,
 } from './layout'
 import { EXPIRE_MS, HEARTBEAT_S, room } from './net'
 import { mazeState } from './state'
@@ -28,7 +30,11 @@ const COLORS: Record<SeedId, readonly [number, number, number]> = {
   3: [0.9, 0.7, 0.32],
   4: [0.5, 0.42, 0.78],
 }
-const TIER_SHADE = [0.72, 0.88, 1.08]
+/** World heights at the bottom and top of the colour strips. */
+const GRADIENT_BOTTOM = WATER_Y - 10
+const GRADIENT_TOP = tierY(3) + 4
+/** A tile that never reports as loaded gets its collider after this long anyway. */
+const LOAD_MAX_S = 20
 const PULSE_S = 0.7
 const D20_SCALE = 0.85
 
@@ -43,30 +49,68 @@ let clock = 0
 let chime: Entity
 let safe = { x: cellX(SPAWN.col), y: tierY(1), z: cellZ(SPAWN.row) }
 let rescueWait = 0
+const loading: { e: Entity; seed: SeedId; writes: number; age: number }[] = []
+/** Holds the player at the start until S1's tiles are solid. */
+let holdFloor: Entity | null = null
+let holdWait = 0
+
+/** The seed's height gradient, laid over the tile's UVs by world height (as tileMaterial in level/render.ts). */
+function seedMaterial(seed: SeedId, y: number): PBMaterial {
+  const span = GRADIENT_TOP - GRADIENT_BOTTOM
+  const texture = Material.Texture.Common({
+    src: 'assets/textures/seed-gradient-' + seed + '.png',
+    wrapMode: TextureWrapMode.TWM_CLAMP,
+    filterMode: TextureFilterMode.TFM_BILINEAR,
+    offset: Vector2.create(0, (y - GRADIENT_BOTTOM) / span),
+    // The UVs are baked for tiles at 2x (64 m cells).
+    tiling: Vector2.create(1, CONFIG.heightGradient.uvSpan * (TILE_SCALE / 2) / span),
+  })
+  return { material: { $case: 'pbr', pbr: { texture, albedoColor: Color4.White(), roughness: 0.85, metallic: 0, specularIntensity: 0.3 } } }
+}
 
 function buildSeed(seed: SeedId): void {
   const root = engine.addEntity()
   Transform.create(root, { position: Vector3.create(0, seed === active ? 0 : PARKED_Y, 0) })
   roots[seed] = root
-  for (const b of blocksFor(seed)) {
+  for (const t of tilesFor(seed)) {
     const e = engine.addEntity()
     Transform.create(e, {
       parent: root,
-      position: Vector3.create(b.x, b.y, b.z),
-      rotation: Quaternion.fromEulerDegrees(b.rx, 0, b.rz),
-      scale: Vector3.create(b.sx, b.sy, b.sz),
+      position: Vector3.create(t.x, t.y, t.z),
+      rotation: Quaternion.fromEulerDegrees(0, t.r * 90, 0),
+      scale: Vector3.create(TILE_SCALE, TILE_SCALE, TILE_SCALE),
     })
-    MeshRenderer.setBox(e)
-    MeshCollider.setBox(e, ColliderLayer.CL_PHYSICS | ColliderLayer.CL_POINTER)
-    const k = TIER_SHADE[b.tier - 1], c = COLORS[seed]
-    Material.setPbrMaterial(e, { albedoColor: Color4.create(c[0] * k, c[1] * k, c[2] * k, 1), roughness: 1, metallic: 0, specularIntensity: 0 })
+    GltfContainer.create(e, { src: t.src, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
+    GltfNodeModifiers.create(e, { modifiers: [{ path: CONFIG.tileNodePath, material: seedMaterial(seed, t.y) }] })
+    addUnderTileColliders(e, t.src, t.y, TILE_SCALE)
+    loading.push({ e, seed, writes: 0, age: 0 })
   }
 }
 
-/** White light on S1's high block: visible from the start, reachable only through other seeds. */
+/** Tiles get their collider once the model is in, written on two frames (see pumpColliders in level/render.ts). */
+function loadSystem(dt: number): void {
+  for (let i = loading.length - 1; i >= 0; i--) {
+    const t = loading[i]
+    t.age += dt
+    if (GltfContainerLoadingState.getOrNull(t.e)?.currentState !== LoadingState.FINISHED && t.age < LOAD_MAX_S) continue
+    GltfContainer.getMutable(t.e).invisibleMeshesCollisionMask = ColliderLayer.CL_PHYSICS | ColliderLayer.CL_POINTER
+    if (++t.writes >= 2) loading.splice(i, 1)
+  }
+  if (holdFloor !== null && seedReady(1)) {
+    holdWait += dt
+    if (holdWait > 1) { engine.removeEntity(holdFloor); holdFloor = null }
+  }
+  if (!loading.length && holdFloor === null) {
+    engine.removeSystem('seed-maze-loading')
+    console.log('[SeedMaze] all tiles loaded')
+  }
+}
+function seedReady(seed: SeedId): boolean { return !loading.some(t => t.seed === seed) }
+
+/** White light over S1's high tile: visible from the start, reachable only through other seeds. */
 function buildLandmark(): void {
   const e = engine.addEntity()
-  Transform.create(e, { parent: roots[1], position: Vector3.create(cellX(7), tierY(3) + 10, cellZ(4)), scale: Vector3.create(0.8, 20, 0.8) })
+  Transform.create(e, { parent: roots[1], position: Vector3.create(cellX(2) + 3 * TILE_SCALE, tierY(2) + TIER_M, cellZ(3) + 3 * TILE_SCALE), scale: Vector3.create(1, 2 * TIER_M, 1) })
   MeshRenderer.setCylinder(e)
   Material.setPbrMaterial(e, { albedoColor: Color4.White(), emissiveColor: Color3.White(), emissiveIntensity: 2, castShadows: false })
 }
@@ -147,7 +191,7 @@ function gateSystem(dt: number): void {
   }
   for (const g of gates) {
     if (!g.gate.seeds.includes(active)) continue
-    if (jumpsIntoGate(p.x - g.x, p.z - g.z, p.y - g.y - PAD_TOP)) { swapTo(otherSeed(g.gate, active), g); return }
+    if (jumpsIntoGate(p.x - g.x, p.z - g.z, p.y - g.y - PAD_TOP) && seedReady(otherSeed(g.gate, active))) { swapTo(otherSeed(g.gate, active), g); return }
   }
 }
 
@@ -191,10 +235,10 @@ function updateHiddenPlayers(): void {
   }
   mazeState.here = visible.length - 1
   mazeState.elsewhere = elsewhere
-  const area = Vector3.create(400, 200, 400)
+  const area = Vector3.create(7 * CELL_M, 300, 8 * CELL_M)
   if (hideArea === null) {
     hideArea = engine.addEntity()
-    Transform.create(hideArea, { position: Vector3.create(cellX(SPAWN.col), tierY(1), cellZ(5)), scale: area })
+    Transform.create(hideArea, { position: Vector3.create(cellX(2), tierY(1), cellZ(2.5)), scale: area })
   }
   // Rewritten every second even when unchanged: the explorer can miss an avatar that was still loading when it entered.
   AvatarModifierArea.createOrReplace(hideArea, { area, modifiers: [AvatarModifierType.AMT_HIDE_AVATARS], excludeIds: visible })
@@ -211,6 +255,9 @@ function playersSystem(dt: number): void {
 export function setupSeedMaze(): void {
   for (const s of SEED_IDS) buildSeed(s)
   buildLandmark()
+  holdFloor = engine.addEntity()
+  Transform.create(holdFloor, { position: Vector3.create(cellX(SPAWN.col), tierY(1) - 0.5, cellZ(SPAWN.row)), scale: Vector3.create(10 * TILE_SCALE, 1, 10 * TILE_SCALE) })
+  MeshCollider.setBox(holdFloor, ColliderLayer.CL_PHYSICS)
   GATES.forEach(buildGate)
   showGates()
   setWaterLevel(WATER_Y)
@@ -223,6 +270,7 @@ export function setupSeedMaze(): void {
     others.set(d.address.toLowerCase(), { seed: d.seed, at: Date.now() })
     updateHiddenPlayers()
   })
+  engine.addSystem(loadSystem, 0, 'seed-maze-loading')
   engine.addSystem(gateSystem, 0, 'seed-maze-gates')
   engine.addSystem(fallSystem, 0, 'seed-maze-falls')
   engine.addSystem(playersSystem, 0, 'seed-maze-players')
