@@ -285,7 +285,7 @@ while (mazes.length < MAZES && Date.now() - t0 < 60000) {
       })),
     })
     const count = (s: { day: PrebuiltDay }, re: RegExp) => s.day.cb.filter((v, i) => i % 10 === 1 && s.day.cb[i - 1] === CB_KIND_WALL && re.test(table.strings[v])).length
-    console.log(`maze ${mazes.length}: tiles ${seeds.map(s => s.net.nodes.length).join('/')}, walls ${seeds.map(s => count(s, /./)).join('/')}, doors ${seeds.map(s => count(s, /door/)).join('/')}, cisterns ${seeds.map(s => s.cisterns).join('/')}, crossings ${seeds.map(s => crossingsIn(s.net.nodes)).join('/')}, score ${score.toFixed(0)}`)
+    console.log(`maze ${mazes.length}: tiles ${seeds.map(s => s.net.nodes.length).join('/')}, walls ${seeds.map(s => count(s, /./)).join('/')}, doors ${seeds.map(s => count(s, /door/)).join('/')}, cisterns ${seeds.map(s => s.cisterns).join('/')}, filled holes ${seeds.map(s => s.filled).join('/')}, models ${seeds.reduce((n, s) => n + partsOf(s.day).length / 8, 0)}, crossings ${seeds.map(s => crossingsIn(s.net.nodes)).join('/')}, score ${score.toFixed(0)}`)
     break
   }
 }

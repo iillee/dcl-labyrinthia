@@ -1,5 +1,5 @@
 /**
- * Walls, doors and cisterns for one seed of the seed maze, from the daily level's own rules applied to the tiles the seed
+ * Filled holes, walls, doors and cisterns for one seed of the seed maze, from the daily level's own rules applied to the tiles the seed
  * really has: fitWall (cityPlan.ts) decides full wall, shortened wall or doorway, carvedPool / pickCisterns
  * (cisternPick.ts) decide where water may go, finishArchitecture does the final repairs. Used by make-seed-mazes.ts.
  */
@@ -13,6 +13,7 @@ import { CELL, MAZE_ORIGIN, MIN_Y, Placed, STACK_DROP, STEP } from '../src/level
 import { auditPathWalls } from '../src/level/pathDoors'
 import { CB_KIND_ROOF, CB_KIND_WALL, PrebuiltDay } from '../src/level/prebuiltTypes'
 import { openingsAt, TileType } from '../src/level/tiles'
+import { tileWalkBoxes } from '../src/level/walkBoxes'
 
 /** Water under the rim of a cistern: SEA_DECK_GAP in src/level/cisterns.ts. */
 export const POOL_DROP = MIN_Y + 0.5 - CONFIG.water.y
@@ -109,19 +110,51 @@ export function planCisterns(pools: number[][], tiles: Placed[], buildings: Buil
   return out
 }
 
-export interface FinishedSeed { day: PrebuiltDay; net: DeckNetwork; cisterns: number }
+/** Share of the empty framed holes that become buildings. The rest stay open, so you can still look down. */
+const FILL = 0.75
+/** A roof reaches this far below its deck top (CAP_DEPTH in cityPlan.ts); an arch hangs this far below its tile. */
+const ROOF_DEPTH = 31, ARCH_HANG = 31
+
+/** Empty holes to close with a roof, by the daily level's courtyard rule: three or four framed sides at one height, no walkway through it, no cistern in or under it. */
+export function planFills(tiles: Placed[], buildings: Building[], picks: CisternPick[], seed: number): Building[] {
+  const at = new Map(tiles.map(t => [[t.lat ? 1 : 0, t.x, t.z].join(), t])), found: (Building & { framed: number; order: number })[] = []
+  const top = (t: Placed) => t.y + 0.5 + (t.type === 'ramp' ? STEP : 0)
+  const hash = (x: number, z: number, y: number) => { const v = Math.sin(seed * 0.37 + x * 12.9898 + z * 78.233 + y * 3.7) * 43758.5453; return v - Math.floor(v) }
+  const corners = new Set(tiles.flatMap(t => [[0, 0], [1, 0], [0, 1], [1, 1]].map(([dx, dz]) => [t.lat ? 1 : 0, t.x + dx, t.z + dz].join())))
+  for (const key of corners) {
+    const [lat, a, c] = key.split(',').map(Number), get = (x: number, z: number) => at.get([lat, x, z].join())
+    const sw = get(a - 1, c - 1), se = get(a, c - 1), nw = get(a - 1, c), ne = get(a, c)
+    const x = a * CELL + MAZE_ORIGIN + lat * CELL / 2, z = c * CELL + MAZE_ORIGIN + lat * CELL / 2
+    for (const y of new Set([sw, se, nw, ne].flatMap(t => t ? [t.y] : []))) {
+      const arm = (t: Placed | undefined, d: number) => !!t && t.type !== 'ramp' && !t.kind && Math.abs(t.y - y) < 0.1 && openingsAt(t.type, t.r).has(d as 0)
+      const framed = [arm(sw, 0) && arm(nw, 2), arm(se, 0) && arm(ne, 2), arm(sw, 1) && arm(se, 3), arm(nw, 1) && arm(ne, 3)].filter(Boolean).length
+      if (framed < 3 || buildings.some(b => Math.hypot(b.x - x, b.z - z) < 4 && Math.abs(b.top - y - 0.5) < 1)) continue
+      const inside = (b: { x0: number; x1: number; z0: number; z1: number }) => b.x0 < x + 21.5 && b.x1 > x - 21.5 && b.z0 < z + 21.5 && b.z1 > z - 21.5
+      if (picks.some(p => p.pools.some(q => inside({ x0: q.x - q.sx / 2, x1: q.x + q.sx / 2, z0: q.z - q.sz / 2, z1: q.z + q.sz / 2 })))) continue
+      // Walkways may run under the roof or over it, with room to walk.
+      if (tiles.some(t => top(t) > y + 0.5 - ROOF_DEPTH - CONFIG.cityBuildings.headroom && t.y - ARCH_HANG < y + 0.5 + CONFIG.cityBuildings.headroom && tileWalkBoxes(t).some(inside))) continue
+      found.push({ x, z, top: y + 0.5, framed, order: hash(x, z, y) })
+    }
+  }
+  found.sort((p, q) => q.framed - p.framed || p.order - q.order)
+  return found.slice(0, Math.round(found.length * FILL)).map(({ x, z, top: t }) => ({ x, z, top: t }))
+}
+
+export interface FinishedSeed { day: PrebuiltDay; net: DeckNetwork; cisterns: number; filled: number }
 /** Walls, doors and cisterns for a seed, or null when something would be left open. day.cb: roofs and ruins only. */
 export function finishSeed(day: PrebuiltDay, hadWalls: WallSpot[], never: Set<string>, hadPools: number[][],
   strings: string[], boxSets: number[][], seed: number, cisterns: number): FinishedSeed | null {
   const intern = (s: string) => { const i = strings.indexOf(s); return i < 0 ? strings.push(s) - 1 : i }
   const nodes = new DeckNetwork(day, strings, boxSets).nodes, tiles = placedOf(nodes), buildings = buildingsOf(day, nodes)
   const picks = planCisterns(hadPools, tiles, buildings, seed, cisterns)
-  const walls = planWalls(buildings, tiles, hadWalls, never)
+  const fills = planFills(tiles, buildings, picks, seed), roof = intern(CONFIG.pinkzone.flatTileSrc)
+  const walls = planWalls([...buildings, ...fills], tiles, hadWalls, never)
   for (const w of walls) w[1] = intern(srcOf.get(w)!)
   const wet = new Set(picks.flatMap(p => p.walls.map(wallKey)))
   const solid = intern(CONFIG.cisterns.src)
   const full: PrebuiltDay = {
     ...day,
+    bw: [...day.bw, ...fills.flatMap(f => [roof, f.x, r3(f.top - 0.5), f.z, 0, 2, 1, -1, 0, 0])],
     cb: [...day.cb, ...walls.filter(w => !wet.has(wallKey({ x: w[2], y: w[3], z: w[4], r: w[5] / 90 }))).flat()],
     cw: picks.flatMap(p => p.walls.flatMap(w => [solid, r3(w.x), r3(w.y), r3(w.z), w.r * 90, 2, 0])),
     cp: picks.flatMap(p => p.pools.flatMap(q => [q.x, q.z, q.sx, q.sz, r3(p.walkTopY - POOL_DROP), 0])),
@@ -129,5 +162,5 @@ export function finishSeed(day: PrebuiltDay, hadWalls: WallSpot[], never: Set<st
   const done = finishArchitecture(full, strings, boxSets)
   const net = new DeckNetwork(done, strings, boxSets)
   if (net.openEnds().length || auditPathWalls(done, strings, boxSets).some(c => c.status === 'closed') || auditCisterns(done, strings).length) return null
-  return { day: done, net, cisterns: picks.length }
+  return { day: done, net, cisterns: picks.length, filled: fills.length }
 }

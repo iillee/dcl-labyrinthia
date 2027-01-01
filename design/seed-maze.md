@@ -41,6 +41,7 @@ Turn on with `seedMaze.enabled` in `src/config.ts`; `seedMaze.maze` picks one of
 - S1's second piece has the white light. The shortest way to it is S1 > S2 > S3 > S4 > S1.
 - Jump into a d20 to swap. Nobody is teleported. The d20 has the colour of the seed it leads to, with a low glow so the colour stays readable (Luke).
 - Luke: bring in the daily rules for walls under buildings, doors and cisterns. `scripts/seedArchitecture.ts` runs the daily level's own code on the tiles each seed kept: a wall on every framed outer side of a building, a doorway only where a path still crosses it, water only in holes that are closed on all sides. Sides the daily level left open stay open.
+- Luke: fill empty holes with buildings. Three quarters of the holes that are framed on three or four sides get a roof, by the daily level's courtyard rule, and then the same walls and doorways. Cistern holes and the rest stay open. Maze 1 went from 751 to 853 models.
 - Two cisterns per seed [agent-decided]: the daily level's own where the whole rim was kept, then new one-hole ones. They may be at any deck height; the daily level uses two fixed heights.
 - Luke: all the original UI. Overview, restart, leaderboard, dash and action slots, air bar, loading mask and win screen are in. The seed and player count sit under the top bar.
 - The run [agent-decided]: touching the white light finishes it. Times are kept per maze for the session and never count as daily times. Restart and retry go back to the start in S1. Drowning returns you to the last deck, like a fall, and keeps the seed.

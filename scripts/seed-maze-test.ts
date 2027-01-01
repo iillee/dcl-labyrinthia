@@ -81,6 +81,8 @@ data.mazes.forEach((maze, mi) => {
     assert(e.n, `maze ${mi + 1}: gate ${g.id} has no tile in S${e.s}`)
     const blocked = nets[e.s - 1].nodes.some(m => m !== e.n && Math.abs(m.cx - e.n!.cx) < 42 && Math.abs(m.cz - e.n!.cz) < 42 && m.y > e.n!.y + 1 && m.y < e.n!.y + 43)
     assert(!blocked, `maze ${mi + 1}: gate ${g.id} is under another walkway`)
+    const p = maze.seeds[e.s - 1].parts
+    for (let k = 0; k < p.length; k += 8) if (data.strings[p[k]].includes('/pinkzone/')) assert(!(Math.abs(p[k + 1] - e.n!.cx) < 32 && Math.abs(p[k + 3] - e.n!.cz) < 32 && p[k + 2] > e.n!.y + 1 && p[k + 2] - 31 < e.n!.y + 10), `maze ${mi + 1}: gate ${g.id} is under a roof`)
   }
   // Walk from the start. Links are followed both ways, and so are gates, so what can be reached can also be left.
   const near = nets.map(net => {
