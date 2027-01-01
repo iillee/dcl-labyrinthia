@@ -35,7 +35,8 @@ Turn on with `seedMaze.enabled` in `src/config.ts`; `seedMaze.maze` picks one of
 
 - Luke: use the established level generation, do not rebuild it. Seeds are walkable pieces cut from the finished daily levels (`prebuiltLevels.json`), with their towers, buildings and roofs. `scripts/make-seed-mazes.ts` picks them.
 - All daily levels share one grid and one set of heights, so two levels often have a plain tile at the same spot. Gates go on those.
-- A piece is cut where a connector tile joined it to the rest of its level. The daily pipeline's own `capOpenEnds` closes the walkway there.
+- Luke: keep the grid-shift tiles, so walkways can pass under each other. Each seed's main piece has at least one connector tile and uses both the normal grid and the one shifted by half a tile.
+- Pieces are cut at other connector tiles. The daily pipeline's own `capOpenEnds` closes the walkway there.
 - Six two-way gates, all open: every pair of seeds has one. S1, S2 and S3 have two pieces that are only joined through other seeds.
 - S1's second piece has the white light. The shortest way to it is S1 > S2 > S3 > S4 > S1.
 - Jump into a d20 to swap. Nobody is teleported. The d20 has the colour of the seed it leads to.

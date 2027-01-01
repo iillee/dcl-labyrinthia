@@ -2,12 +2,26 @@
 import assert from 'node:assert'
 import { existsSync, readFileSync } from 'node:fs'
 import { DeckNetwork, DeckNode } from '../src/level/deckEnds'
+import { CELL, MAZE_ORIGIN } from '../src/level/generator'
 import { PrebuiltDay } from '../src/level/prebuiltTypes'
 import type { SeedMazeTable } from '../src/seedMaze/layout'
 
 const data = JSON.parse(readFileSync('src/data/seedMazes.json', 'utf8')) as SeedMazeTable
 for (const s of data.strings) assert(existsSync(s), s)
-let joins = 0, tiles = 0, props = 0
+let joins = 0, tiles = 0, props = 0, shifts = 0, under = 0
+const DX = [0, 1, 0, -1], DZ = [1, 0, -1, 0]
+/** 1 = on the grid shifted by half a tile. */
+const gridOf = (n: DeckNode) => Math.abs(Math.round((n.cx - MAZE_ORIGIN) / (CELL / 2))) % 2 === 0 ? 1 : 0
+/** Walkways that touch the side of a connector tile. */
+function sideHosts(net: DeckNetwork, n: DeckNode): DeckNode[] {
+  if (n.kind !== 'transition') return []
+  const t = n.transitionSide, x = n.cx + DX[t] * 32.6, z = n.cz + DZ[t] * 32.6
+  return net.nodes.filter(m => m !== n && m.kind !== 'ramp' && Math.abs(m.y - n.y) < 1.5 && (
+    (Math.abs(m.cx - x) <= 10.05 && Math.abs(m.cz - z) <= 10.05) || [...m.ports.keys()].some(d => {
+      const along = (x - m.cx) * DX[d] + (z - m.cz) * DZ[d], across = Math.abs((z - m.cz) * DX[d] - (x - m.cx) * DZ[d])
+      return along >= -10.05 && along <= 32.05 && across <= 10.05
+    })))
+}
 
 data.mazes.forEach((maze, mi) => {
   // Rebuild the walkway network from only the parts the scene will place.
@@ -20,13 +34,18 @@ data.mazes.forEach((maze, mi) => {
     }
     return new DeckNetwork({ lt, bw, cb: [], fb: [0, -999, 0, 0, 0] } as unknown as PrebuiltDay, data.strings, data.boxSets)
   })
-  const DX = [0, 1, 0, -1], DZ = [1, 0, -1, 0]
   nets.forEach((net, i) => {
-    // Connector tiles join a walkway with their side: that walkway must be there too.
-    for (const n of net.nodes) if (n.kind === 'transition') {
-      const d = n.transitionSide, x = n.cx + DX[d] * 32.6, z = n.cz + DZ[d] * 32.6
-      assert(net.nodes.some(m => m !== n && Math.abs(m.y - n.y) < 1.5 && Math.abs(m.cx - x) <= 33 && Math.abs(m.cz - z) <= 33), `maze ${mi + 1} S${i + 1}: connector ends in the air at ${[n.cx, n.y, n.cz].map(Math.round)}`)
+    // Connector tiles join a walkway on the other grid with their side: that walkway must be there too.
+    const connectors = net.nodes.filter(n => n.kind === 'transition')
+    for (const n of connectors) {
+      const h = sideHosts(net, n)
+      assert(h.length, `maze ${mi + 1} S${i + 1}: connector ends in the air at ${[n.cx, n.y, n.cz].map(Math.round)}`)
+      assert(h.some(m => gridOf(m) !== gridOf(n)) || n.ports.size, 'connector joins the two grids')
     }
+    assert(connectors.length, `maze ${mi + 1} S${i + 1}: no grid shift`)
+    shifts += connectors.length
+    for (const g of [0, 1]) assert(net.nodes.filter(n => gridOf(n) === g).length >= 5, `maze ${mi + 1} S${i + 1}: hardly anything on grid ${g}`)
+    for (const a of net.nodes) for (const b of net.nodes) if (a.y > b.y + 30 && a.y < b.y + 100 && gridOf(a) !== gridOf(b) && Math.abs(a.cx - b.cx) < 42 && Math.abs(a.cz - b.cz) < 42) under++
     // Walls hang between two tiles at their own height, roofs and platforms lie on at least two.
     const p = maze.seeds[i].parts
     for (let k = 0; k < p.length; k += 8) if (/arch-infill|pinkzone|-cap\.glb$/.test(data.strings[p[k]]) && !data.strings[p[k]].includes('tile32-')) {
@@ -50,10 +69,7 @@ data.mazes.forEach((maze, mi) => {
   const near = nets.map(net => {
     const m = new Map<DeckNode, Set<DeckNode>>(net.nodes.map(n => [n, new Set()]))
     for (const n of net.nodes) for (const d of n.ports.keys()) for (const q of net.links(n, d)) { m.get(n)!.add(q); m.get(q)!.add(n) }
-    for (const n of net.nodes) if (n.kind === 'transition') {
-      const d = n.transitionSide, x = n.cx + DX[d] * 32.6, z = n.cz + DZ[d] * 32.6
-      for (const q of net.nodes) if (q !== n && Math.abs(q.y - n.y) < 1.5 && Math.abs(q.cx - x) <= 33 && Math.abs(q.cz - z) <= 33) { m.get(n)!.add(q); m.get(q)!.add(n) }
-    }
+    for (const n of net.nodes) for (const q of sideHosts(net, n)) { m.get(n)!.add(q); m.get(q)!.add(n) }
     return m
   })
   const explore = (useGates: boolean) => {
@@ -76,5 +92,5 @@ data.mazes.forEach((maze, mi) => {
   assert(!explore(false).has(goal), `maze ${mi + 1}: S1's second piece must need a swap`)
   assert.equal(all.get(goal), 'S1>S2>S3>S4>S1', `maze ${mi + 1}`)
 })
-console.log(`${data.mazes.length} mazes, ${tiles} tiles, ${joins} joins, ${props} walls and roofs attached, no walkway cut, every gate reachable both ways`)
+console.log(`${data.mazes.length} mazes, ${tiles} tiles, ${joins} joins, ${props} walls and roofs attached, ${shifts} grid-shift connectors, ${under} places where a walkway passes under one on the other grid, no walkway cut, every gate reachable both ways`)
 console.log('[SeedMazeTest] passed')

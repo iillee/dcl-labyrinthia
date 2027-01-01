@@ -6,6 +6,9 @@
  * rest of its level, the daily pipeline's own capOpenEnds closes the walkway. All daily levels share one grid
  * and one set of heights, so two levels often have a plain tile at the same spot. Gates go on those tiles.
  *
+ * Connector tiles (transition-b) join the normal grid to the one shifted by half a tile, which is what lets walkways run
+ * offset and pass under each other. Every seed's main piece keeps at least one, so it always uses both grids.
+ *
  * Joined on foot:  S1 {1-2, 1-3} and {1-4}   S2 {1-2, 2-3} and {2-4}   S3 {2-3, 3-4} and {1-3}   S4 {3-4, 2-4, 1-4}
  * so S1's second piece, which can be seen from the start, is reached through S2, S3 and S4.
  */
@@ -13,14 +16,16 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { DeckNetwork, DeckNode } from '../src/level/deckEnds'
 import { CB_KIND_ROOF, CB_KIND_TILE, PrebuiltDay, PrebuiltTable } from '../src/level/prebuiltTypes'
 import { CONFIG } from '../src/config'
+import { CELL, MAZE_ORIGIN } from '../src/level/generator'
 
 const MAZES = Number(process.argv[2] ?? 12)
 const OUT = 'src/data/seedMazes.json'
-/** Tiles per piece, lowest deck used, and metres between two gates of one seed. */
-const SIZE = [10, 70], MIN_Y = 90, GATE_GAP = 120
+/** Tiles in a seed's main piece and in its separate second piece, lowest deck used, and metres between two gates of one seed. */
+const MAIN = [30, 100], SIDE = [10, 45], MIN_Y = 50, GATE_GAP = 120
 const SPECS: [string, number, number][] = [['1-2', 0, 2], ['1-3', 0, 5], ['1-4', 1, 6], ['2-3', 2, 4], ['2-4', 3, 6], ['3-4', 4, 6]]
 /** Piece slots: which seed each belongs to. */
 const SLOT_SEED = [1, 1, 2, 2, 3, 3, 4]
+const MAIN_SLOTS = [0, 2, 4, 6]
 
 const table = JSON.parse(readFileSync('src/data/prebuiltLevels.json', 'utf8')) as PrebuiltTable
 const days = Object.values(table.days) as PrebuiltDay[]
@@ -29,7 +34,7 @@ const rand = () => { state = (state + 0x6d2b79f5) | 0; let t = state; t = Math.i
 const shuffle = <T>(a: T[]): T[] => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [a[i], a[j]] = [a[j], a[i]] } return a }
 
 /** row: a daily level tile row [src, x, y, z, yaw, scale, tier, flags, stage, boxSet]. */
-interface Piece { id: number; day: number; nodes: DeckNode[]; spots: Map<string, DeckNode>; parts: number[]; minY: number; maxY: number }
+interface Piece { id: number; day: number; sections: Set<DeckNode[]>; shifted: boolean; crossings: number; nodes: DeckNode[]; spots: Map<string, DeckNode>; parts: number[]; minY: number; maxY: number }
 const spotKey = (n: { cx: number; cz: number; y: number }) => [n.cx, n.cz, n.y].map(Math.round).join()
 const PLAIN = /tiles32_shortcol\/tile32-(straight|turn|fork|cross)\.glb$/
 const DX = [0, 1, 0, -1], DZ = [1, 0, -1, 0]
@@ -41,9 +46,24 @@ const smallDay = (lt: number[], bw: number[]) => ({
   ob: { mB: [-9e3, -9e3, 0], mO: [-9e3, -9e3, 0], gB: [-9e3, -9e3, 0], gO: [-9e3, -9e3, 0], ex: [] },
   pd: [], lp: [], cw: [], cp: [], bm: [], ms: [], fp: [], co: [], lapT: [],
 }) as unknown as PrebuiltDay
-const sideOpen = (net: DeckNetwork, n: DeckNode) => {
-  const d = n.transitionSide, x = n.cx + DX[d] * 32.6, z = n.cz + DZ[d] * 32.6
-  return !net.nodes.some(m => m !== n && !m.removed && Math.abs(m.y - n.y) < 1.5 && Math.abs(m.cx - x) <= 33 && Math.abs(m.cz - z) <= 33)
+/** Walkways that a connector tile joins with its side. */
+function sideHosts(net: DeckNetwork, n: DeckNode): DeckNode[] {
+  if (n.kind !== 'transition') return []
+  const t = n.transitionSide, x = n.cx + DX[t] * 32.6, z = n.cz + DZ[t] * 32.6
+  return net.nodes.filter(m => m !== n && !m.removed && m.kind !== 'ramp' && Math.abs(m.y - n.y) < 1.5 && (
+    (Math.abs(m.cx - x) <= 10.05 && Math.abs(m.cz - z) <= 10.05) || [...m.ports.keys()].some(d => {
+      const along = (x - m.cx) * DX[d] + (z - m.cz) * DZ[d], across = Math.abs((z - m.cz) * DX[d] - (x - m.cx) * DZ[d])
+      return along >= -10.05 && along <= 32.05 && across <= 10.05
+    })))
+}
+const sideOpen = (net: DeckNetwork, n: DeckNode) => sideHosts(net, n).length === 0
+/** 1 = on the grid shifted by half a tile. */
+const gridOf = (n: DeckNode) => Math.abs(Math.round((n.cx - MAZE_ORIGIN) / (CELL / 2))) % 2 === 0 ? 1 : 0
+/** Places where a walkway passes over one on the other grid. */
+function crossingsIn(nodes: DeckNode[]): number {
+  let c = 0
+  for (const a of nodes) for (const b of nodes) if (a.y > b.y + 30 && a.y < b.y + 100 && gridOf(a) !== gridOf(b) && Math.abs(a.cx - b.cx) < 42 && Math.abs(a.cz - b.cz) < 42) c++
+  return c
 }
 
 /** Cut one piece out of its level: close the cut walkways and keep the walls, roofs and platforms that still have all their tiles. */
@@ -98,14 +118,31 @@ function components(nodes: DeckNode[], link: (n: DeckNode) => DeckNode[]): DeckN
 }
 days.forEach((day, di) => {
   const net = new DeckNetwork(day, table.strings, table.boxSets), nodes = net.nodes.filter(n => !n.removed)
-  const walk = (w: DeckNetwork) => (n: DeckNode) => [...n.ports.keys()].flatMap(d => w.links(n, d))
+  const links = (w: DeckNetwork) => (n: DeckNode) => [...n.ports.keys()].flatMap(d => w.links(n, d))
+  const walk = (w: DeckNetwork) => (n: DeckNode) => [...links(w)(n), ...sideHosts(w, n)]
   // A tower or hut stands on four tiles: they stay together even where nobody can walk between them.
   const sameHut = (n: DeckNode) => n.kind !== 'hut' && n.kind !== 'tower' ? [] : nodes.filter(m => m.kind === n.kind && m.group === n.group && Math.abs(m.hutX - n.hutX) < 0.1 && Math.abs(m.hutZ - n.hutZ) < 0.1 && Math.abs(m.y - n.y) < 0.1)
-  for (const c of components(nodes, n => [...walk(net)(n), ...sameHut(n)])) {
-    if (c.length < SIZE[0] || c.length > SIZE[1] || Math.min(...c.map(n => n.y)) < MIN_Y) continue
+  // Sections lie on one grid each. Connectors join them; a piece is one to three joined sections.
+  const sections = components(nodes, n => [...links(net)(n), ...sameHut(n)]).filter(c => Math.min(...c.map(n => n.y)) >= MIN_Y)
+  const sectionOf = new Map(sections.flatMap(c => c.map(n => [n, c] as const))), joined = new Map(sections.map(c => [c, new Set<DeckNode[]>()]))
+  for (const n of nodes) for (const h of sideHosts(net, n)) {
+    const a = sectionOf.get(n), b = sectionOf.get(h)
+    if (a && b && a !== b) { joined.get(a)!.add(b); joined.get(b)!.add(a) }
+  }
+  const groups = new Map<string, DeckNode[][]>(), groupKey = (g: DeckNode[][]) => g.map(c => sections.indexOf(c)).sort((a, b) => a - b).join()
+  for (let layer = sections.map(c => [c]); layer.length && layer[0].length <= 3;) {
+    for (const g of layer) groups.set(groupKey(g), g)
+    layer = layer.flatMap(g => g.flatMap(c => [...joined.get(c)!]).filter(c => !g.includes(c)).map(c => [...g, c]))
+  }
+  for (const group of groups.values()) {
+    const c = group.flat()
+    if (c.length < SIDE[0] || c.length > MAIN[1]) continue
     const cut = cutPiece(day, nodes, c)
-    if (!cut || cut.nodes.length < SIZE[0]) { rejected++; continue }
-    const ys = cut.nodes.map(n => n.y), piece: Piece = { id: pieces.length, day: di, nodes: cut.nodes, parts: cut.parts, spots: new Map(), minY: Math.min(...ys), maxY: Math.max(...ys) }
+    if (!cut || cut.nodes.length < SIDE[0]) { rejected++; continue }
+    const ys = cut.nodes.map(n => n.y), piece: Piece = {
+      id: pieces.length, day: di, sections: new Set(group), crossings: crossingsIn(cut.nodes),
+      shifted: cut.nodes.some(n => n.kind === 'transition') && [0, 1].every(g => cut.nodes.filter(n => gridOf(n) === g).length >= 5),
+      nodes: cut.nodes, parts: cut.parts, spots: new Map(), minY: Math.min(...ys), maxY: Math.max(...ys) }
     // Gates only go in the piece's main walkable part.
     const main = components(cut.nodes, walk(cut.net)).sort((a, b) => b.length - a.length)[0]
     for (const n of main) {
@@ -146,17 +183,23 @@ function placeGates(slots: Piece[]): string[] | null {
   return null
 }
 
-const sameDay = pieces.map(p => pieces.filter(q => q.day === p.day && q.id !== p.id).map(q => q.id))
+/** Second pieces that can go with a main piece: same level, nothing shared. */
+const sameDay = pieces.map(p => pieces.filter(q => q.day === p.day && q.nodes.length <= SIDE[1] && ![...q.sections].some(c => p.sections.has(c))).map(q => q.id))
+const isMain = (i: number) => pieces[i].shifted && pieces[i].nodes.length >= MAIN[0]
+const mains = pieces.map(p => p.id).filter(isMain)
+console.log(`${mains.length} can be a main piece with both grids`)
+/** How often each daily level is already used, so the mazes differ. */
+const dayUse = new Map<number, number>()
 function search(): { slots: Piece[]; gates: string[]; score: number } | null {
   const pick = (ids: number[]) => ids[Math.floor(rand() * ids.length)]
-  const s4 = Math.floor(rand() * pieces.length), near4 = [...touching[s4]]
+  const s4 = pick(mains), near4 = [...touching[s4]].filter(isMain)
   const s3a = pick(near4)
-  const s2a = pick([...(touching[s3a] ?? [])].filter(i => pieces[i].day !== pieces[s4].day && sameDay[i].some(j => touching[j].has(s4))))
+  const s2a = pick([...(touching[s3a] ?? [])].filter(i => isMain(i) && pieces[i].day !== pieces[s4].day && sameDay[i].some(j => touching[j].has(s4))))
   if (s3a === undefined || s2a === undefined) return null
   const s2b = pick(sameDay[s2a].filter(j => touching[j].has(s4)))
   const used = [s4, s3a, s2a].map(i => pieces[i].day)
   const s3bs = sameDay[s3a]
-  const s1a = pick([...touching[s2a]].filter(i => !used.includes(pieces[i].day) && s3bs.some(j => touching[j].has(i)) && sameDay[i].some(j => touching[j].has(s4))))
+  const s1a = pick([...touching[s2a]].filter(i => isMain(i) && !used.includes(pieces[i].day) && s3bs.some(j => touching[j].has(i)) && sameDay[i].some(j => touching[j].has(s4))))
   if (s1a === undefined) return null
   const s3b = pick(s3bs.filter(j => touching[j].has(s1a))), s1b = pick(sameDay[s1a].filter(j => touching[j].has(s4)))
   const slots = [s1a, s1b, s2a, s2b, s3a, s3b, s4].map(i => pieces[i])
@@ -164,9 +207,10 @@ function search(): { slots: Piece[]; gates: string[]; score: number } | null {
   if (!gates) return null
   const a = slots[0], b = slots[1], mid = (p: Piece, k: 'cx' | 'cz') => p.nodes.reduce((s, n) => s + n[k], 0) / p.nodes.length
   const apart = Math.hypot(mid(a, 'cx') - mid(b, 'cx'), mid(a, 'cz') - mid(b, 'cz'))
-  // Prefer S1's second piece above and close to the first, pieces of a walkable size, and several heights.
-  const size = slots.reduce((s, p) => s + Math.abs(p.nodes.length - 32), 0), lift = slots.reduce((s, p) => s + Math.min(3, Math.round((p.maxY - p.minY) / 21.5)), 0)
-  return { slots, gates, score: lift * 6 - size * 0.4 - apart * 0.08 + (b.maxY > a.maxY ? 15 : 0) }
+  // Prefer walkways that pass under each other, S1's second piece above and close to the first, and walkable sizes.
+  const size = slots.reduce((s, p, i) => s + Math.max(0, Math.abs(p.nodes.length - (MAIN_SLOTS.includes(i) ? 50 : 20)) - 10), 0)
+  const under = [1, 2, 3, 4].reduce((s, seed) => s + Math.min(12, crossingsIn(slots.filter((_, i) => SLOT_SEED[i] === seed).flatMap(p => p.nodes))), 0), lift = slots.reduce((s, p) => s + Math.min(3, Math.round((p.maxY - p.minY) / 21.5)), 0)
+  return { slots, gates, score: -25 * slots.filter((_, i) => MAIN_SLOTS.includes(i)).reduce((s, p) => s + (dayUse.get(p.day) ?? 0), 0) + under * 2 + lift * 3 - size * 0.4 - apart * 0.08 + (b.maxY > a.maxY ? 15 : 0) }
 }
 
 const strings: string[] = [], boxSets: number[][] = []
@@ -181,14 +225,15 @@ const mazes: unknown[] = [], usedStarts = new Set<number>()
 const t0 = Date.now()
 while (mazes.length < MAZES && Date.now() - t0 < 60000) {
   let best: ReturnType<typeof search> = null
-  for (let i = 0; i < 1500; i++) { const r = search(); if (r && !usedStarts.has(r.slots[0].id) && (!best || r.score > best.score)) best = r }
+  for (let i = 0; i < 4000; i++) { const r = search(); if (r && !usedStarts.has(r.slots[0].id) && (!best || r.score > best.score)) best = r }
   if (!best) continue
   const { slots, gates } = best
-  usedStarts.add(slots[0].id)
   const gateNodes = SPECS.map(([, a], i) => slots[a].spots.get(gates[i])!)
   const spawn = [...slots[0].spots.values()].filter(n => gateNodes.every(g => Math.hypot(g.cx - n.cx, g.cz - n.cz) > 60))
     .sort((a, b) => Math.hypot(a.cx - gateNodes[0].cx, a.cz - gateNodes[0].cz) - Math.hypot(b.cx - gateNodes[0].cx, b.cz - gateNodes[0].cz))[0]
   if (!spawn) continue
+  usedStarts.add(slots[0].id)
+  for (const i of MAIN_SLOTS) dayUse.set(slots[i].day, (dayUse.get(slots[i].day) ?? 0) + 1)
   const at = (n: DeckNode) => [n.cx, n.y + 0.5, n.cz]
   mazes.push({
     days: [1, 2, 3, 4].map(s => days[slots[SLOT_SEED.indexOf(s)].day].s),
@@ -198,7 +243,7 @@ while (mazes.length < MAZES && Date.now() - t0 < 60000) {
     light: at(gateNodes[2]),
     seeds: [1, 2, 3, 4].map(s => { const kept = slots.filter((_, i) => SLOT_SEED[i] === s); return { parts: partsOf(kept), floors: kept.flatMap(p => p.nodes.filter(n => n.kind === 'flat').flatMap(at)) } }),
   })
-  console.log(`maze ${mazes.length}: tiles ${slots.map(p => p.nodes.length).join('/')}, heights ${Math.min(...slots.map(p => p.minY)).toFixed(0)}-${Math.max(...slots.map(p => p.maxY)).toFixed(0)}, score ${best.score.toFixed(0)}`)
+  console.log(`maze ${mazes.length}: tiles ${slots.map(p => p.nodes.length).join('/')}, heights ${Math.min(...slots.map(p => p.minY)).toFixed(0)}-${Math.max(...slots.map(p => p.maxY)).toFixed(0)}, crossings ${[1, 2, 3, 4].map(q => crossingsIn(slots.filter((_, i) => SLOT_SEED[i] === q).flatMap(p => p.nodes))).join('/')}, score ${best.score.toFixed(0)}`)
 }
 if (mazes.length < MAZES) throw new Error(`only ${mazes.length} of ${MAZES} mazes found`)
 const json = JSON.stringify({ strings, boxSets, mazes })
