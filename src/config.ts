@@ -876,6 +876,8 @@ export const CONFIG = {
    *  true = play the test instead of the daily game. Keep false for any deploy of the daily game. */
   seedMaze: {
     enabled: true,
+    /** Any whole number: the generator builds the four seeds from it. The gates stay where they are. */
+    seed: 7,
     /** Tile size in metres. 64 = the daily maze's scale (20 m walkways, 21.5 m levels). 32 = half size. */
     cellSize: 64,
   },

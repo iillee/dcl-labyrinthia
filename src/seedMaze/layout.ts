@@ -1,14 +1,13 @@
 /**
  * layout.ts - the four partial seeds of the seed maze test (design/seed-maze.md). Pure data and maths, no engine.
  *
- * All four maps share one grid, one maze tile per cell, so a cell is the same spot in every seed.
- * A gate sits on a flat tile at the same height in both of its seeds: going through it swaps the world and leaves the
- * player where they stand.
- * Map characters: '.' nothing, 1-3 level, '<' '>' '^' 'v' ramp going up that way ('^' = north = +z).
- * Neighbours on the same level are always joined. The tile type and rotation follow from the joins.
+ * All four seeds share one grid, one maze tile per cell, so a cell is the same spot in every seed.
+ * Gates are fixed: each sits on a flat tile at the same height in both of its seeds, so going through it swaps the world
+ * and leaves the player where they stand. generate.ts builds the rest of each seed around them, from CONFIG.seedMaze.seed.
  */
 import { CONFIG } from '../config'
-import { ALL_DIRS, Dir, DX, DZ, E, N, OPP, openingsAt, S, TILES, TILESET, TileType, W } from '../level/tiles'
+import { Dir, openingsAt, TILES, TILESET, TileType } from '../level/tiles'
+import { cellKey, generatePlan, mulberry, Plan, Spot } from './generate'
 
 export type SeedId = 1 | 2 | 3 | 4
 export const SEED_IDS: readonly SeedId[] = [1, 2, 3, 4]
@@ -28,112 +27,75 @@ export const FALL_Y = WATER_Y + 6
 export const SPAWN = { col: 3, row: 4 }
 const ORIGIN = { x: 736, z: 736 }
 
-export const MAPS: Record<SeedId, readonly string[]> = {
-  // Hub: a ring. The high tile in the middle can be seen from the start, but only reached through S4.
-  1: [
-    '.....',
-    '.....',
-    '.111.',
-    '.121.',
-    '.111.',
-    '.....',
-  ],
-  // Low square, ramp, high square. The two high tiles to the east are reached from S4.
-  2: [
-    '.....',
-    '22...',
-    '22...',
-    '.^...',
-    '.112.',
-    '.112.',
-  ],
-  // High path with a ramp to the top square. The low square is a dead end from S1.
-  3: [
-    '...33',
-    '.2>33',
-    '.2211',
-    '...11',
-    '.....',
-    '.....',
-  ],
-  4: [
-    '...33',
-    '...33',
-    '....^',
-    '..222',
-    '..222',
-    '.....',
-  ],
+export const COLS = 6
+export const ROWS = 6
+
+export interface Gate extends Spot { id: string; seeds: readonly [SeedId, SeedId] }
+export const GATES: readonly Gate[] = [
+  { id: '1-2', seeds: [1, 2], col: 1, row: 4, tier: 1 },
+  { id: '1-3', seeds: [1, 3], col: 3, row: 2, tier: 1 },
+  { id: '1-4', seeds: [1, 4], col: 2, row: 3, tier: 2 },
+  { id: '2-3', seeds: [2, 3], col: 1, row: 1, tier: 2 },
+  { id: '2-4', seeds: [2, 4], col: 3, row: 4, tier: 2 },
+  { id: '3-4', seeds: [3, 4], col: 4, row: 1, tier: 3 },
+]
+
+/**
+ * Which gates are joined on foot in each seed. Gates in different zones of one seed are only joined through other seeds.
+ * S1's 1-4 zone can be seen from the start, but the way there is S1 > S2 > S3 > S4 > S1.
+ */
+export const ZONES: Record<SeedId, readonly { gates: readonly string[]; claim: readonly [number, number]; extraRegions: number }[]> = {
+  1: [{ gates: ['1-2', '1-3'], claim: [22, 28], extraRegions: 4 }, { gates: ['1-4'], claim: [4, 7], extraRegions: 0 }],
+  2: [{ gates: ['1-2', '2-3'], claim: [14, 20], extraRegions: 2 }, { gates: ['2-4'], claim: [4, 8], extraRegions: 0 }],
+  3: [{ gates: ['2-3', '3-4'], claim: [14, 20], extraRegions: 2 }, { gates: ['1-3'], claim: [4, 8], extraRegions: 0 }],
+  4: [{ gates: ['3-4', '2-4', '1-4'], claim: [18, 26], extraRegions: 2 }],
 }
 
-/** Ledges: an arm towards a tile one level down, which has an arm to land on. One-way. */
-export const DROPS: readonly { seed: SeedId; col: number; row: number; dir: Dir }[] = [
-  { seed: 1, col: 2, row: 3, dir: N },
-  { seed: 1, col: 2, row: 3, dir: S },
-  { seed: 2, col: 3, row: 4, dir: W },
-  { seed: 2, col: 3, row: 5, dir: W },
-  { seed: 3, col: 2, row: 2, dir: E },
-]
-
-export interface Gate { id: string; seeds: readonly [SeedId, SeedId]; col: number; row: number }
-export const GATES: readonly Gate[] = [
-  { id: '1-2', seeds: [1, 2], col: 1, row: 4 },
-  { id: '1-3', seeds: [1, 3], col: 3, row: 2 },
-  { id: '1-4', seeds: [1, 4], col: 2, row: 3 },
-  { id: '2-3', seeds: [2, 3], col: 1, row: 1 },
-  { id: '2-4', seeds: [2, 4], col: 3, row: 4 },
-  { id: '3-4', seeds: [3, 4], col: 4, row: 1 },
-]
+let plans: Record<SeedId, Plan> | null = null
+/** Build all four seeds from one number. The same number gives every player the same maze. */
+export function useMazeSeed(seed: number): void {
+  const next = {} as Record<SeedId, Plan>
+  for (const id of SEED_IDS) {
+    const zones = ZONES[id].map(z => ({
+      claim: z.claim, extraRegions: z.extraRegions,
+      fixed: [...z.gates.map(g => GATES.find(x => x.id === g)!), ...(id === 1 && z.gates.includes('1-2') ? [{ ...SPAWN, tier: 1 }] : [])]
+        .map(({ col, row, tier }) => ({ col, row, tier })),
+    }))
+    const plan = generatePlan(zones, COLS, ROWS, mulberry(seed * 31 + id))
+    if (!plan) throw new Error('[SeedMaze] no layout for S' + id + ' from seed ' + seed)
+    next[id] = plan
+  }
+  plans = next
+}
+export function planOf(seed: SeedId): Plan {
+  if (!plans) useMazeSeed(CONFIG.seedMaze.seed)
+  return plans![seed]
+}
 
 export function otherSeed(g: Gate, from: SeedId): SeedId { return g.seeds[0] === from ? g.seeds[1] : g.seeds[0] }
 
-export function cellAt(seed: SeedId, col: number, row: number): string { return MAPS[seed][row]?.[col] ?? '.' }
 /** Level of a flat cell, or 0 for nothing / a ramp. */
 export function tierAt(seed: SeedId, col: number, row: number): number {
-  const c = cellAt(seed, col, row)
-  return c >= '1' && c <= '3' ? Number(c) : 0
+  const c = planOf(seed).get(cellKey(col, row))
+  return c && c.up === undefined ? c.tier : 0
 }
 /** Deck height of a level. */
 export function tierY(tier: number): number { return TIER1_Y + (tier - 1) * TIER_M }
 /** Cell centres. */
 export function cellX(col: number): number { return ORIGIN.x + (col - SPAWN.col) * CELL_M }
 export function cellZ(row: number): number { return ORIGIN.z - (row - SPAWN.row) * CELL_M }
-export function nextCell(col: number, row: number, d: Dir): { col: number; row: number } { return { col: col + DX[d], row: row - DZ[d] } }
-
-/** Uphill direction of a ramp character. */
-export const RAMP_UP: Record<string, Dir> = { '^': N, '>': E, 'v': S, '<': W }
-
-/** Sides of a cell with an arm: same-level neighbours, ramp ends, and both sides of a ledge. */
-export function armsAt(seed: SeedId, col: number, row: number): Dir[] {
-  const up = RAMP_UP[cellAt(seed, col, row)]
-  if (up !== undefined) return [up, OPP[up]]
-  const tier = tierAt(seed, col, row)
-  return tier === 0 ? [] : ALL_DIRS.filter(d => {
-    const n = nextCell(col, row, d), nUp = RAMP_UP[cellAt(seed, n.col, n.row)]
-    if (nUp === d || nUp === OPP[d]) return true
-    if (tierAt(seed, n.col, n.row) === tier) return true
-    return DROPS.some(p => p.seed === seed && (
-      (p.col === col && p.row === row && p.dir === d) || (p.col === n.col && p.row === n.row && p.dir === OPP[d])))
-  })
-}
-
 export interface MazeTile { type: TileType; r: number; col: number; row: number; tier: number; x: number; y: number; z: number; src: string }
 
 const FLAT_TYPES: TileType[] = ['straight', 'turn', 'fork', 'cross']
 /** The maze tiles of one seed, ready to place (x, z = the model's corner pivot after rotation). */
 export function tilesFor(seed: SeedId): MazeTile[] {
   const out: MazeTile[] = []
-  MAPS[seed].forEach((line, row) => [...line].forEach((ch, col) => {
-    if (ch === '.') return
-    const arms = armsAt(seed, col, row), up = RAMP_UP[ch]
-    let type: TileType = 'ramp', r: number = up ?? 0, tier = tierAt(seed, col, row)
-    if (up !== undefined) {
-      const low = nextCell(col, row, OPP[up])
-      tier = tierAt(seed, low.col, low.row)
-    } else {
+  for (const { col, row, tier, up, arms } of planOf(seed).values()) {
+    let type: TileType = 'ramp', r: number = up ?? 0
+    if (up === undefined) {
       const fit = FLAT_TYPES.flatMap(t => [0, 1, 2, 3].map(q => ({ t, q }))).find(({ t, q }) => {
         const o = openingsAt(t, q)
-        return o.size === arms.length && arms.every(d => o.has(d))
+        return o.size === arms.length && arms.every((d: Dir) => o.has(d))
       })
       if (!fit) throw new Error('Seed ' + seed + ' cell ' + col + ',' + row + ': no tile with arms ' + arms.join())
       type = fit.t
@@ -147,7 +109,7 @@ export function tilesFor(seed: SeedId): MazeTile[] {
       // The same models the daily maze uses (CONFIG.masonry 'plain').
       src: TILES[type].model.replace('/tiles32/', '/tiles32_shortcol/'),
     })
-  }))
+  }
   return out
 }
 

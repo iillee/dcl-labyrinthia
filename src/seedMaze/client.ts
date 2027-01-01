@@ -16,8 +16,8 @@ import { CONFIG } from '../config'
 import { setWaterLevel } from '../client/water'
 import { addUnderTileColliders } from '../level/underTileColliders'
 import {
-  CELL_M, cellX, cellZ, clearOfGate, D20_HOVER, FALL_Y, Gate, GATES, jumpsIntoGate, otherSeed, PAD_STEPS, PAD_TOP,
-  SEED_IDS, SeedId, SPAWN, TIER_M, tierAt, tierY, TILE_SCALE, tilesFor, WATER_Y,
+  CELL_M, cellX, cellZ, clearOfGate, COLS, D20_HOVER, FALL_Y, Gate, GATES, jumpsIntoGate, otherSeed, PAD_STEPS, PAD_TOP,
+  ROWS, SEED_IDS, SeedId, SPAWN, TIER_M, tierAt, tierY, TILE_SCALE, tilesFor, WATER_Y,
 } from './layout'
 import { EXPIRE_MS, HEARTBEAT_S, room } from './net'
 import { mazeState } from './state'
@@ -235,10 +235,10 @@ function updateHiddenPlayers(): void {
   }
   mazeState.here = visible.length - 1
   mazeState.elsewhere = elsewhere
-  const area = Vector3.create(7 * CELL_M, 300, 8 * CELL_M)
+  const area = Vector3.create((COLS + 2) * CELL_M, 300, (ROWS + 2) * CELL_M)
   if (hideArea === null) {
     hideArea = engine.addEntity()
-    Transform.create(hideArea, { position: Vector3.create(cellX(2), tierY(1), cellZ(2.5)), scale: area })
+    Transform.create(hideArea, { position: Vector3.create(cellX((COLS - 1) / 2), tierY(1), cellZ((ROWS - 1) / 2)), scale: area })
   }
   // Rewritten every second even when unchanged: the explorer can miss an avatar that was still loading when it entered.
   AvatarModifierArea.createOrReplace(hideArea, { area, modifiers: [AvatarModifierType.AMT_HIDE_AVATARS], excludeIds: visible })

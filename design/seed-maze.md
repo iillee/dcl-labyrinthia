@@ -1,6 +1,6 @@
 # Seed maze (brainstorm, 2027-01-01)
 
-Status: the 4-seed swap test worked in plain blocks (Luke: "looks good"). Now rebuilt with the real maze tiles (see "Built"), not yet tried in-world. Not part of `gdd.md` yet.
+Status: the 4-seed swap test worked in plain blocks (Luke: "looks good"). Then hand-placed real tiles (Luke: "ramp connections are sometimes off"). Now generated around fixed gates (see "Built"), not yet tried in-world. Not part of `gdd.md` yet.
 
 ## Luke's idea
 
@@ -33,14 +33,17 @@ Diagram gates: 1-2, 1-3, 1-4, 2-3, 2-4, 2-5, 3-6, 4-7, 4-8, 5-7, 5-8, 5-9, 6-9.
 
 Turn on with `seedMaze.enabled` in `src/config.ts`. Code in `src/seedMaze/`, checks: `npm run seed-maze-test`.
 
-- S1 is the hub. S2, S3 and S4 are partial pieces on the same 320 x 384 m area. Six two-way gates, all open: every pair of seeds has one.
-- Hand-placed straight, turn, fork, cross and ramp tiles at the daily maze's scale (64 m tiles, 21.5 m levels). `seedMaze.cellSize: 32` gives a half-size version.
+- S1 is the hub. S2, S3 and S4 are partial pieces on the same 384 x 384 m area. Six two-way gates, all open: every pair of seeds has one.
+- A generator (`src/seedMaze/generate.ts`) fixes the six gate tiles first, then builds each seed around them: height regions, ramps, links, prune dead ends, thin. `seedMaze.seed` picks the maze.
+- Every opening joins its neighbour at the same height. The earlier one-way ledges are gone: they looked like missing ramps.
+- Look at a maze without the game: `npx tsx scripts/seed-maze-render.ts out.png 7`.
+- Straight, turn, fork, cross and ramp tiles at the daily maze's scale (64 m tiles, 21.5 m levels). `seedMaze.cellSize: 32` gives a half-size version.
 - The high tile with the white light in S1 is visible from the start, but the shortest way up is S1 > S2 > S3 > S4 > S1.
-- Ledges can be dropped off but not climbed, so some ways are one-way. There is always a way back to the start.
+- S1, S2 and S3 each have a separate piece that is only joined to the rest through other seeds. Gates work both ways, so there is always a way back.
 - Jump into a d20 to swap. Nobody is teleported. The d20 has the colour of the seed it leads to.
 - No orbs, bowls, draining or different water levels yet. Dash, double jump and glide are off. Falling off returns you to the last deck.
 - Colours [agent-decided]: S1 coral, S2 sage, S3 gold, S4 violet, as height gradients (`scripts/make-seed-gradients.cjs`).
-- Next after this: let the generator build partial seeds around fixed gates. Towers, buildings, moss and lily pads wait until this feels right.
+- Not yet: walkways crossing over each other, and gates that move per maze. Towers, buildings, moss and lily pads wait until this feels right.
 
 ## Next step: water and orb puzzle plan [agent-decided]
 
