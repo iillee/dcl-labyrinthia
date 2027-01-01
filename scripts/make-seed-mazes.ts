@@ -27,6 +27,8 @@ const OUT = 'src/data/seedMazes.json'
 const MAIN = [30, 100], SIDE = [10, 45], MIN_Y = 50, GATE_GAP = 120
 /** Cisterns per seed, where the rules allow them. A daily level has up to CONFIG.cisterns.count (5) on about three times the tiles. */
 const CISTERNS = 2
+/** Tiles to walk from gate 2-4 to the orb. A tile is 64 m. */
+const ORB_WALK = 6
 const SPECS: [string, number, number][] = [['1-2', 0, 2], ['1-3', 0, 5], ['1-4', 1, 6], ['2-3', 2, 4], ['2-4', 3, 6], ['3-4', 4, 6]]
 /** Piece slots: which seed each belongs to. */
 const SLOT_SEED = [1, 1, 2, 2, 3, 3, 4]
@@ -257,6 +259,32 @@ function finish(slots: Piece[], gates: string[]) {
   return seeds
 }
 
+/** Steps on foot from a tile, within its seed. */
+function stepsFrom(net: DeckNetwork, start: DeckNode): Map<DeckNode, number> {
+  const near = new Map<DeckNode, Set<DeckNode>>(net.nodes.map(n => [n, new Set()])), out = new Map([[start, 0]])
+  for (const n of net.nodes) for (const m of walk(net)(n)) { near.get(n)!.add(m); near.get(m)!.add(n) }
+  for (const [n, d] of out) for (const m of near.get(n)!) if (!out.has(m)) out.set(m, d + 1)
+  return out
+}
+/** The puzzle: gate 1-4 stays dark until the orb lies in the bowl. The bowl takes the place of the roof nearest to that gate in S4.
+ *  The orb lies in S2's second piece, about ORB_WALK tiles from gate 2-4, the only way in: so the lock is found before the key. */
+function placePuzzle(seeds: NonNullable<ReturnType<typeof finish>>, gates: string[]): { orb: DeckNode; bowl: number[] } | null {
+  const s2 = seeds[1], s4 = seeds[3], door = s2.spots.get(gates[4])!, lock = s4.spots.get(gates[2])!
+  const orb = [...stepsFrom(s2.net, door)].filter(([n, d]) => d >= 3 && n.kind === 'flat' && PLAIN.test(n.src) && !gates.includes(spotKey(n))).sort((a, b) => Math.abs(a[1] - ORB_WALK) - Math.abs(b[1] - ORB_WALK))[0]?.[0]
+  const reach = stepsFrom(s4.net, lock), bw = s4.day.bw
+  let best = -1, bestCost = 9
+  for (let i = 0; i < bw.length; i += 10) {
+    const [x, y, z] = bw.slice(i + 1, i + 4)
+    const rim = [...reach].filter(([n]) => n.kind !== 'ramp' && Math.abs(n.y - y) < 1 && Math.abs(n.cx - x) <= 33 && Math.abs(n.cz - z) <= 33)
+    if (rim.length < 3 || s4.net.nodes.some(n => n.y > y + 1 && n.y < y + 43 && Math.abs(n.cx - x) < 54 && Math.abs(n.cz - z) < 54)) continue
+    const cost = Math.min(...rim.map(r => r[1]))
+    if (cost < bestCost) { bestCost = cost; best = i }
+  }
+  if (!orb || best < 0) return null
+  bw[best] = table.strings.indexOf(CONFIG.pinkzone.magentaTileSrc)
+  return { orb, bowl: [bw[best + 1], bw[best + 2] + 0.5, bw[best + 3], bestCost] }
+}
+
 const mazes: unknown[] = [], usedStarts = new Set<number>()
 const t0 = Date.now()
 const at = (n: DeckNode) => [n.cx, n.y + 0.5, n.cz]
@@ -270,7 +298,8 @@ while (mazes.length < MAZES && Date.now() - t0 < 60000) {
     const gateNodes = SPECS.map(([, a], i) => slots[a].spots.get(gates[i])!)
     const spawn = [...slots[0].spots.keys()].map(k => seeds[0].spots.get(k)).filter((n): n is DeckNode => !!n && gateNodes.every(g => Math.hypot(g.cx - n.cx, g.cz - n.cz) > 60))
       .sort((a, b) => Math.hypot(a.cx - gateNodes[0].cx, a.cz - gateNodes[0].cz) - Math.hypot(b.cx - gateNodes[0].cx, b.cz - gateNodes[0].cz))[0]
-    if (!spawn) continue
+    const puzzle = spawn && placePuzzle(seeds, gates)
+    if (!spawn || !puzzle) continue
     usedStarts.add(slots[0].id)
     for (const i of MAIN_SLOTS) dayUse.set(slots[i].day, (dayUse.get(slots[i].day) ?? 0) + 1)
     const low = Math.min(...seeds.flatMap(s => s.net.nodes.map(n => n.y)))
@@ -278,14 +307,14 @@ while (mazes.length < MAZES && Date.now() - t0 < 60000) {
       days: [1, 2, 3, 4].map(s => days[slots[SLOT_SEED.indexOf(s)].day].s),
       spawn: at(spawn), water: low - 43.5,
       gates: SPECS.map(([id], i) => ({ id, at: at(gateNodes[i]) })),
-      light: at(gateNodes[2]),
+      light: at(gateNodes[2]), orb: at(puzzle.orb), bowl: puzzle.bowl.slice(0, 3),
       seeds: seeds.map(s => ({
         parts: partsOf(s.day), floors: s.net.nodes.filter(n => n.kind === 'flat').flatMap(at),
         pools: Array.from({ length: s.day.cp.length / 6 }, (_, i) => s.day.cp.slice(i * 6, i * 6 + 5)).flat(),
       })),
     })
     const count = (s: { day: PrebuiltDay }, re: RegExp) => s.day.cb.filter((v, i) => i % 10 === 1 && s.day.cb[i - 1] === CB_KIND_WALL && re.test(table.strings[v])).length
-    console.log(`maze ${mazes.length}: tiles ${seeds.map(s => s.net.nodes.length).join('/')}, walls ${seeds.map(s => count(s, /./)).join('/')}, doors ${seeds.map(s => count(s, /door/)).join('/')}, cisterns ${seeds.map(s => s.cisterns).join('/')}, filled holes ${seeds.map(s => s.filled).join('/')}, models ${seeds.reduce((n, s) => n + partsOf(s.day).length / 8, 0)}, crossings ${seeds.map(s => crossingsIn(s.net.nodes)).join('/')}, score ${score.toFixed(0)}`)
+    console.log(`maze ${mazes.length}: tiles ${seeds.map(s => s.net.nodes.length).join('/')}, walls ${seeds.map(s => count(s, /./)).join('/')}, doors ${seeds.map(s => count(s, /door/)).join('/')}, cisterns ${seeds.map(s => s.cisterns).join('/')}, filled holes ${seeds.map(s => s.filled).join('/')}, models ${seeds.reduce((n, s) => n + partsOf(s.day).length / 8, 0)}, bowl ${puzzle.bowl[3]} and orb ${stepsFrom(seeds[1].net, seeds[1].spots.get(gates[4])!).get(puzzle.orb)} tiles from their gates, crossings ${seeds.map(s => crossingsIn(s.net.nodes)).join('/')}, score ${score.toFixed(0)}`)
     break
   }
 }

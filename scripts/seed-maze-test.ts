@@ -31,7 +31,7 @@ data.mazes.forEach((maze, mi) => {
     const lt: number[] = [], bw: number[] = [], cb: number[] = [], cp: number[] = []
     for (let i = 0; i < parts.length; i += 8) {
       const row = parts.slice(i, i + 6)
-      if (data.strings[parts[i]].endsWith('/pinkzone-tile-flat.glb')) bw.push(...row, 1, -1, 0, 0)
+      if (data.strings[parts[i]].includes('/pinkzone/')) bw.push(...row, 1, -1, 0, 0)
       else if (data.strings[parts[i]].includes('/archinfill/')) cb.push(0, ...row, parts[i + 6], 0, 0)
       else lt.push(...row, 0, 1, 0, parts[i + 7])
     }
@@ -91,14 +91,15 @@ data.mazes.forEach((maze, mi) => {
     for (const n of net.nodes) for (const q of sideHosts(net, n)) { m.get(n)!.add(q); m.get(q)!.add(n) }
     return m
   })
-  const explore = (useGates: boolean) => {
+  const explore = (open: (id: string) => boolean) => {
     const first = nodeAt(1, maze.spawn)!
     assert(first, `maze ${mi + 1}: start tile`)
     const seen = new Map<DeckNode, string>([[first, 'S1']])
     for (let layer = [{ s: 1, n: first }]; layer.length;) {
       const next: typeof layer = []
       for (let i = 0; i < layer.length; i++) for (const q of near[layer[i].s - 1].get(layer[i].n)!) if (!seen.has(q)) { seen.set(q, seen.get(layer[i].n)!); layer.push({ s: layer[i].s, n: q }) }
-      if (useGates) for (const { s, n } of layer) for (const g of gates) {
+      for (const { s, n } of layer) for (const g of gates) {
+        if (!open(g.id)) continue
         const here = g.ends.find(e => e.s === s && e.n === n), to = g.ends.find(e => e.s !== s)
         if (here && to && !seen.has(to.n!)) { seen.set(to.n!, seen.get(n)! + '>S' + to.s); next.push({ s: to.s, n: to.n! }) }
       }
@@ -106,11 +107,22 @@ data.mazes.forEach((maze, mi) => {
     }
     return seen
   }
-  const all = explore(true), goal = nodeAt(1, maze.light)!
+  const all = explore(() => true), goal = nodeAt(1, maze.light)!
   for (const g of gates) for (const e of g.ends) assert(all.has(e.n!), `maze ${mi + 1}: gate ${g.id} unreachable in S${e.s}`)
-  assert(!explore(false).has(goal), `maze ${mi + 1}: S1's second piece must need a swap`)
+  assert(!explore(() => false).has(goal), `maze ${mi + 1}: S1's second piece must need a swap`)
   assert.equal(all.get(goal), 'S1>S2>S3>S4>S1', `maze ${mi + 1}`)
+  // The puzzle: with gate 1-4 dark the light is out of reach, but the orb and its bowl are not, and the orb is found after the bowl.
+  const dark = explore(id => id !== '1-4'), orb = nodeAt(2, maze.orb)!, [bx, by, bz] = maze.bowl
+  const rim = nets[3].nodes.filter(n => n.kind !== 'ramp' && Math.abs(n.y + 0.5 - by) < 1 && Math.abs(n.cx - bx) <= 33 && Math.abs(n.cz - bz) <= 33)
+  assert(!dark.has(goal), `maze ${mi + 1}: the light can be reached without the orb`)
+  assert(rim.length >= 3 && rim.every(n => dark.has(n)), `maze ${mi + 1}: bowl out of reach`)
+  assert(rim.includes(gates.find(g => g.id === '1-4')!.ends.find(e => e.s === 4)!.n!), `maze ${mi + 1}: bowl is not beside gate 1-4`)
+  assert.equal(dark.get(orb), 'S1>S2>S3>S4>S2', `maze ${mi + 1}: way to the orb`)
+  assert(!explore(id => id !== '1-4' && id !== '2-4').has(orb), `maze ${mi + 1}: the orb can be reached without S4`)
+  const bowls = maze.seeds.flatMap((s, i) => s.parts.flatMap((v, k) => k % 8 === 0 && data.strings[v].endsWith('/pinkzone-tile-magenta.glb') ? [[i + 1, s.parts[k + 1], s.parts[k + 2] + 0.5, s.parts[k + 3]]] : []))
+  assert.deepEqual(bowls, [[4, bx, by, bz]], `maze ${mi + 1}: one bowl, in S4`)
 })
 console.log(`${data.mazes.length} mazes, ${tiles} tiles, ${joins} joins, ${props} walls and roofs attached, ${shifts} grid-shift connectors, ${under} places where a walkway passes under one on the other grid, no walkway cut, every gate reachable both ways`)
 console.log(`${walls} walls of which ${doors} with a doorway, each on a path; ${pools} cistern pools, all closed in`)
+console.log('puzzle: orb and bowl can be reached in every maze, the light only with gate 1-4 lit')
 console.log('[SeedMazeTest] passed')

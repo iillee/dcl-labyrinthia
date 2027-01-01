@@ -316,7 +316,7 @@ export function AbilityHotbar() {
     >
       {lungeTip && <Tooltip id="lunge" side="left" text="DASH (E)" onPress={triggerDash} g={geo} />}
       {rollTip && <Tooltip id="roll" side="right" text="ROLL (F)" onPress={triggerRoll} g={geo} />}
-      {KP.enabled && keyMode !== null && !rollTip && !keyChargeActive && <Tooltip id="key" side="right" text={keyMode.toUpperCase() + ' (' + KP.keyLabel + ')'} onPress={orbHeld ? pressKeyAction : pressInteract} g={geo} />}
+      {KP.enabled && keyMode !== null && !rollTip && !keyChargeActive && <Tooltip id="key" side="right" text={keyMode.toUpperCase() + ' (' + KP.keyLabel + ')'} onPress={orbHeld && !CONFIG.seedMaze.enabled ? pressKeyAction : pressInteract} g={geo} />}
       {bombTip && !rollTip && <Tooltip id="burst" side="right" text="BURST" onPress={requestBurst} g={geo} />}
       <UiEntity
         key="ui_pvp_row"

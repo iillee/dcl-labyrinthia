@@ -32,6 +32,7 @@ import { dashState, rollState } from '../client/abilityState'
 import { offerInteract } from '../client/interact'
 import { isOverviewActive } from '../client/overviewCamera'
 import { Color3, Color4, Quaternion, Vector3 } from '@dcl/sdk/math'
+import { mazeState } from '../seedMaze/state'
 import { CONFIG, BEVY_TEST_Y_OFFSET } from '../config'
 import { Placed, CELL, MAZE_ORIGIN, TILE_SCALE, STEP, MIN_Y, STACK_DROP, SCENE_SIZE } from './generator'
 import { highDirAt, openingsAt, rotDir, S, OPP, Dir } from './tiles'
@@ -2334,9 +2335,9 @@ export function seatAllPrototypeOrbs(): void {
   U = magentaU
 }
 
-export function isHoldingKey(): boolean { return held }
+export function isHoldingKey(): boolean { return held || mazeState.carrying }
 /** Picking up or holding the orb (carry emotes active). Used by swim.ts so the carry emote wins over the swim emotes. */
-export function isCarryingKey(): boolean { return picking || held }
+export function isCarryingKey(): boolean { return picking || held || mazeState.carrying }
 
 /**
  * Drowning (drown.tsx, Luke Dec 17): drop the orb where the player is before the respawn teleport, so it is not carried
@@ -2761,6 +2762,7 @@ function updateLayer2(_dt: number): void {
 /** Which orb is currently carried / picked up ('magenta' | 'yellow' | 'green'), or null when none is held. Used by the hotbar
  *  to show the matching orb icon. */
 export function getHeldKeyColor(): OrbId | null {
+  if (mazeState.carrying) return 'cyan'
   if (!(held || picking)) return null
   return U.id
 }

@@ -884,6 +884,10 @@ export const CONFIG = {
     /** Double jump and gliding. Gliding can skip parts of the maze. */
     doubleJump: true,
     gliding: false,
+    /** One-orb puzzle: the gate back to S1 stays dark until the orb from S2 lies in the bowl in S4. false = every gate open, no orb to carry. */
+    puzzle: true,
+    /** Colour of the orb, its bowl and their beams. The hotbar icon is the cyan one. */
+    orbColor: [0, 0.85, 1] as number[],
   },
 
   // ─── Hand-placed puzzle prototype (LAB-74, Luke Dec 18) ──────────────────────

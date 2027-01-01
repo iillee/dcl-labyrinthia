@@ -45,54 +45,39 @@ Turn on with `seedMaze.enabled` in `src/config.ts`; `seedMaze.maze` picks one of
 - Two cisterns per seed [agent-decided]: the daily level's own where the whole rim was kept, then new one-hole ones. They may be at any deck height; the daily level uses two fixed heights.
 - Luke: all the original UI. Overview, restart, leaderboard, dash and action slots, air bar, loading mask and win screen are in. The seed and player count sit under the top bar.
 - The run [agent-decided]: touching the white light finishes it. Times are kept per maze for the session and never count as daily times. Restart and retry go back to the start in S1. Drowning returns you to the last deck, like a fall, and keeps the seed.
-- Left out for now: orbs, bowls (plain platforms instead), draining, moss, lily pads, koi. Dash and double jump are on, gliding is off.
+- Left out for now: the daily orbs and bowls (plain platforms instead), draining, moss, lily pads, koi. Dash and double jump are on, gliding is off.
 - Colours (Luke): the three original act gradients, S1 orange, S2 yellow, S3 pink, and a new blue one for S4 (`scripts/make-seed-gradients.cjs`).
 - Look at a maze without the game: `npx tsx scripts/seed-maze-render.ts out.png 1`.
 - Tried and dropped: plain blocks, hand-placed tiles with one-way ledges (looked like missing ramps), a separate small generator.
 
-## Next step: water and orb puzzle plan [agent-decided]
+## Built: one-orb puzzle (2027-01-01)
 
-Question: does swapping the world around you feel clever, or just confusing?
+Luke approved the plan: one orb, one bowl, one dark gate. Question it tests: does carrying something between worlds feel clever, or just confusing?
 
-Heights in metres, relative to the lowest starting water. A gate has one height, shared by both of its seeds.
-
-| Gate | Height | Opens when |
-|---|---|---|
-| S1-S2, S1-S3 | 15 | always open |
-| S2-S3 | 9 | S2 is drained |
-| S2-S4 | 3 | S2 is drained |
-| S3-S4 | 3 | S3 is drained |
-
-| Seed | Water at start | Water drained | Holds orb for | Has bowl |
-|---|---|---|---|---|
-| S1 | 0 | - | S4 | no |
-| S2 | 12 | 0 | S3 | yes |
-| S3 | 6 | 0 | S2 | yes |
-| S4 | 0 | -6 | - | yes, finish at -3 |
-
-Solver, using these heights: 6 gate trips at best. You can drain S2 or S3 first; only one of them is needed. No way to get stuck.
-
-### Build
-
-1. Layout as plain data, plus a test script: walkways, walls and ramps for each seed on one shared grid. The script checks that both sides of every gate have floor and headroom, that every orb, bowl and gate can be walked to, and that the whole maze can be solved.
-2. Plain blocks in one colour per seed, behind a `seedMaze` switch in `src/config.ts` that is off by default. The daily game stays as it is.
-3. Swap: show the next seed, hide the current one, change colour and water. The player is not moved. The floor pad under a gate belongs to both seeds and is never swapped, so nobody falls.
-4. Gates: reuse the d20 and its jump trigger, coloured by destination. A flooded gate is dim.
-5. Orbs: a simple carried orb that survives the swap. The current orb code drops it and is tied to three levels.
-6. Each seed remembers its water and where orbs were left.
-
-Reused: water, swim, d20 look and jump trigger. Left out: generator, city, moss, koi, lily pads, leaderboard, map, other players, mobile polish. Dash and glide are off so they cannot skip walls.
+- Gate 1-4, the only way to the white light, is dark and does nothing. Its bowl is right beside it in S4.
+- The orb lies in S2's second piece, about 6 tiles from gate 2-4 [agent-decided]. That gate is the only way in, so the lock is always found before the key. Its beam can be seen from the rest of S2 on the first visit.
+- Way through: S1 > S2 > S3 > S4 (bowl) > S2 (orb) > S4 (bowl, gate lights up) > S1 (light). Six swaps.
+- Walk over the orb to pick it up, F to drop it, as in the daily game. It survives swaps, falls and drowning. Dropped, it stays in the seed it was dropped in. No throwing. Restart puts it back.
+- Orb, bowl and beams are cyan [agent-decided], so they do not look like one of the four seeds. Each player has their own orb; nobody else sees it.
+- `seedMaze.puzzle` in `src/config.ts` turns it off. Code: `src/seedMaze/orb.ts`. `npm run seed-maze-test` proves for all 12 mazes that the orb and bowl can be reached and that the light cannot be reached without them.
+- Water no longer locks gates: in maze 1 the gates out of the start are the lowest, so rising water would flood those first.
 
 ### What to watch in the playtest
 
 - After two or three swaps, can you say which seed you are in and how to get back?
-- Do you ever swap on purpose to get past a wall?
-- Does carrying an orb through a gate make sense without being told?
-- Is the swap comfortable, with no falling and no flash?
+- At the dark gate, do you understand that something belongs in the bowl?
+- Do you remember the beam in yellow, or do you search everywhere?
+- Is the swap comfortable while carrying, with no falling and no flash?
 
 If the first two fail, change the gates or add a map before building more seeds.
 
+### Later
+
+Draining a seed (pink, S3) to uncover lower paths, then chains of two or three orbs, then the nine-seed diagram.
+
 ## Full version: 9 seeds on the diagram [agent-decided]
+
+Older idea, from before the one-orb puzzle. It still uses water as the lock.
 
 | Gate | Needs |
 |---|---|
@@ -113,5 +98,4 @@ The solver counts gate trips only. It does not know walking distance, jumps or w
 
 - Does the seed maze replace the three-act daily run, or sit beside it?
 - How long should one run be?
-- Can orbs cross gates?
 - How does a player see where a gate leads and where they have been?

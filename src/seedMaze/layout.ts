@@ -22,6 +22,9 @@ export interface SeedMazeTable {
     spawn: Spot
     water: number
     light: Spot
+    /** Where the orb starts (S2's second piece), and the middle of its bowl's rim (S4, beside gate 1-4). */
+    orb: Spot
+    bowl: Spot
     gates: { id: string; at: Spot }[]
     /** parts: rows of 8 [src, x, y, z, yaw, scale, solid, boxSet]. floors: deck centres of the flat tiles.
      *  pools: cistern water, rows of 5 [x, z, sizeX, sizeZ, y]. */
@@ -35,6 +38,14 @@ export const SPAWN = { x: maze.spawn[0], y: maze.spawn[1], z: maze.spawn[2] }
 /** White light over S1's second piece: the finish. It stands beside the gate there, on the same deck. */
 export const LIGHT = { x: maze.light[0] + 6, y: maze.light[1], z: maze.light[2] + 6 }
 export function touchesLight(x: number, y: number, z: number): boolean { return Math.hypot(x - LIGHT.x, z - LIGHT.z) < 2 && y > LIGHT.y - 1 && y < LIGHT.y + 4 }
+export const ORB_SEED: SeedId = 2, BOWL_SEED: SeedId = 4
+/** Dark until the orb lies in the bowl. */
+export const LOCKED_GATE = '1-4'
+export const ORB = { x: maze.orb[0], y: maze.orb[1], z: maze.orb[2] }
+export const BOWL = { x: maze.bowl[0], y: maze.bowl[1], z: maze.bowl[2] }
+export const BOWL_SRC = CONFIG.pinkzone.magentaTileSrc
+/** In the bowl or on its rim. The bowl is 12 m in radius and 1.6 m deep. */
+export function overBowl(x: number, y: number, z: number): boolean { return Math.hypot(x - BOWL.x, z - BOWL.z) < 13 && Math.abs(y - BOWL.y) < 3 }
 export const WATER_Y = maze.water
 /** Feet below this = fell off: back to the last safe deck. 15 m under the seed's lowest deck, above the water. */
 export function fallY(seed: SeedId): number { return Math.min(...maze.seeds[seed - 1].floors.filter((_, i) => i % 3 === 1)) - 15 }

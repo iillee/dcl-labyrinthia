@@ -19,8 +19,9 @@ import { getRestartNonce, onLevelBuilt, setupDaily } from '../level/daily'
 import { reportSpawnTeleport, setOtherRespawn } from '../level/session'
 import { info } from '../level/state'
 import { finishOtherRun } from '../level/winGate'
+import { holdAgain, isGateOpen, orbSystem, resetOrb, setupOrb } from './orb'
 import {
-  clearOfGate, D20_HOVER, fallY, floorUnder, Gate, GATES, jumpsIntoGate, LIGHT, otherSeed, PAD_STEPS, PAD_TOP, partsFor,
+  BOWL_SRC, clearOfGate, D20_HOVER, fallY, floorUnder, Gate, GATES, jumpsIntoGate, LIGHT, LOCKED_GATE, otherSeed, PAD_STEPS, PAD_TOP, partsFor,
   poolsFor, SEED_IDS, SeedId, SPAWN, touchesLight, WATER_Y,
 } from './layout'
 import { EXPIRE_MS, HEARTBEAT_S, room } from './net'
@@ -35,7 +36,7 @@ const LOAD_MAX_S = 20
 const PULSE_S = 0.7
 const D20_SCALE = 0.85
 
-interface GateView { gate: Gate; root: Entity; orb: Entity; wire: Entity; x: number; y: number; z: number; pulse: number; phase: number; destination: SeedId | 0 }
+interface GateView { gate: Gate; root: Entity; orb: Entity; wire: Entity; x: number; y: number; z: number; pulse: number; phase: number; look: string }
 
 const roots = {} as Record<SeedId, Entity>
 const gates: GateView[] = []
@@ -72,6 +73,12 @@ function seedMaterial(seed: SeedId, y: number): PBMaterial {
   return { material: { $case: 'pbr', pbr: { texture, albedoColor: Color4.White(), roughness: 0.85, metallic: 0, specularIntensity: 0.3 } } }
 }
 
+/** The bowl has the orb's colour. */
+function bowlMaterial(): PBMaterial {
+  const [r, g, b] = CONFIG.seedMaze.orbColor
+  return { material: { $case: 'pbr', pbr: { albedoColor: Color4.create(r, g, b, 1), emissiveColor: Color3.create(r, g, b), emissiveIntensity: CONFIG.key.glow, roughness: 1, metallic: 0, specularIntensity: 0 } } }
+}
+
 function buildSeed(seed: SeedId): void {
   const root = engine.addEntity()
   Transform.create(root, { position: Vector3.create(0, seed === active ? 0 : PARKED_Y, 0) })
@@ -85,7 +92,8 @@ function buildSeed(seed: SeedId): void {
       scale: Vector3.create(t.scale, t.scale, t.scale),
     })
     GltfContainer.create(e, { src: t.src, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
-    GltfNodeModifiers.create(e, { modifiers: [{ path: CONFIG.tileNodePath, material: seedMaterial(seed, t.y) }] })
+    const body = { path: CONFIG.tileNodePath, material: seedMaterial(seed, t.y) }
+    GltfNodeModifiers.create(e, { modifiers: t.src === BOWL_SRC ? [body, { path: 'bowl', material: bowlMaterial() }] : [body] })
     for (let i = 0; i < t.boxes.length; i += 6) {
       const b = engine.addEntity()
       Transform.create(b, { parent: e, position: Vector3.create(t.boxes[i], t.boxes[i + 1], t.boxes[i + 2]), scale: Vector3.create(t.boxes[i + 3], t.boxes[i + 4], t.boxes[i + 5]) })
@@ -149,22 +157,22 @@ function buildGate(gate: Gate, i: number): void {
   GltfContainer.create(orb, { src: 'assets/models/d20-gold.glb', visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
   Transform.create(wire, { parent: orb, scale: Vector3.create(1.02, 1.02, 1.02) })
   GltfContainer.create(wire, { src: 'assets/models/d20-wire-gold.glb', visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
-  gates.push({ gate, root, orb, wire, x, y, z, pulse: 0, phase: i * 1.3, destination: 0 })
+  gates.push({ gate, root, orb, wire, x, y, z, pulse: 0, phase: i * 1.3, look: '' })
 }
 
-/** Show the gates of the current seed, coloured by where they lead. Gates that stay put get no Transform write. */
+/** Show the gates of the current seed, coloured by where they lead, a locked one dark. Gates that stay put get no Transform write. */
 function showGates(): void {
   for (const g of gates) {
     const on = g.gate.seeds.includes(active), y = on ? g.y : PARKED_Y
     if (Transform.get(g.root).position.y !== y) Transform.getMutable(g.root).position.y = y
     if (!on) continue
-    const to = otherSeed(g.gate, active)
-    if (g.destination === to) continue
-    g.destination = to
-    const [r, gr, b] = COLORS[to]
+    const to = otherSeed(g.gate, active), open = isGateOpen(g.gate.id), look = to + (open ? '' : ' dark')
+    if (g.look === look) continue
+    g.look = look
+    const [r, gr, b] = COLORS[to].map(c => open ? c : c * 0.25)
     for (const [e, glow] of [[g.orb, CONFIG.seedMaze.d20Glow], [g.wire, CONFIG.seedMaze.d20EdgeGlow]] as const) {
       GltfNodeModifiers.createOrReplace(e, { modifiers: [{ path: '', material: { material: { $case: 'pbr', pbr: {
-        albedoColor: Color4.create(r, gr, b, 1), emissiveColor: Color3.create(r, gr, b), emissiveIntensity: glow, roughness: 0.6, metallic: 0, specularIntensity: 0.3, castShadows: false,
+        albedoColor: Color4.create(r, gr, b, 1), emissiveColor: Color3.create(r, gr, b), emissiveIntensity: open ? glow : 0, roughness: 0.6, metallic: 0, specularIntensity: 0.3, castShadows: false,
       } } } }] })
     }
   }
@@ -188,14 +196,22 @@ function swapTo(next: SeedId, via: GateView): void {
   waitFor = via
   via.pulse = PULSE_S
   safe = { x: via.x, y: via.y, z: via.z }
-  AudioSource.createOrReplace(chime, { audioClipUrl: 'assets/sounds/d20-trigger.wav', playing: true, loop: false, volume: 0.8, global: true, currentTime: 0 })
+  playChime()
   console.log('[SeedMaze] S' + from + ' -> S' + next + ' through gate ' + via.gate.id)
+}
+
+function playChime(): void { AudioSource.createOrReplace(chime, { audioClipUrl: 'assets/sounds/d20-trigger.wav', playing: true, loop: false, volume: 0.8, global: true, currentTime: 0 }) }
+/** The orb lies in its bowl: the dark gate lights up and spins once. */
+function gateOpened(): void {
+  showGates()
+  for (const g of gates) if (g.gate.id === LOCKED_GATE) g.pulse = PULSE_S
+  playChime()
 }
 
 function gateSystem(dt: number): void {
   clock += dt
   for (const g of gates) {
-    if (!g.gate.seeds.includes(active)) continue
+    if (!g.gate.seeds.includes(active) || !isGateOpen(g.gate.id)) continue
     g.pulse = Math.max(0, g.pulse - dt)
     const boost = g.pulse > 0 ? Math.sin(Math.PI * (1 - g.pulse / PULSE_S)) : 0
     g.phase += dt * (1 + 7 * boost)
@@ -212,7 +228,7 @@ function gateSystem(dt: number): void {
     waitFor = null
   }
   for (const g of gates) {
-    if (!g.gate.seeds.includes(active)) continue
+    if (!g.gate.seeds.includes(active) || !isGateOpen(g.gate.id)) continue
     if (jumpsIntoGate(p.x - g.x, p.z - g.z, p.y - g.y - PAD_TOP) && seedReady(otherSeed(g.gate, active))) { swapTo(otherSeed(g.gate, active), g); return }
   }
 }
@@ -237,6 +253,7 @@ function fallSystem(dt: number): void {
 /** Back to the last deck stood on: after a fall, and after drowning in a cistern. */
 function rescue(): void {
   rescueWait = 1
+  holdAgain()
   void movePlayerTo({ newRelativePosition: Vector3.create(safe.x, safe.y + PAD_TOP + 0.15, safe.z) })
     .catch(e => console.log('[SeedMaze] rescue failed:', e))
 }
@@ -247,7 +264,9 @@ function runSystem(): void {
   if (!InputModifier.has(engine.PlayerEntity)) limitJumps()
   if (restartSeen !== getRestartNonce()) {
     restartSeen = getRestartNonce()
+    resetOrb()
     if (active !== 1) showSeed(1)
+    else showGates()
     waitFor = null
     safe = { ...SPAWN }
     arrived = runStarted = false
@@ -322,6 +341,7 @@ export function setupSeedMaze(): void {
   holdFloor = engine.addEntity()
   Transform.create(holdFloor, { position: Vector3.create(SPAWN.x, SPAWN.y - 0.5, SPAWN.z), scale: Vector3.create(20, 1, 20) })
   MeshCollider.setBox(holdFloor, ColliderLayer.CL_PHYSICS)
+  setupOrb(roots, gateOpened)
   GATES.forEach(buildGate)
   showGates()
   setWaterLevel(WATER_Y)
@@ -339,6 +359,7 @@ export function setupSeedMaze(): void {
   })
   engine.addSystem(loadSystem, 0, 'seed-maze-loading')
   engine.addSystem(gateSystem, 0, 'seed-maze-gates')
+  engine.addSystem(dt => { if (arrived) orbSystem(dt, active) }, 0, 'seed-maze-orb')
   engine.addSystem(fallSystem, 0, 'seed-maze-falls')
   engine.addSystem(runSystem, 0, 'seed-maze-run')
   engine.addSystem(playersSystem, 0, 'seed-maze-players')
