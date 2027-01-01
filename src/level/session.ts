@@ -12,6 +12,7 @@ import { engine, Transform, inputSystem, InputAction, PointerEventType } from '@
 import { Vector3 } from '@dcl/sdk/math'
 import { isOverviewActive, exitOverview } from '../client/overviewCamera'
 import { movePlayerTo } from '~system/RestrictedActions'
+import { resetBowlPortalForSpawn } from './bowlPortal'
 import { getWadeSeconds, resetWade } from '../client/water'
 import { setLilypadLevel } from '../client/lilypads'
 import { setLapLevel } from '../client/waterLap'
@@ -20,8 +21,10 @@ import { CONFIG } from '../config'
 import { SeedHolder, seedHolder } from './components'
 import { GenJob, applyPlacedTiles, startGenJob, GRID_W, MIN_Y, BASE_Y, STEP, CELL, MAZE_ORIGIN, Placed, TILE_SCALE } from './generator'
 import { buildLevel, installHoldFloor, isSpawnFloorReady, spawnPoint } from './render'
-import { info, randomSeed, setPreparedSeed } from './state'
-import { isDailyMode, activeSeed, getDailyDateInfo, getRestartNonce, setupDaily, onLevelBuilt, onSpawnTeleport } from './daily'
+import { info, randomSeed, setPreparedSeed, beginLevelTeleport, finishLevelTeleport, cancelLevelTeleport } from './state'
+import { setTheme } from '../client/themeState'
+import { resetDebugDrain } from '../client/water' // TEMP debug drain
+import { isDailyMode, activeSeed, getDailyDate, getDailyDateInfo, getRestartNonce, setupDaily, onLevelBuilt, onSpawnTeleport } from './daily'
 import { startTierJob, TierJob, ShiftResult } from './shift'
 import { startPeakJob, PeakJob } from './peak'
 import { dressLevel } from './dress'
@@ -34,10 +37,15 @@ import { planLayer2, planLayer3, pickKeySpot } from './keyOrb'
 import { placeKeyOrb, clearKeyOrb, orbCenterY } from './keyOrb'
 import { placeWinBowl, clearWinGate, pickWinBowlVoid } from './winGate'
 import { setWaterLevel, setWaterStageTargets } from '../client/water'
-import { buildPrototypeLayout, prototypeEnabled } from './prototypeLayout'
+import { prototypeEnabled, PrototypeBuildJob, clearPrototypeLayout, startPrototypeBuildJob, stepPrototypeBuildJob } from './prototypeLayout'
+import { clearPrebuiltLevel, isPrebuiltActive, prebuiltQueueLength, startPrebuiltLevel } from './prebuiltSpawn'
+import { TEMP_FORCE_LIVE_LEVEL } from '../shared/debugDrain'
+import prebuiltTable from '../data/prebuiltLevels.json'
+import type { PrebuiltDay, PrebuiltTable } from './prebuiltTypes'
 import type { GenResult } from './generator'
 
 let job: GenJob | null = null
+let protoJob: PrototypeBuildJob | null = null
 let tierJob: TierJob | null = null
 let peakJob: PeakJob | null = null
 let peakShift: ShiftResult | null = null
@@ -49,6 +57,23 @@ let wantTeleport = false
 /** Screen mask (screenMaskUi.tsx): counts spawn teleports after a level build, so the mask knows the player is back at Layer 1. */
 let spawnTeleportSerial = 0
 export function getSpawnTeleportSerial(): number { return spawnTeleportSerial }
+
+/** Screen-mask failsafe: if the initial spawn teleport has not happened, do it only when the spawn floor is solid.
+ *  Otherwise leave wantTeleport set so the normal path teleports once the floor is ready (or its 6 s cap),
+ *  and the hold floor / reload pad stay until the tile colliders are written. */
+export function ensureSpawnForMaskFailsafe(): string {
+  if (spawnTeleportSerial > 0 && !wantTeleport) return 'spawn teleport already fired'
+  if (info.status !== 'built') return 'level not built yet; hold floor kept, no teleport'
+  if (!isSpawnFloorReady()) {
+    wantTeleport = true
+    return 'spawn floor not ready; teleport left pending, hold floor kept'
+  }
+  wantTeleport = false
+  finishLevelTeleport(teleportToSpawn())
+  spawnTeleportSerial++
+  onSpawnTeleport(layer1Spawn ?? spawnPoint())
+  return 'teleported to spawn (floor ready)'
+}
 let teleportTimer = 0
 let lastRespawn = 0
 let levelTiles: Placed[] = []
@@ -188,12 +213,13 @@ function nearestDeck(x: number, y: number, z: number): { x: number; y: number; z
 }
 
 /** Drowning respawn (client/drown.ts): same teleport as the spawn on load. */
-export function teleportPlayerToSpawn(): void { teleportToSpawn() }
+export function teleportPlayerToSpawn(): void { void teleportToSpawn() }
 
-function teleportToSpawn(): void {
+function teleportToSpawn(): ReturnType<typeof movePlayerTo> {
   if (spawnFocus) exitOverview()
   const s = layer1Spawn ?? spawnPoint()
-  void movePlayerTo({
+  resetBowlPortalForSpawn(s.x, s.y, s.z)
+  return movePlayerTo({
     newRelativePosition: Vector3.create(s.x, s.y, s.z),
     cameraTarget: spawnFocus ? Vector3.create(spawnFocus.x, orbCenterY(spawnFocus.deck), spawnFocus.z) : Vector3.create(GRID_W * 16, s.y, GRID_W * 16),
   })
@@ -263,7 +289,7 @@ function prototypeFrame(dt: number): void {
       teleportTimer += dt
       if (isSpawnFloorReady() || teleportTimer > 6) {
         wantTeleport = false
-        teleportToSpawn()
+        finishLevelTeleport(teleportToSpawn())
         spawnTeleportSerial++
         onSpawnTeleport(layer1Spawn ?? spawnPoint())
       }
@@ -291,15 +317,34 @@ function prototypeFrame(dt: number): void {
         if (belowAll) console.log('[Rescue] belowAll triggered at y=' + t.position.y.toFixed(2) + ' (threshold=' + (MIN_Y - CONFIG.respawnDrop).toFixed(2) + ')')
         const back = stable ? nearestDeck(stable.x, stable.y - 1.5, stable.z) : null
         if (back) {
+          resetBowlPortalForSpawn(back.x, back.y, back.z)
           void movePlayerTo({ newRelativePosition: Vector3.create(back.x, back.y, back.z) })
           stable = back; prevY = back.y
-        } else teleportToSpawn()
+        } else void teleportToSpawn()
       }
     }
 }
 
+/** Every reset / reseed (local, synced from another player, or a new daily) starts from the default orange scheme.
+ *  Runs before the new level is built, so every entity is created with the default colours. */
+function resetLevelTheme(): void {
+  resetDebugDrain() // TEMP debug drain: restart, reroll, daily and synced-seed rebuilds.
+  beginLevelTeleport()
+  setTheme('default', true)
+}
+
+function safeSyncedSeed(): number {
+  try {
+    return SeedHolder.getOrNull(seedHolder)?.seed ?? 0
+  } catch (e) {
+    console.error('[Boot] SeedHolder read failed, using 0:', e)
+    return 0
+  }
+}
+
 export function setupLevel(): void {
   console.log(`[Labyrinthia] client start, config seed ${CONFIG.seed}`)
+  console.log(`[Boot] setupLevel start prototype=${prototypeEnabled()} daily=${isDailyMode()} configSeed=${CONFIG.seed}`)
   installHoldFloor()
   setupDaily()
   // Optional cross-client seed sync. Must never stop the local level from building.
@@ -309,37 +354,143 @@ export function setupLevel(): void {
     console.error('[Labyrinthia] seed sync unavailable, running local-only:', e)
   }
 
+  let bootElapsed = 0
+  let bootNextLog = 2
+  let bootDoneLogged = false
+  let protoRetries = 0
+
   engine.addSystem((dt: number) => {
+    const stepDt = Math.max(0, Math.min(dt, 1))
+    if (!bootDoneLogged) {
+      bootElapsed += stepDt
+      if (info.status === 'built' && !wantTeleport && spawnTeleportSerial > 0) {
+        bootDoneLogged = true
+        console.log(`[Boot] ready in ${bootElapsed.toFixed(2)}s (seed=${info.winningSeed}, tiles=${info.tiles}, spawnTeleports=${spawnTeleportSerial})`)
+      } else if (bootElapsed >= bootNextLog && bootElapsed <= 60) {
+        bootNextLog = bootElapsed + 2
+        const stage = protoJob ? protoJob.stage + '(att=' + protoJob.attempt + ')' : isPrebuiltActive() ? 'prebuilt(q=' + prebuiltQueueLength() + ')' : 'none'
+        console.log(`[Boot] pending t=${bootElapsed.toFixed(1)}s status=${info.status} stage=${stage} wantTeleport=${wantTeleport} tpTimer=${teleportTimer.toFixed(1)}s floorReady=${isSpawnFloorReady()} tiles=${levelTiles.length}`)
+      }
+    }
+
+    if (info.status === 'failed') cancelLevelTeleport()
     // Key 1 reseed hotkey disabled for deployed daily build (overview camera still uses 1/2/3 when open).
 
     // Synced seed if set, otherwise the config seed (built right away, no waiting for the server).
     if (prototypeEnabled()) {
-      const syncedP = SeedHolder.get(seedHolder).seed
+      const syncedP = safeSyncedSeed()
       const wantP = activeSeed(syncedP)
       const nonceP = getRestartNonce()
-      if (info.status !== 'built' || wantP !== info.winningSeed || nonceP !== seenNonce) {
+      const needNew = (info.status !== 'built' && !protoJob && !isPrebuiltActive() && info.status !== 'failed')
+        || wantP !== info.requestedSeed
+        || nonceP !== seenNonce
+      if (needNew) {
+        protoRetries = 0
+        resetLevelTheme()
         seenNonce = nonceP
         info.requestedSeed = wantP
+        info.status = 'generating'
         clearVoidMarkers()
         clearKeyOrb()
         clearWinGate()
         job = null; tierJob = null; peakJob = null; pendingMain = null; peakShift = null
-        try {
-          const pb = buildPrototypeLayout(wantP)
-          levelTiles = pb.tiles
-          layer1Spawn = pb.spawn
-          spawnFocus = pb.plan.orbs.magenta
-          stable = null
-          Object.assign(info, { status: 'built', winningSeed: wantP, tiles: pb.tiles.length, ramps: pb.ramps, fallback: false })
-        } catch (e) {
-          console.error('[Prototype] build failed:', e)
-          info.status = 'failed'
+        protoJob = null
+
+        const table = prebuiltTable as PrebuiltTable | undefined
+        const todayKey = getDailyDate().key
+        let matchedDay: string | null = null
+        let matchedData: PrebuiltDay | null = null
+        if (table && table.days) {
+          const byToday = table.days[todayKey]
+          if (byToday && byToday.s === wantP) {
+            matchedDay = todayKey
+            matchedData = byToday
+          } else {
+            for (const [k, d] of Object.entries(table.days)) {
+              if (d && d.s === wantP) { matchedDay = k; matchedData = d; break }
+            }
+          }
         }
-        onLevelBuilt()
-        wantTeleport = true
-        teleportTimer = 0
+
+        if (!TEMP_FORCE_LIVE_LEVEL && matchedDay && matchedData && table) {
+          clearPrototypeLayout()
+          info.levelSource = 'prebuilt'
+          info.levelSourceDay = matchedDay
+          info.fallbackWarning = ''
+          const buildSeed = wantP
+          const buildNonce = nonceP
+          const tPreStart = Date.now()
+          const allKeys = Object.keys(table.days).sort()
+          const idxA = allKeys.indexOf(matchedDay)
+          const bKey = allKeys.length > 1 ? allKeys[(idxA + 1) % allKeys.length] : null
+          const bData = bKey ? table.days[bKey] : null
+          const cKey = allKeys.length > 2 ? allKeys[(idxA + 2) % allKeys.length] : null
+          const cData = cKey ? table.days[cKey] : null
+          console.log(`[Boot] level source=prebuilt dayA=${matchedDay} (seed=${wantP})${bKey && bData ? ` dayB=${bKey} (seed=${bData.s})` : ''}${cKey && cData ? ` dayC=${cKey} (seed=${cData.s})` : ''}`)
+          startPrebuiltLevel(matchedData, table, (pb) => {
+            if (info.requestedSeed !== buildSeed || seenNonce !== buildNonce) return
+            levelTiles = pb.tiles
+            layer1Spawn = pb.spawn
+            spawnFocus = pb.magentaOrb
+            stable = null
+            Object.assign(info, {
+              status: 'built',
+              winningSeed: buildSeed,
+              tiles: pb.tiles.length,
+              ramps: pb.ramps,
+              fallback: false,
+              totalMs: Date.now() - tPreStart,
+            })
+            onLevelBuilt()
+            wantTeleport = true
+            teleportTimer = 0
+            console.log(`[Boot] prebuilt level built day=${matchedDay} seed=${buildSeed} tiles=${pb.tiles.length} in ${Date.now() - tPreStart} ms; waiting for spawn floor/teleport`)
+          }, bData ?? undefined, bKey ?? undefined, (pb) => {
+            if (info.requestedSeed !== buildSeed || seenNonce !== buildNonce) return
+            levelTiles = pb.tiles
+            layer1Spawn = pb.spawn
+            spawnFocus = pb.magentaOrb
+            stable = null
+          }, cData ?? undefined, cKey ?? undefined)
+        } else {
+          clearPrebuiltLevel()
+          info.levelSource = TEMP_FORCE_LIVE_LEVEL ? 'live-forced' : 'live-fallback'
+          info.levelSourceDay = todayKey
+          info.fallbackWarning = TEMP_FORCE_LIVE_LEVEL ? '' : `Prebuilt level missing for ${todayKey} (seed ${wantP}) — using live fallback`
+          console.log(`[Boot] level source=${info.levelSource} day=${todayKey} seed=${wantP}`)
+          console.log(`[Boot] startPrototypeBuildJob seed=${wantP}`)
+          protoJob = startPrototypeBuildJob(wantP)
+        }
       }
-      prototypeFrame(dt)
+      if (protoJob) {
+        try {
+          const pb = stepPrototypeBuildJob(protoJob)
+          if (pb) {
+            protoJob = null
+            levelTiles = pb.tiles
+            layer1Spawn = pb.spawn
+            spawnFocus = pb.plan.orbs.magenta
+            stable = null
+            Object.assign(info, { status: 'built', winningSeed: wantP, tiles: pb.tiles.length, ramps: pb.ramps, fallback: false })
+            onLevelBuilt()
+            wantTeleport = true
+            teleportTimer = 0
+            console.log(`[Boot] level built seed=${wantP} tiles=${pb.tiles.length} spawn=(${pb.spawn.x.toFixed(1)},${pb.spawn.y.toFixed(1)},${pb.spawn.z.toFixed(1)}); waiting for spawn floor/teleport`)
+          }
+        } catch (e) {
+          console.error('[Boot] prototype build failed at stage=' + (protoJob?.stage ?? 'none') + ' attempt=' + (protoJob?.attempt ?? -1) + ':', e, (e as any)?.stack ?? '')
+          protoJob = null
+          if (protoRetries < 1) {
+            protoRetries++
+            const fallbackSeed = wantP === CONFIG.seed ? wantP + 1 : CONFIG.seed
+            console.log('[Boot] retrying prototype build with fallback seed=' + fallbackSeed)
+            protoJob = startPrototypeBuildJob(fallbackSeed)
+          } else {
+            info.status = 'failed'
+          }
+        }
+      }
+      if (info.status === 'built') prototypeFrame(dt)
       return
     }
     const synced = SeedHolder.get(seedHolder).seed
@@ -348,6 +499,7 @@ export function setupLevel(): void {
     const want = activeSeed(synced)
     const nonce = getRestartNonce()
     if (want !== info.requestedSeed || nonce !== seenNonce) {
+      resetLevelTheme()
       if (nonce !== seenNonce && want === info.requestedSeed) console.log('[Daily] restarting seed ' + want)
       seenNonce = nonce
       info.requestedSeed = want
@@ -443,6 +595,7 @@ export function setupLevel(): void {
         const shiftMs = tierJob ? tierJob.ms : 0, tierSlices = tierJob ? tierJob.slices : 0
         tierJob = null; pendingMain = null; peakShift = null
         {
+          setTheme('default', true)
           applyPlacedTiles(sh.main, res.fallback)
           if (CONFIG.dress.enabled) {
             const t0 = Date.now()
@@ -493,7 +646,7 @@ export function setupLevel(): void {
       teleportTimer += dt
       if (isSpawnFloorReady() || teleportTimer > 6) {
         wantTeleport = false
-        teleportToSpawn()
+        finishLevelTeleport(teleportToSpawn())
         spawnTeleportSerial++
         onSpawnTeleport(layer1Spawn ?? spawnPoint())
       }
@@ -524,9 +677,10 @@ export function setupLevel(): void {
         if (belowAll) console.log('[Rescue] belowAll triggered at y=' + t.position.y.toFixed(2) + ' (threshold=' + (MIN_Y - CONFIG.respawnDrop).toFixed(2) + ')')
         const back = stable ? nearestDeck(stable.x, stable.y - 1.5, stable.z) : null
         if (back) {
+          resetBowlPortalForSpawn(back.x, back.y, back.z)
           void movePlayerTo({ newRelativePosition: Vector3.create(back.x, back.y, back.z) })
           stable = back; prevY = back.y
-        } else teleportToSpawn()
+        } else void teleportToSpawn()
       }
     }
   }, 5, 'level-session')

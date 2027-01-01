@@ -5,6 +5,7 @@
  * Assembled building tiles: regular tiles32 tiles placed exactly like render.ts (ROT_OFFSET, TILE_SCALE, masonry swap),
  * themed like the level tiles, with the flush tile_collider.
  */
+import { groundTrimSrc } from './groundTrim'
 import {
   engine, Entity, Transform, GltfContainer, GltfContainerLoadingState, GltfNodeModifiers,
   LoadingState, ColliderLayer,
@@ -15,8 +16,11 @@ import { TILE_SCALE, CELL, MAZE_ORIGIN, ROT_OFFSET } from './generator'
 import { TILES } from './tiles'
 import { tileMaterial } from './render'
 import { onThemeChange } from '../client/themeState'
-import { CityPlan, CityWall, CityTile, CityRuin } from './cityPlan'
+import { deferThemePaint } from '../client/themeRipple'
+import { CityPlan, CityWall, CityTile, CityRuin, CityRoof } from './cityPlan'
 import { addUnderTileColliders } from './underTileColliders'
+import { setTowerUpdrafts, clearTowerUpdrafts } from '../client/towerUpdraft'
+import { towerHeightForSet } from './towerHeights'
 
 const MASK = ColliderLayer.CL_PHYSICS | ColliderLayer.CL_POINTER
 
@@ -25,9 +29,47 @@ let ents: Entity[] = []
 const kindOf = new Map<Entity, Kind>()
 let pending: Array<{ e: Entity; seals: number }> = []
 let pumpOn = false
+type DeferredCityItem =
+  | { kind: 'wall'; w: CityWall; x: number; y: number; z: number }
+  | { kind: 'roof'; r: CityRoof; x: number; y: number; z: number }
+  | { kind: 'tile'; t: CityTile; x: number; y: number; z: number }
+  | { kind: 'ruin'; t: CityRuin; x: number; y: number; z: number }
+let deferredCity: DeferredCityItem[] = []
+let cityQueue: DeferredCityItem[] = []
+let cityStaggerOn = false
+const CITY_PER_FRAME = 12
+
+function spawnCityItem(item: DeferredCityItem): void {
+  if (item.kind === 'wall') spawnWall(item.w)
+  else if (item.kind === 'roof') spawnRoof(item.r.x, item.r.top, item.r.z, item.r.src)
+  else if (item.kind === 'tile') spawnTile(item.t)
+  else spawnRuin(item.t)
+}
+
+function pumpCityStagger(): void {
+  if (!cityQueue.length) {
+    engine.removeSystem('city-building-stagger')
+    cityStaggerOn = false
+    return
+  }
+  const n = Math.min(CITY_PER_FRAME, cityQueue.length)
+  for (let i = 0; i < n; i++) spawnCityItem(cityQueue.shift()!)
+  if (!cityQueue.length) {
+    engine.removeSystem('city-building-stagger')
+    cityStaggerOn = false
+  }
+}
+
+function ensureCityStagger(): void {
+  if (cityQueue.length && !cityStaggerOn) {
+    cityStaggerOn = true
+    engine.addSystem(pumpCityStagger, 1, 'city-building-stagger')
+  }
+}
 
 /** Same masonry swap render.ts applies to the level tiles. */
 function tileSrc(t: CityTile): string {
+  if (t.model) return t.model
   const model = TILES[t.type].model
   if (CONFIG.tileSet === 'tiles32' && CONFIG.masonry === 'plain') return model.replace('/tiles32/', '/tiles32_shortcol/')
   if (CONFIG.tileSet === 'tiles32' && CONFIG.masonry === 'hybrid') return model.replace('/tiles32/', '/tiles32_hybrid/')
@@ -38,8 +80,9 @@ function tileSrc(t: CityTile): string {
 function paint(e: Entity): void {
   const kind = kindOf.get(e)
   const src = GltfContainer.getOrNull(e)?.src ?? ''
-  const material = kind === 'tile' ? tileMaterial(0, src)
-    : tileMaterial(0, kind === 'roof' ? CONFIG.pinkzone.flatTileSrc : CONFIG.cisterns.src)
+  const y = Transform.getOrNull(e)?.position.y
+  const material = kind === 'tile' ? tileMaterial(0, src, false, y)
+    : tileMaterial(0, kind === 'roof' ? CONFIG.pinkzone.flatTileSrc : CONFIG.cisterns.src, false, y)
   GltfNodeModifiers.createOrReplace(e, { modifiers: [{ path: CONFIG.tileNodePath, material }] })
 }
 
@@ -52,7 +95,7 @@ function pump(): void {
       const m = GltfContainer.getMutable(e)
       m.visibleMeshesCollisionMask = 0
       m.invisibleMeshesCollisionMask = kindOf.get(e) === 'roof' && !CONFIG.voids.pinkTileCollider ? 0 : MASK
-      paint(e)
+      deferThemePaint(e, () => { if (GltfContainer.getOrNull(e)) paint(e) })
       // Write collider mask again on the next frame (matching render.ts) so high roofs/bridges never miss their collider.
       if (item.seals > 0) { item.seals--; return true }
       return false
@@ -96,7 +139,7 @@ function spawnRoof(x: number, top: number, z: number, src: string): void {
     rotation: Quaternion.fromEulerDegrees(0, CONFIG.voids.pinkTileRotation * 90, 0),
     scale: Vector3.create(s, s, s),
   })
-  GltfContainer.create(e, { src, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
+  GltfContainer.create(e, { src: groundTrimSrc(src, top - 0.25 * TILE_SCALE), visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
   kindOf.set(e, 'roof')
   paint(e)
   track(e, 'roof')
@@ -115,7 +158,7 @@ function spawnTile(t: CityTile): void {
     rotation: Quaternion.fromEulerDegrees(0, t.r * 90, 0),
     scale: Vector3.create(scale, scale, scale),
   })
-  const src = tileSrc(t)
+  const src = groundTrimSrc(tileSrc(t), t.y)
   GltfContainer.create(e, { src, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
   for (const c of addUnderTileColliders(e, src, t.y, scale)) ents.push(c)
   kindOf.set(e, 'tile')
@@ -143,13 +186,21 @@ function spawnRuin(t: CityRuin): void {
 }
 
 onThemeChange(() => {
+  // Update loading models now too; pump() applies the current theme again once they finish loading.
   for (const e of ents) {
-    if (!Transform.getOrNull(e) || pending.some(p => p.e === e) || !GltfContainer.getOrNull(e)) continue
-    paint(e)
+    if (!Transform.getOrNull(e) || !GltfContainer.getOrNull(e)) continue
+    deferThemePaint(e, () => { if (GltfContainer.getOrNull(e)) paint(e) })
   }
 })
 
 export function clearCityBuildings(): void {
+  clearTowerUpdrafts()
+  deferredCity = []
+  cityQueue = []
+  if (cityStaggerOn) {
+    engine.removeSystem('city-building-stagger')
+    cityStaggerOn = false
+  }
   for (const e of ents) if (Transform.getOrNull(e)) engine.removeEntity(e)
   ents = []
   kindOf.clear()
@@ -160,12 +211,53 @@ export function clearCityBuildings(): void {
   }
 }
 
-export function placeCityBuildings(city: CityPlan): void {
+export function placeCityBuildings(city: CityPlan, opts?: { minY?: number; focus?: { x: number; z: number } }): void {
   clearCityBuildings()
-  for (const w of city.walls) spawnWall(w)
-  for (const r of city.roofs) spawnRoof(r.x, r.top, r.z, r.src)
-  for (const t of city.tiles) spawnTile(t)
-  for (const t of city.ruins) spawnRuin(t)
+  const minY = opts?.minY
+  if (minY === undefined) {
+    for (const w of city.walls) spawnWall(w)
+    for (const r of city.roofs) spawnRoof(r.x, r.top, r.z, r.src)
+    for (const t of city.tiles) spawnTile(t)
+    for (const t of city.ruins) spawnRuin(t)
+  } else {
+    const fx = opts?.focus?.x ?? 0, fz = opts?.focus?.z ?? 0
+    const towerCenters = city.roofs.filter(r => r.typology === 'raisedPavilion').map(r => ({ x: r.x, z: r.z }))
+    const nearTower = (x: number, z: number) => towerCenters.some(c => Math.abs(x - c.x) <= 48 && Math.abs(z - c.z) <= 48)
+    const initial: DeferredCityItem[] = []
+    const push = (item: DeferredCityItem, alwaysVisible: boolean) => {
+      if (alwaysVisible || item.y >= minY) initial.push(item)
+      else deferredCity.push(item)
+    }
+    for (const w of city.walls) push({ kind: 'wall', w, x: w.x, y: w.y, z: w.z }, nearTower(w.x, w.z))
+    for (const r of city.roofs) push({ kind: 'roof', r, x: r.x, y: r.top, z: r.z }, r.typology === 'raisedPavilion')
+    for (const t of city.tiles) {
+      const tx = t.x * CELL + CELL / 2 + MAZE_ORIGIN + (t.lat ? CELL / 2 : 0)
+      const tz = t.z * CELL + CELL / 2 + MAZE_ORIGIN + (t.lat ? CELL / 2 : 0)
+      const isTower = !!(t.model && (t.model.includes('tower05') || t.model.includes('tower04') || t.model.includes('orb-hut-')))
+      push({ kind: 'tile', t, x: tx, y: t.y, z: tz }, isTower)
+    }
+    for (const t of city.ruins) {
+      const tx = t.x * CELL + CELL / 2 + MAZE_ORIGIN + (t.lat ? CELL / 2 : 0)
+      const tz = t.z * CELL + CELL / 2 + MAZE_ORIGIN + (t.lat ? CELL / 2 : 0)
+      push({ kind: 'ruin', t, x: tx, y: t.y, z: tz }, false)
+    }
+    initial.sort((a, b) => ((a.x - fx) ** 2 + (a.z - fz) ** 2) - ((b.x - fx) ** 2 + (b.z - fz) ** 2))
+    // Spawn towers and immediate-vicinity pieces on Frame 1; stagger the rest nearest-first.
+    let imm = 0
+    for (const item of initial) {
+      const isTowerTile = item.kind === 'tile' && !!(item.t.model && (item.t.model.includes('tower05') || item.t.model.includes('tower04') || item.t.model.includes('orb-hut-')))
+      const isTowerRoof = item.kind === 'roof' && item.r.typology === 'raisedPavilion'
+      if (isTowerTile || isTowerRoof || imm < 8) {
+        spawnCityItem(item)
+        imm++
+      } else {
+        cityQueue.push(item)
+      }
+    }
+    ensureCityStagger()
+  }
+  // Tower updraft beams: one light beacon up each tower's central hole (Luke, Dec 29).
+  setTowerUpdrafts(city.roofs.filter(r => r.typology === 'raisedPavilion').map(r => ({ x: r.x, z: r.z, deck: r.top, height: towerHeightForSet(r.towerSet) })))
   const s = city.stats
   console.log(
     '[City] buildings ' + s.buildings + ' (courtyards capped ' + s.courtyardBuildings + '/' + s.candidates
@@ -175,9 +267,44 @@ export function placeCityBuildings(city: CityPlan): void {
     + ' · bridges ' + s.bridgeTiles + ', ramps ' + s.rampTiles + ', upgrades ' + s.junctionsUpgraded
     + ' · ruins ' + city.ruins.length + ' (swaps ' + s.ruinSwaps + ': maze ' + s.ruinSwapMaze + ' + bridge ' + s.ruinSwapBridge + ', spurs ' + s.ruinSpurs + '; a ' + s.ruinA + ', b ' + s.ruinB + ')'
     + ' · assembled tiles ' + s.assembledTiles + ', caps ' + city.roofs.length
+    + ' · typologies: sunken courts ' + s.sunkenCourts + ', raised pavilions ' + s.raisedPavilions
+    + ' (enclosed caps ' + s.enclosedRoofs + ', skipped for clearance ' + s.pavilionsSkippedClearance + ')'
     + ' · bowls walled ' + s.bowlsWalled + ', pedestals walled ' + s.pedestalsWalled
     + ' · walls ' + city.walls.length + ' (building ' + s.buildingWalls + ', landmark ' + s.landmarkWalls + ', shortened ' + s.wallsShortened + ')'
     + ' · walls skipped for undercrossings ' + s.wallsSkippedUndercrossing
     + ' · cisterns replaced ' + s.cisternsReplaced
   )
+}
+
+/** Stream deferred city walls/roofs/tiles down to minY, nearest-first to (fx, fz). */
+export function preloadPortalCityBuildings(x: number, y: number, z: number): number {
+  if (!deferredCity.length) return 0
+  const keep: DeferredCityItem[] = []
+  let n = 0
+  for (const item of deferredCity) {
+    if (Math.abs(item.x - x) <= 80 && Math.abs(item.z - z) <= 80 && item.y >= y - 45 && item.y <= y + 45) {
+      // A live roof under the peak bowl is skipped by spawnRoof, which replaces it with the bowl.
+      cityQueue.push(item)
+      n++
+    } else keep.push(item)
+  }
+  deferredCity = keep
+  if (n) ensureCityStagger()
+  return n
+}
+
+export function revealCityBuildingsDownTo(minY: number, fx: number, fz: number): number {
+  if (!deferredCity.length) return 0
+  const ready: DeferredCityItem[] = []
+  const keep: DeferredCityItem[] = []
+  for (const item of deferredCity) {
+    if (item.y >= minY) ready.push(item)
+    else keep.push(item)
+  }
+  if (!ready.length) return 0
+  deferredCity = keep
+  ready.sort((a, b) => ((a.x - fx) ** 2 + (a.z - fz) ** 2) - ((b.x - fx) ** 2 + (b.z - fz) ** 2))
+  for (const item of ready) cityQueue.push(item)
+  ensureCityStagger()
+  return ready.length
 }

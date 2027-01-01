@@ -24,7 +24,7 @@ import {
 import { Vector3 } from '@dcl/sdk/math'
 import { CONFIG } from '../config'
 import { SWIM_DEPTH as SHOULDER_DEPTH, waterAt, getWaterLevel, getWaterLevelVersion } from './water'
-import { setupDrown } from './drown'
+import { setupDrown, drownState } from './drown'
 import { dashState } from './abilityState'
 import { AvatarMask } from '@dcl/sdk/ecs'
 import { stopEmote, triggerSceneEmote } from '~system/RestrictedActions'
@@ -50,6 +50,8 @@ const CLIMB_COOLDOWN_S = 0.8
 function sceneSize(): number { return CONFIG.parcels * 16 }
 function waterSize(): number {
   const s = CONFIG.water.size > 0 ? CONFIG.water.size : sceneSize()
+  // Circle + Pixelwars sea: match the circular rim (see waterSize in src/client/water.ts).
+  if (CONFIG.water.shape === 'circle' && CONFIG.water.pixelwarsSea && !(CONFIG.water.size > 0)) return 2 * 634 * (sceneSize() / 1280)
   return Math.min(s, sceneSize())
 }
 function inWaterArea(x: number, z: number): boolean {
@@ -61,6 +63,9 @@ let floor: Entity = 0 as Entity
 let builtVersion = -1
 /** Current bob offset of the swim floor (m), added to its base top. */
 let floorBob = 0
+/** Depth (m) the swim floor drops while the player is drowning so they sink under the water. */
+const DROWN_SINK_M = 1.4
+function floorSink(): number { return drownState.sinkProgress * DROWN_SINK_M }
 function placeFloor(): void {
   const top = getWaterLevel() - SHOULDER_DEPTH
   const s = waterSize() - 1, c = sceneSize() / 2
@@ -77,7 +82,7 @@ function placeFloor(): void {
 function followDrain(): void {
   const t = Transform.getMutableOrNull(floor)
   if (!t) return
-  const want = getWaterLevel() - SHOULDER_DEPTH + floorBob - FLOOR_THICKNESS / 2
+  const want = getWaterLevel() - SHOULDER_DEPTH + floorBob - floorSink() - FLOOR_THICKNESS / 2
   if (Math.abs(t.position.y - want) > 1e-4) t.position.y = want
 }
 
@@ -100,7 +105,7 @@ function updateBob(dt: number, swimming: boolean): void {
   if (Math.abs(next - floorBob) < 1e-5 && next !== 0) return
   floorBob = next
   const t = Transform.getMutableOrNull(floor)
-  if (t) t.position.y = getWaterLevel() - SHOULDER_DEPTH + floorBob - FLOOR_THICKNESS / 2
+  if (t) t.position.y = getWaterLevel() - SHOULDER_DEPTH + floorBob - floorSink() - FLOOR_THICKNESS / 2
 }
 
 // -- locomotion while swimming --
@@ -215,6 +220,10 @@ function setSwimEmote(swimming: boolean): void {
   // Carrying the key orb (pickup / hold emote): the carry emote wins over the swim stroke / tread (Luke, Dec 17).
   // Don't trigger swim emotes, and don't stopEmote (that would stop the carry emote). Remember 'none' so the swim emote
   // comes back once the orb is released while still in the water.
+  if (drownState.deathLeft > 0) {
+    emoteMode = 'none'
+    return
+  }
   if (isCarryingKey()) {
     if (emoteMode !== 'none') { console.log('[SwimEmote] suppressed (carrying the key orb, was ' + emoteMode + ')'); emoteMode = 'none' }
     return
@@ -287,6 +296,10 @@ function updateDoubleJumpLock(dt: number, swimming: boolean, p: Vector3, waterY:
 }
 
 export const swimState = { swimming: false }
+
+export function syncSwimFloorForTeleport(): void {
+  followDrain()
+}
 
 let climbCd = 0
 let built = false

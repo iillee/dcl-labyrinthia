@@ -10,12 +10,12 @@
  * CONFIG.water.followLayer3 = false restores the old fixed height CONFIG.water.y.
  * Pure and deterministic: same tiles → same height.
  */
-import { CONFIG } from '../config'
-import { Placed, STEP, MIN_Y, TILE_SCALE } from './generator'
+import { CONFIG, BEVY_TEST_Y_OFFSET } from '../config'
+import { Placed, STEP, MIN_Y, STACK_DROP, TILE_SCALE } from './generator'
 import { topDeckLevel } from './levelVoids'
 
 const DECK_TOP = 0.25 * TILE_SCALE
-const lvlOf = (p: Placed) => Math.round((p.y - MIN_Y) / STEP)
+const lvlOf = (p: Placed) => Math.round((p.y + STACK_DROP - MIN_Y) / STEP)
 /** Highest walking surface of a tile: a ramp's top end is one level up. */
 const topLvlOf = (p: Placed) => lvlOf(p) + (p.type === 'ramp' && !p.kind ? 1 : 0)
 const deckTopY = (level: number) => MIN_Y + level * STEP + DECK_TOP
@@ -51,7 +51,7 @@ export function layerWaterLevel(tiles: Placed[]): WaterLevel {
  */
 export function drainStageWaters(tiles: Placed[]): [number, number, number, number] {
   const base = layerWaterLevel(tiles).y
-  const floorY = Math.max(0, CONFIG.water.y)
+  const floorY = Math.max(BEVY_TEST_Y_OFFSET, CONFIG.water.y)
   const step = Math.max(0, CONFIG.water.drainLevels) * STEP
   const at = (k: number) => Math.max(floorY, base - Math.min(k * step, Math.max(0, base - floorY)))
   return [at(0), at(1), at(2), floorY]

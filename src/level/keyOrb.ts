@@ -1,4 +1,5 @@
-import { Court, steps } from './expedition'
+import { Court } from './expedition'
+import { isAwaitingSpawnTeleport } from './state'
 /**
  * keyOrb.ts — the key, first step (Luke, Dec 17): one blue glowing orb that spawns on a random tile above the water line.
  *
@@ -31,8 +32,8 @@ import { dashState, rollState } from '../client/abilityState'
 import { offerInteract } from '../client/interact'
 import { isOverviewActive } from '../client/overviewCamera'
 import { Color3, Color4, Quaternion, Vector3 } from '@dcl/sdk/math'
-import { CONFIG } from '../config'
-import { Placed, CELL, MAZE_ORIGIN, TILE_SCALE, STEP, MIN_Y, SCENE_SIZE } from './generator'
+import { CONFIG, BEVY_TEST_Y_OFFSET } from '../config'
+import { Placed, CELL, MAZE_ORIGIN, TILE_SCALE, STEP, MIN_Y, STACK_DROP, SCENE_SIZE } from './generator'
 import { highDirAt, openingsAt, rotDir, S, OPP, Dir } from './tiles'
 import { findLevelVoids, topDeckLevel, LevelVoid } from './levelVoids'
 import { findVoids } from './voids'
@@ -43,8 +44,10 @@ import { swimState } from '../client/swim'
 import { pickLayer1Spawn } from './spawn'
 import { layerWaterLevel, drainStageWaters } from './waterLevel'
 import { startFall, stepFall, FallState } from '../systems/gravity'
-import { buildSolidMeshes, sphereContact, bowlContact, meshTopAt, meshFloorBelow, BowlShape, SolidMesh } from './orbSolids'
+import { buildSolidMeshes, buildInfillMeshes, OrbInfillPieces, sphereContact, bowlContact, meshTopAt, meshFloorBelow, BowlShape, SolidMesh } from './orbSolids'
 import { waterAt, getWaterLevel, setWaterDrained, setWaterDrainStage, getWaterDrainStage, orbWaterSplash } from '../client/water'
+import { startDebugDrain, restoreFromDebugDrain } from '../client/water' // TEMP debug drain
+import { TEMP_DEBUG_DRAIN_BUTTON, isDebugDrainActive } from '../shared/debugDrain' // TEMP debug drain
 
 export type KeyCfg = typeof CONFIG.key
 
@@ -106,7 +109,7 @@ function pinkBoxes(tiles: Placed[], seed: number): Array<{ x: number; z: number;
 // hollow (visible -0.55 vs collider -0.50 at the centre), so the orb rests on the visible bowl surface (Luke, Dec 23:
 // "it doesnt complely touch down"). Placed centred on the void, origin at the
 // deck origin, scale TILE_SCALE * pinkTileScale (voidMarkers.ts). The drop ray accepts the bowl floor only over these tiles.
-type PinkBowl = { x: number; z: number; top: number }
+type PinkBowl = { x: number; z: number; top: number; orbId?: OrbId }
 let pinkBowls: PinkBowl[] = []
 /** The one magenta-bowl tile (the featured pink zone). Core loop: the orb resting in it drains the water. */
 let magentaBowl: PinkBowl | null = null
@@ -115,6 +118,7 @@ let blueBowl: PinkBowl | null = null
 let yellowBowl: PinkBowl | null = null
 /** The Layer 3 green bowl while Layer 3 is active (null = inactive: that pink zone is a flat tile). */
 let greenBowl: PinkBowl | null = null
+let extraBowls: PinkBowl[] = []
 
 /** Visible bowl ('bowl' mesh) surface height relative to the tile top (native), by radius from the centre (native, 0..6 step
  *  0.5), ray-measured from pinkzone-tile-magenta/yellow/green/white.glb (all identical). The old values followed the invisible
@@ -130,6 +134,7 @@ function loadPinkBowls(tiles: Placed[], seed: number): void {
   blueBowl = null
   yellowBowl = null
   greenBowl = null
+  extraBowls = []
   const cfg = CONFIG.voids
   if (!cfg.enabled || !cfg.useTile) return
   try {
@@ -150,7 +155,12 @@ function pinkBowlAt(x: number, z: number): PinkBowl | null {
   if (blueBowl !== null && Math.abs(x - blueBowl.x) <= half && Math.abs(z - blueBowl.z) <= half) return blueBowl
   if (yellowBowl !== null && Math.abs(x - yellowBowl.x) <= half && Math.abs(z - yellowBowl.z) <= half) return yellowBowl
   if (greenBowl !== null && Math.abs(x - greenBowl.x) <= half && Math.abs(z - greenBowl.z) <= half) return greenBowl
-  for (const b of pinkBowls) if (Math.abs(x - b.x) <= half && Math.abs(z - b.z) <= half) return b
+  for (const b of extraBowls) if (Math.abs(x - b.x) <= half && Math.abs(z - b.z) <= half) return b
+  for (const b of pinkBowls) if (Math.abs(x - b.x) <= half && Math.abs(z - b.z) <= half) {
+    // The magenta tile is registered as a copy; return the canonical bowl so rolling orbs are recognised as seated.
+    if (magentaBowl !== null && b.x === magentaBowl.x && b.z === magentaBowl.z && b.top === magentaBowl.top) return magentaBowl
+    return b
+  }
   return null
 }
 
@@ -226,7 +236,7 @@ interface OrbUnit {
   /** Dropped and not yet re-armed for proximity pickup (player has not stepped rearmDistance away since the drop). */
   pickupDisarmed?: boolean
 }
-type OrbId = 'magenta' | 'blue' | 'yellow' | 'green'
+type OrbId = 'magenta' | 'blue' | 'yellow' | 'green' | 'cyan' | 'orange' | 'violet'
 function makeUnit(id: OrbId): OrbUnit {
   const l2 = () => CONFIG.key.layer2
   const l3 = () => CONFIG.key.layer3
@@ -241,8 +251,9 @@ const magentaU = makeUnit('magenta')
 const blueU = makeUnit('blue')
 const yellowU = makeUnit('yellow')
 const greenU = makeUnit('green')
+let extraUnits: OrbUnit[] = []
 /** Every orb, Layer 1 first. */
-const ALL_UNITS = () => (prototypeAlwaysActive ? [magentaU, blueU, yellowU, greenU].filter(u => u.orb !== null) : [magentaU, yellowU, greenU])
+const ALL_UNITS = () => (prototypeAlwaysActive ? [magentaU, blueU, yellowU, greenU, ...extraUnits].filter(u => u.orb !== null) : [magentaU, yellowU, greenU])
 let U: OrbUnit = magentaU
 let systemOn = false
 
@@ -436,6 +447,22 @@ let dropFrom = { x: 0, y: 0, z: 0 }
 let dropTo = { x: 0, y: 0, z: 0 }
 let dropDeck = 0
 let levelTiles: Placed[] = []
+/** City-infill pieces (blank caps, sunken courts, pavilion caps, city tiles) the orb collides with, like the maze tiles. */
+let infillPieces: OrbInfillPieces = { roofs: [], tiles: [] }
+let infillMeshes: SolidMesh[] = []
+/**
+ * Registers the city-infill pieces for orb collision. The orb's tile meshes only ever held the maze tiles (plan.tiles),
+ * so thrown / dropped orbs fell through the blank infill caps and the city tiles, which the synchronous mesh lookup
+ * never saw. Call before placePrototypeKeyOrbs (both the prebuilt and the live path do). Built once per level.
+ */
+export function setOrbInfillPieces(pieces: OrbInfillPieces | null): void {
+  infillPieces = pieces ?? { roofs: [], tiles: [] }
+  infillMeshes = pieces ? buildInfillMeshes(infillPieces, TILE_SCALE * CONFIG.voids.pinkTileScale, CONFIG.voids.pinkTileRotation) : []
+}
+function withInfillMeshes(tiles: Placed[]): SolidMesh[] {
+  const base = buildSolidMeshes(tiles)
+  return infillMeshes.length ? base.concat(infillMeshes) : base
+}
 /** LAB-84: tiles whose real collider meshes stop thrown / dropped orbs (set for every level, prototype included). */
 let solidMeshes: SolidMesh[] = []
 let nearOrb = false
@@ -618,6 +645,31 @@ function updateCarryGlideLock(): void {
   }
 }
 
+/** Forget every per-level memory of the reusable orbs. releaseKey() only clears an orb that is busy right now, so a
+ *  reset while an orb was resting kept the previous level's respawn positions and disabled pickups. */
+function clearOrbLevelMemory(): void {
+  cancelWaterSplashHolds()
+  fall = null; thrown = null; throwFloor = null; throwFwdWall = null
+  throwId++
+  probeId++
+  lastValidSpot = null
+  nearOrb = false
+  beaconSubmerged.clear()
+  if (anchor !== null && AvatarAttach.has(anchor)) AvatarAttach.deleteFrom(anchor)
+  for (const u of [magentaU, blueU, yellowU, greenU, ...extraUnits]) {
+    u.lastValidSpot = null
+    u.lastAbove = null
+    u.prevAbove = null
+    u.pickupDisarmed = false
+    u.restPos = null
+    u.seated = false
+    if (u.orb !== null) {
+      const t = Transform.getMutableOrNull(u.orb)
+      if (t && t.parent !== engine.RootEntity) t.parent = engine.RootEntity
+    }
+  }
+}
+
 /** Drop any pickup / hold state (new level, orb cleared). */
 function releaseKey(): void {
   cancelKeyCharge()
@@ -727,6 +779,8 @@ function keyInput(): void {
   if (!pl) return
   // Proximity pickup (Luke, Dec 17): no F / prompt to pick up any more; walking over a resting orb starts the pickup.
   updateDropRearm(pl)
+  // Until the spawn teleport completes, the avatar is still where it was in the previous level.
+  if (isAwaitingSpawnTeleport() && !held && !picking) return
   if (!held && !picking && !dropping && (!throwing || thrown?.mode === 'rolling')) updateProximityPickup(pl)
   // F is handled by the general interaction button (src/client/interact.ts). Tap F = drop, hold F = charge & throw.
   if (held) offerInteract(CONFIG.key.pickup.prompt.dropText, beginKeyCharge, 0, releaseKeyCharge)
@@ -745,11 +799,34 @@ const PROX_AIRBORNE_VY = 3.5
  * visible, armed resting orb, on foot: not swimming, not dashing, not rolling, not airborne. Allowed in the overview camera (it used to be blocked there).
  */
 /** Re-arm a dropped orb once the player is rearmDistance away from it (every frame, also while carrying / busy). */
+/** Owner colour of a key bowl: the orb that drains the water when it rests there. */
+function bowlOwnerId(b: PinkBowl): OrbId | undefined {
+  if (b === magentaBowl) return 'magenta'
+  if (b === blueBowl) return 'blue' // The current Layer 2 yellow pair retains the internal id 'blue'.
+  if (b === yellowBowl) return 'yellow'
+  if (b === greenBowl) return 'green'
+  return b.orbId
+}
+/** u rests (or is trapped rolling) inside a key bowl that belongs to a different orb. Such an orb never drains the
+ *  water, and it must stay pick-up-able right away: the player who just dropped it there is usually still standing
+ *  next to it, so the post-drop disarm (re-arm only after stepping rearmDistance away) made it look stuck. */
+function restingInWrongBowl(u: OrbUnit): boolean {
+  const b = bowlHolding(u)
+  if (b === null) return false
+  const owner = bowlOwnerId(b)
+  return owner !== undefined && owner !== u.id
+}
+
 function updateDropRearm(pl: { position: { x: number; y: number; z: number } }): void {
   if (dropping) return // wait until a non-roll drop has landed
   const px = CONFIG.key.pickup.proximity
   for (const u of ALL_UNITS()) {
     if (!u.pickupDisarmed || u.spot === null) continue
+    if (restingInWrongBowl(u)) {
+      u.pickupDisarmed = false
+      console.log('[Key] ' + u.id + ' orb: in another orb\'s bowl, proximity pickup re-armed')
+      continue
+    }
     const isMovingU = u === U && throwing && thrown !== null
     const ux = isMovingU ? thrown!.x : u.spot.x
     const uz = isMovingU ? thrown!.z : u.spot.z
@@ -1657,7 +1734,7 @@ let courtFloors: BowlShape[] = []
 function orbBowlShapes(): BowlShape[] {
   const list: BowlShape[] = courtFloors.slice()
   const half = BOWL_HALF_NATIVE * pinkScale()
-  for (const b of [magentaBowl, blueBowl, yellowBowl, greenBowl]) if (b !== null && !list.some(q => q.x === b.x && q.z === b.z)) list.push({ x: b.x, z: b.z, top: b.top, half, scale: pinkScale(), profile: BOWL_PROFILE })
+  for (const b of [magentaBowl, blueBowl, yellowBowl, greenBowl, ...extraBowls]) if (b !== null && !list.some(q => q.x === b.x && q.z === b.z)) list.push({ x: b.x, z: b.z, top: b.top, half, scale: pinkScale(), profile: BOWL_PROFILE })
   for (const b of pinkBowls) if (!list.some(q => q.x === b.x && q.z === b.z)) list.push({ x: b.x, z: b.z, top: b.top, half, scale: pinkScale(), profile: BOWL_PROFILE })
   return list
 }
@@ -1899,7 +1976,7 @@ function throwSubStep(stepDt: number, firstStep: boolean): boolean {
   }
 
   // Water / out-of-bounds / safety timeout check.
-  const outOfBounds = thrown.x < -4 || thrown.x > SCENE_SIZE + 4 || thrown.z < -4 || thrown.z > SCENE_SIZE + 4 || thrown.y < -2
+  const outOfBounds = thrown.x < -4 || thrown.x > SCENE_SIZE + 4 || thrown.z < -4 || thrown.z > SCENE_SIZE + 4 || thrown.y < -2 + BEVY_TEST_Y_OFFSET
   water = waterAt(thrown.x, thrown.z)
   if (thrown.y <= water + r * 0.5 || outOfBounds) {
     // Splash only when it actually reached the water (not when it flew out of the scene bounds).
@@ -2097,12 +2174,18 @@ function restingInOwnBowl(u: OrbUnit): boolean {
 }
 /** LAB-75 prototype: any orb can sit in any key bowl (top / yellow / green). The key bowl an orb rests in, or null. */
 function bowlHolding(u: OrbUnit): PinkBowl | null {
-  for (const b of [magentaBowl, blueBowl, yellowBowl, greenBowl]) if (b !== null && inBowl(u, b)) return b
+  for (const b of [magentaBowl, blueBowl, yellowBowl, greenBowl, ...extraBowls]) if (b !== null && inBowl(u, b)) return b
   return null
 }
-/** LAB-75 prototype: this key bowl has at least one resting orb in it (whichever colour). */
+/** This key bowl holds its matching orb. A wrong orb can still sit here, but it does not drain the water. */
 function bowlOccupied(b: PinkBowl | null): boolean {
-  return b !== null && ALL_UNITS().some(u => inBowl(u, b))
+  if (b === null) return false
+  let owner: OrbId | undefined = b.orbId
+  if (b === magentaBowl) owner = 'magenta'
+  else if (b === blueBowl) owner = 'blue' // The current Layer 2 yellow pair retains the internal id 'blue'.
+  else if (b === yellowBowl) owner = 'yellow'
+  else if (b === greenBowl) owner = 'green'
+  return owner !== undefined && ALL_UNITS().some(u => u.id === owner && inBowl(u, b))
 }
 /** Drain stage = per-orb volume (Luke, Dec 18): the number of orbs seated in their own bowls, 0..3, in any combination.
  *  Each seated orb drains its own share: magenta (bowlHasOrb) 1, yellow in the yellow bowl 1 (CONFIG.key.layer2.drainOnSeat),
@@ -2125,10 +2208,28 @@ function applyDrainStage(): void {
 }
 let drainStageLogged = 0
 
-/** LAB-75 prototype drain: stage = number of key bowls (top / yellow / green) holding at least one orb, whichever orb it is. */
+/** Drain stage = number of key bowls holding their matching orb. Shared by the prebuilt and live paths. */
 let protoStageLogged = -1
+// TEMP debug drain: toggle between the bottom and the stage for the orbs currently seated.
+export function toggleDebugDrain(): void {
+  if (!TEMP_DEBUG_DRAIN_BUTTON) return
+  if (!isDebugDrainActive()) {
+    startDebugDrain()
+    return
+  }
+  let stage: number
+  if (prototypeAlwaysActive) {
+    stage = [magentaBowl, blueBowl, yellowBowl, greenBowl, ...extraBowls].filter(b => bowlOccupied(b)).length
+  } else {
+    stage = (bowlHasOrb ? 1 : 0)
+      + (CONFIG.key.layer2.drainOnSeat && l2Active && yellowBowl !== null && restingInOwnBowl(yellowU) ? 1 : 0)
+      + (CONFIG.key.layer3.drainOnSeat && l3Active && greenBowl !== null && restingInOwnBowl(greenU) ? 1 : 0)
+  }
+  restoreFromDebugDrain(stage)
+}
+
 function applyPrototypeDrainStage(): void {
-  const occ = [magentaBowl, blueBowl, yellowBowl, greenBowl].filter(b => bowlOccupied(b))
+  const occ = [magentaBowl, blueBowl, yellowBowl, greenBowl, ...extraBowls].filter(b => bowlOccupied(b))
   const stage = occ.length
   if (stage !== protoStageLogged) {
     protoStageLogged = stage
@@ -2177,6 +2278,62 @@ function updateBowlDrain(): void {
   }
 }
 
+export interface OrbUnitSnapshot {
+  id: OrbId
+  spot: KeySpot | null
+  restPos: { x: number; y: number; z: number } | null
+  lastValidSpot: KeySpot | null
+  seated: boolean
+}
+
+export interface KeyOrbSnapshot {
+  units: OrbUnitSnapshot[]
+  bowlHasOrb: boolean
+}
+
+/** Snapshot every active orb's position and seated state for ToggleState swapping (releases any carried orb first). */
+export function snapshotKeyOrbs(): KeyOrbSnapshot {
+  releaseKey()
+  const units: OrbUnitSnapshot[] = ALL_UNITS().map(u => ({
+    id: u.id,
+    spot: u.spot ? { ...u.spot } : null,
+    restPos: u.restPos ? { ...u.restPos } : null,
+    lastValidSpot: u.lastValidSpot ? { ...u.lastValidSpot } : null,
+    seated: u.seated,
+  }))
+  return { units, bowlHasOrb }
+}
+
+/** Fallback when C loops back to A and A has no saved state: seat every orb in its own bowl. */
+export function seatAllPrototypeOrbs(): void {
+  const pairs: [OrbUnit, PinkBowl | null][] = [
+    [magentaU, magentaBowl],
+    [blueU, blueBowl],
+    [yellowU, yellowBowl],
+    [greenU, greenBowl],
+  ]
+  for (const b of extraBowls) {
+    const u = extraUnits.find(x => x.id === b.orbId)
+    if (u) pairs.push([u, b])
+  }
+  for (const [u, b] of pairs) {
+    if (!b || u.orb === null || !u.spot) continue
+    const y = bowlSurfaceY(b, b.x, b.z) + orbOuterRadius()
+    const prev = U
+    U = u
+    placeAtSpot({ ...u.spot, x: b.x, y, z: b.z, deck: b.top })
+    U = prev
+    u.restPos = { x: b.x, y, z: b.z }
+    const t = Transform.getMutableOrNull(u.orb)
+    if (t) t.position = { x: b.x, y, z: b.z }
+    u.seated = true
+    hideBeacon(u)
+  }
+  bowlHasOrb = orbRestingInBowl()
+  protoStageLogged = -1
+  U = magentaU
+}
+
 export function isHoldingKey(): boolean { return held }
 /** Picking up or holding the orb (carry emotes active). Used by swim.ts so the carry emote wins over the swim emotes. */
 export function isCarryingKey(): boolean { return picking || held }
@@ -2212,6 +2369,13 @@ export function clearKeyOrb(): void {
   hideUnit(blueU)
   blueU.spot = null; blueU.homeSpot = null; blueU.restPos = null
   if (U === blueU) U = magentaU
+  extraBowls = []
+  for (const eu of extraUnits) {
+    hideUnit(eu)
+    eu.spot = null; eu.homeSpot = null; eu.restPos = null
+    if (U === eu) U = magentaU
+  }
+  clearOrbLevelMemory()
   setWaterDrained(false)
   if (magentaU.orb !== null) { U = magentaU; setSolid(false) }
   if (magentaU.orb !== null) Transform.getMutable(magentaU.orb).scale = { x: 0, y: 0, z: 0 }
@@ -2242,7 +2406,7 @@ export function placeKeyOrb(tiles: Placed[], seed: number): KeySpot | null {
     U.restPos = null
     U.seated = false
     levelTiles = tiles
-  solidMeshes = buildSolidMeshes(tiles)
+  solidMeshes = withInfillMeshes(tiles)
     loadPinkBowls(tiles, seed)
     setupLayer2(tiles, seed)
     setupLayer3(tiles, seed)
@@ -2305,7 +2469,7 @@ let l2Active = false
 /** Layer 2 bowl top (world m), for the activation / deactivation water thresholds. */
 let l2Top = 0
 
-const lvlOfY = (y: number) => Math.round((y - MIN_Y) / STEP)
+const lvlOfY = (y: number) => Math.round((y + STACK_DROP - MIN_Y) / STEP)
 const isRampTile = (p: Placed) => p.type === 'ramp' && !p.kind
 
 function armsOfTile(p: Placed): Dir[] {
@@ -2851,6 +3015,13 @@ export interface PrototypeOrbLayout {
   yellowOrb?: { x: number; z: number; deck: number }
   greenBowl: { x: number; z: number; top: number }
   greenOrb: { x: number; z: number; deck: number }
+  extraPairs?: Array<{
+    id: 'cyan' | 'yellow' | 'orange' | 'violet'
+    color: [number, number, number]
+    bowl: { x: number; z: number; top: number }
+    orb: { x: number; z: number; deck: number }
+    stageIndex: number
+  }>
   stageWaters?: number[]
 }
 /** Hand-placed prototype (prototypeLayout.ts): yellow / green bowls + orbs stay active at every water stage, so pulling an
@@ -2879,21 +3050,19 @@ function protoZone(x: number, z: number, top: number, level: number): LevelVoid 
 }
 
 /** Places the three real orbs and registers the three real bowls at hand-picked positions (prototypeLayout.ts). */
-export function placePrototypeKeyOrbs(L: PrototypeOrbLayout, tiles: Placed[]): void {
+export function placePrototypeKeyOrbs(L: PrototypeOrbLayout, tiles: Placed[], snapshot?: KeyOrbSnapshot | null): void {
   const cfg = CONFIG.key
   clearKeyOrb()
   prototypeAlwaysActive = true
   const flat = Array(13).fill(0)
-  courtFloors = (L.courts ?? []).flatMap(c => [
-    { x:c.x, z:c.z, top:c.top, half:22, scale:1, profile:flat },
-    ...steps.map(s => ({ x:c.x, z:c.z, top:c.top+s.bottom+s.height, half:s.width/2, scale:1, profile:flat }))
-  ])
+  // Keep only the flat court floor tile collider (the old stepped court pedestals were removed).
+  courtFloors = (L.courts ?? []).map(c => ({ x:c.x, z:c.z, top:c.top, half:22, scale:1, profile:flat }))
   releaseKey()
   U = magentaU
   resetLayer3()
   resetLayer2()
   levelTiles = [] // no tile data: drops / throws land on the real colliders found by the ground probes
-  solidMeshes = buildSolidMeshes(tiles) // LAB-84: but the orb still collides with the real tile collider meshes
+  solidMeshes = withInfillMeshes(tiles) // LAB-84: but the orb still collides with the real tile collider meshes
   const sw = L.stageWaters ?? drainStageWaters(tiles)
   // Magenta
   if (magentaU.orb === null) {
@@ -2950,13 +3119,70 @@ export function placePrototypeKeyOrbs(L: PrototypeOrbLayout, tiles: Placed[]): v
     l2Top = L.yellowBowl.top
     l2Spot = protoSpot(L.yellowOrb.x, L.yellowOrb.z, L.yellowOrb.deck, sw[1])
   }
-  // Green
-  l3Zone = protoZone(L.greenBowl.x, L.greenBowl.z, L.greenBowl.top, 2)
+  // Green (last orb before white: bowl on L5 island, orb on L6 ledge)
+  const greenStage = Math.max(2, sw.length - 2)
+  l3Zone = protoZone(L.greenBowl.x, L.greenBowl.z, L.greenBowl.top, greenStage)
   l3Top = L.greenBowl.top
-  l3Spot = protoSpot(L.greenOrb.x, L.greenOrb.z, L.greenOrb.deck, sw[2])
-  setWaterDrained(false)
+  l3Spot = protoSpot(L.greenOrb.x, L.greenOrb.z, L.greenOrb.deck, sw[greenStage] ?? sw[sw.length - 1])
+  if (L.extraPairs?.length) {
+    for (let i = 0; i < L.extraPairs.length; i++) {
+      const ep = L.extraPairs[i]
+      let eu = extraUnits.find(u => u.id === ep.id)
+      if (!eu) {
+        eu = makeUnit(ep.id)
+        extraUnits.push(eu)
+      }
+      eu.color = () => ep.color
+      eu.beaconColor = () => ep.color
+      extraBowls.push({ ...ep.bowl, orbId: ep.id })
+      pinkBowls.push({ ...ep.bowl })
+      if (eu.orb === null) {
+        eu.orb = engine.addEntity()
+        Transform.create(eu.orb, {})
+        MeshRenderer.setSphere(eu.orb)
+        const prev = U; U = eu; addOrbOutline(); U = prev
+      }
+      const es = protoSpot(ep.orb.x, ep.orb.z, ep.orb.deck, sw[ep.stageIndex] ?? sw[sw.length - 1])
+      eu.spot = es
+      eu.homeSpot = { ...es }
+      eu.restPos = null
+      eu.seated = false
+      applyOrbMaterial(eu)
+      Transform.getMutable(eu.orb).scale = { x: cfg.diameter, y: cfg.diameter, z: cfg.diameter }
+      U = eu
+      placeAtSpot(es)
+      setSolid(true)
+      makeBeaconFor(eu, es)
+      U = magentaU
+    }
+  }
+  if (!snapshot) setWaterDrained(false)
   if (l2Zone) activateLayer2()
   activateLayer3()
+  if (snapshot) {
+    for (const su of snapshot.units) {
+      const u = ALL_UNITS().find(x => x.id === su.id)
+      if (!u || u.orb === null) continue
+      u.lastValidSpot = su.lastValidSpot ? { ...su.lastValidSpot } : null
+      if (su.spot) {
+        const prev = U
+        U = u
+        placeAtSpot(su.spot)
+        U = prev
+      }
+      u.restPos = su.restPos ? { ...su.restPos } : null
+      if (u.restPos) {
+        const t = Transform.getMutableOrNull(u.orb)
+        if (t) t.position = { x: u.restPos.x, y: u.restPos.y, z: u.restPos.z }
+      }
+      u.seated = su.seated
+      if (su.seated) hideBeacon(u)
+      else showBeacon(u)
+    }
+    bowlHasOrb = snapshot.bowlHasOrb
+    protoStageLogged = -1
+    U = magentaU
+  }
   if (!systemOn) { engine.addSystem(keySystem, undefined, 'key-orb'); systemOn = true }
   console.log('[Prototype] orbs: magenta (' + ms.x.toFixed(1) + ', ' + ms.deck.toFixed(2) + ', ' + ms.z.toFixed(1) + ')'
     + (blueU.spot ? ', blue (' + blueU.spot.x.toFixed(1) + ', ' + blueU.spot.deck.toFixed(2) + ', ' + blueU.spot.z.toFixed(1) + ')' : '')

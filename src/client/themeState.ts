@@ -1,3 +1,5 @@
+import { beginThemeRipple } from './themeRipple'
+
 /**
  * themeState.ts — the d20 colour schemes (Luke, Dec 23).
  * Three schemes, cycled by jumping into a d20 above a chest pedestal (src/level/d20Switch.ts):
@@ -49,9 +51,11 @@ export function themeWater(): { r: number; g: number; b: number } | null {
 
 export function onThemeChange(fn: (t: Theme) => void): void { listeners.add(fn) }
 
-export function setTheme(next: Theme): void {
+/** instant = true writes every recolour in this frame (level reset / reseed); otherwise the change ripples out from the player (themeRipple.ts). */
+export function setTheme(next: Theme, instant = false): void {
   if (next === theme) return
   theme = next
+  beginThemeRipple(instant)
   for (const fn of listeners) {
     try { fn(theme) } catch (e) { console.error('[Theme] listener failed:', e) }
   }

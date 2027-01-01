@@ -6,26 +6,38 @@
  * (and, with config.reveal, once the grow-in scale is done): a mask written on the spawn frame can
  * bake the collider on the origin, half a metre under the deck.
  */
+import { groundTrimSrc } from './groundTrim'
 import {
   engine, Transform, GltfContainer, GltfContainerLoadingState, LoadingState, ColliderLayer,
   Tween, EasingFunction, Entity, MeshCollider, MeshRenderer, Material, GltfNodeModifiers, PBMaterial,
   TextureWrapMode, TextureFilterMode,
 } from '@dcl/sdk/ecs'
-import { Vector3, Quaternion, Color4 } from '@dcl/sdk/math'
-import { CONFIG } from '../config'
-import { Placed, TILE_SCALE, CELL, ROT_OFFSET, MAZE_ORIGIN, BASE_Y, baseSpawnTile } from './generator'
+import { Vector2, Vector3, Quaternion, Color4 } from '@dcl/sdk/math'
+import { CONFIG, BEVY_TEST_Y_OFFSET } from '../config'
+import { Placed, TILE_SCALE, CELL, ROT_OFFSET, MAZE_ORIGIN, BASE_Y, STEP, baseSpawnTile } from './generator'
 import { TILES, TILESET } from './tiles'
 import { addUnderTileColliders } from './underTileColliders'
-import { getTheme, themeBlocks, onThemeChange } from '../client/themeState'
+import { getTheme, themeBlocks, onThemeChange, Theme } from '../client/themeState'
+import { deferThemePaint } from '../client/themeRipple'
 
 let spawned: Entity[] = []
 let spawnTileEntity: Entity | null = null
 const teardownQueue: Entity[] = []
 interface SpawnStep { p: Placed; delay: number }
 let spawnQueue: SpawnStep[] = []
+let staggerTiles: Placed[] = []
+let deferredTiles: Placed[] = []
 let spawnClock = 0
 const TEARDOWN_PER_FRAME = 25
+const TILES_PER_FRAME = 10
 const STAGGER = 0.03
+
+function tileDistSq(p: Placed, fx: number, fz: number): number {
+  const x = p.x * CELL + CELL / 2 + MAZE_ORIGIN + (p.lat ? CELL / 2 : 0)
+  const z = p.z * CELL + CELL / 2 + MAZE_ORIGIN + (p.lat ? CELL / 2 : 0)
+  const dx = x - fx, dz = z - fz
+  return dx * dx + dz * dz
+}
 
 const TILE_MASK = ColliderLayer.CL_PHYSICS | ColliderLayer.CL_POINTER
 /** fallback: base model for a variant tile, used if the variant GLB is missing (it also carries the tile's collider). */
@@ -89,7 +101,7 @@ function removePlayerPad(): void {
 
 /** Tiles of the current level whose physics collider has not been written yet. */
 function pendingColliders(): number {
-  let n = spawnQueue.length
+  let n = spawnQueue.length + staggerTiles.length
   for (const t of tileLoads) if (!t.wrote) n++
   return n
 }
@@ -98,7 +110,7 @@ export function tileCount(): number {
   return spawned.length
 }
 
-export function buildLevel(tiles: Placed[]): void {
+export function buildLevel(tiles: Placed[], opts?: { minY?: number; focus?: { x: number; z: number } }): void {
   // Keep the previous level's tiles (and their colliders) until the new tiles' colliders are written.
   if (retirePending) for (const e of retiring) teardownQueue.push(e)
   retiring = spawned
@@ -109,8 +121,36 @@ export function buildLevel(tiles: Placed[]): void {
   watchClock = 0
   watchLogged = false
   spawnQueue = []
+  staggerTiles = []
+  deferredTiles = []
   spawnClock = 0
   spawnTileEntity = null
+  const minY = opts?.minY
+  if (minY !== undefined) {
+    const initial: Placed[] = []
+    for (const p of tiles) {
+      if (p.y >= minY) initial.push(p)
+      else deferredTiles.push(p)
+    }
+    const focus = opts?.focus ?? spawnPoint()
+    let maxY = -Infinity
+    for (const p of initial) if (p.y > maxY) maxY = p.y
+    const topBandY = maxY - STEP * 1.2
+    initial.sort((a, b) => tileDistSq(a, focus.x, focus.z) - tileDistSq(b, focus.x, focus.z))
+    for (const p of initial) {
+      // Spawn Layer 1 tiles immediately so the spawn island is solid on Frame 1; stagger Layer 2 nearest-first.
+      if (p.y >= topBandY) {
+        const e = spawnTile(p, true)
+        if (spawnTileEntity === null) spawnTileEntity = e
+      } else {
+        staggerTiles.push(p)
+      }
+    }
+    if (spawnTileEntity === null && staggerTiles.length) {
+      spawnTileEntity = spawnTile(staggerTiles.shift()!, true)
+    }
+    return
+  }
   const spawnTile_ = baseSpawnTile(1, tiles) ?? tiles[0]
   for (const p of tiles) {
     // The spawn tile is always placed at full size so the avatar can land on it straight away.
@@ -123,8 +163,47 @@ export function buildLevel(tiles: Placed[]): void {
   }
 }
 
+/** Load the floor around a portal bowl at level start, regardless of the water stage. */
+export function preloadPortalLevelTiles(x: number, y: number, z: number): number {
+  if (!deferredTiles.length) return 0
+  const keep: Placed[] = []
+  let n = 0
+  for (const p of deferredTiles) {
+    const tx = p.x * CELL + CELL / 2 + MAZE_ORIGIN + (p.lat ? CELL / 2 : 0)
+    const tz = p.z * CELL + CELL / 2 + MAZE_ORIGIN + (p.lat ? CELL / 2 : 0)
+    if (Math.abs(tx - x) <= 80 && Math.abs(tz - z) <= 80 && p.y >= y - 45 && p.y <= y + 45) {
+      staggerTiles.push(p)
+      n++
+    } else keep.push(p)
+  }
+  deferredTiles = keep
+  return n
+}
+
+/** Stream deferred level tiles down to minY, nearest-first to (fx, fz), spread across frames. */
+export function revealLevelTilesDownTo(minY: number, fx: number, fz: number): number {
+  if (!deferredTiles.length) return 0
+  const ready: Placed[] = []
+  const keep: Placed[] = []
+  for (const p of deferredTiles) {
+    if (p.y >= minY) ready.push(p)
+    else keep.push(p)
+  }
+  if (!ready.length) return 0
+  deferredTiles = keep
+  ready.sort((a, b) => tileDistSq(a, fx, fz) - tileDistSq(b, fx, fz))
+  for (const p of ready) staggerTiles.push(p)
+  return ready.length
+}
+
+let externalSpawnFloorReady: (() => boolean) | null = null
+export function setExternalSpawnFloorReady(fn: (() => boolean) | null): void {
+  externalSpawnFloorReady = fn
+}
+
 /** True once the spawn tile's GLB has loaded with its physics collider written. */
 export function isSpawnFloorReady(): boolean {
+  if (externalSpawnFloorReady) return externalSpawnFloorReady()
   const e = spawnTileEntity
   if (e === null) return false
   const g = GltfContainer.getOrNull(e)
@@ -138,14 +217,76 @@ export function isSpawnFloorReady(): boolean {
 const PRESETS: Record<string, [number, number, number]> = { terracotta: [0.86, 0.45, 0.3], pink: [1.0, 0.66, 0.62], grey: [0.82, 0.82, 0.84], orange: [1.0, 0.8, 0.6] }
 type TileColor = typeof CONFIG.tileColor
 const rgb = (c: TileColor): [number, number, number] => typeof c === 'string' ? (PRESETS[c] ?? PRESETS.pink) : c
+const HEIGHT_GRADIENT_TEX: Record<Theme, string> = {
+  default: 'assets/textures/height-gradient-default.png',
+  neon: 'assets/textures/height-gradient-neon.png',
+  sunset: 'assets/textures/height-gradient-sunset.png',
+}
+const HEIGHT_GRADIENT_STOPS: Record<Theme, readonly [number, number, number, number][]> = {
+  default: [
+    [0.00,  68 / 255,  24 / 255,  72 / 255],
+    [0.20, 118 / 255,  36 / 255,  74 / 255],
+    [0.45, 173 / 255,  62 / 255,  72 / 255],
+    [0.75, 214 / 255, 107 / 255,  71 / 255],
+    [1.00, 232 / 255, 134 / 255,  86 / 255],
+  ],
+  neon: [
+    [0.00,  58 / 255,  22 / 255, 143 / 255],
+    [0.50, 184 / 255,  37 / 255, 217 / 255],
+    [1.00, 255 / 255,  45 / 255, 143 / 255],
+  ],
+  sunset: [
+    [0.00, 184 / 255,  41 / 255,  94 / 255],
+    [0.52, 255 / 255, 122 / 255,  47 / 255],
+    [1.00, 255 / 255, 224 / 255,   0 / 255],
+  ],
+}
+/** Evaluates the active theme's height gradient at worldY (used for plain pier extension boxes). */
+export function heightGradientColor(worldY: number, useDefaultTheme = false): Color4 {
+  const theme: Theme = useDefaultTheme ? 'default' : getTheme()
+  const stops = HEIGHT_GRADIENT_STOPS[theme]
+  const span = Math.max(1, CONFIG.heightGradient.maxY - CONFIG.heightGradient.minY)
+  const t = Math.max(0, Math.min(1, (worldY - CONFIG.heightGradient.minY) / span))
+  for (let i = 0; i < stops.length - 1; i++) {
+    const a = stops[i], b = stops[i + 1]
+    if (t >= a[0] && t <= b[0]) {
+      const f = (t - a[0]) / Math.max(1e-9, b[0] - a[0])
+      return Color4.create(a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f, a[3] + (b[3] - a[3]) * f, 1)
+    }
+  }
+  const last = stops[stops.length - 1]
+  return Color4.create(last[1], last[2], last[3], 1)
+}
 const matCache = new Map<string, PBMaterial>()
-/** Per-tile baked masonry (CONFIG.masonry) x tint for a tier (CONFIG.tierColors[tier] ?? CONFIG.tileColor). */
-export function tileMaterial(tier: number, model: string): PBMaterial {
+/** Per-tile baked masonry (CONFIG.masonry) x tint for a tier (CONFIG.tierColors[tier] ?? CONFIG.tileColor),
+ *  or vertical world-Y gradient strip (cached per theme + quantized 0.5 m floor height) when CONFIG.heightGradient.enabled. */
+export function tileMaterial(tier: number, model: string, useDefaultTheme = false, worldY?: number, actTheme?: Theme): PBMaterial {
+  const theme: Theme = actTheme ?? (useDefaultTheme ? 'default' : getTheme())
+  if (CONFIG.heightGradient.enabled && CONFIG.tileSet === 'tiles32' && worldY !== undefined) {
+    const qy = Math.round(worldY * 2) / 2
+    const key = 'hg|' + theme + '|' + qy
+    let m = matCache.get(key)
+    if (!m) {
+      const span = Math.max(1, CONFIG.heightGradient.maxY - CONFIG.heightGradient.minY)
+      const tilingY = CONFIG.heightGradient.uvSpan / span
+      const offsetY = (qy - CONFIG.heightGradient.minY) / span
+      const tex = Material.Texture.Common({
+        src: HEIGHT_GRADIENT_TEX[theme],
+        wrapMode: TextureWrapMode.TWM_CLAMP,
+        filterMode: TextureFilterMode.TFM_BILINEAR,
+        offset: Vector2.create(0, offsetY),
+        tiling: Vector2.create(1, tilingY),
+      })
+      m = { material: { $case: 'pbr', pbr: { texture: tex, albedoColor: Color4.White(), roughness: 0.85, metallic: 0, specularIntensity: 0.3 } } }
+      matCache.set(key, m)
+    }
+    return m
+  }
   const tile = model.split('/').pop()!.replace(/\.glb$/, '')
-  const key = tier + '|' + tile + ('|' + getTheme())
+  const key = tier + '|' + tile + ('|' + theme)
   let m = matCache.get(key)
   if (!m) {
-    const [r, g, b] = themeBlocks() ?? rgb((CONFIG.tierColors[tier] as TileColor | undefined) ?? CONFIG.tileColor)
+    const [r, g, b] = (useDefaultTheme ? null : themeBlocks()) ?? rgb((CONFIG.tierColors[tier] as TileColor | undefined) ?? CONFIG.tileColor)
     // Each tile GLB has its own non-overlapping UV atlas, so the texture is CLAMPed (not repeated); trilinear = mipmapped.
     const tex = (CONFIG.masonry === 'painted' || CONFIG.masonry === 'accent' || CONFIG.masonry === 'hybrid') && CONFIG.tileSet === 'tiles32'
       ? (CONFIG.masonry === 'hybrid'
@@ -189,7 +330,7 @@ function spawnTile(p: Placed, full: boolean): Entity {
   })
   const variant = !p.kind && !p.model && p.type !== 'end' ? (CONFIG.tileVariants[p.type] ?? catalogued(p)) : undefined
   const baseSrc = modeledSrc(p.model ?? TILES[p.type].model, p.y)
-  const src = variant ? `assets/models/tiles32_variants/tile32-${p.type}-${variant}.glb` : baseSrc
+  const src = groundTrimSrc(variant ? `assets/models/tiles32_variants/tile32-${p.type}-${variant}.glb` : baseSrc, p.y)
   GltfContainer.create(e, { src, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
   tileLoads.push({ ent: e, src, wait: 0, tries: 0, wrote: false, full: fullScale, fallback: variant ? baseSrc : undefined, tier: p.tier ?? 0 })
   tileTiers.set(e, p.tier ?? 0)
@@ -207,18 +348,20 @@ function spawnTile(p: Placed, full: boolean): Entity {
   // The GLB pier stops 100 m under the deck. High tiers would leave it hanging, so carry it on to the ground
   // with a plain 10×10 box (no collider: nothing can walk there).
   const pierBottom = p.y - TILESET.pierDepth * TILE_SCALE * TILES[p.type].modelScale
-  const mat = tileMaterial(p.tier ?? 0, src)
+  const mat = tileMaterial(p.tier ?? 0, src, false, p.y)
   if (CONFIG.tileSet === 'tiles32') GltfNodeModifiers.create(e, { modifiers: [{ path: CONFIG.tileNodePath, material: mat }] })
-  if (pierBottom > 0.05) {
+  const groundY = BEVY_TEST_Y_OFFSET // pier extension boxes end at the world ground (y = 0, shifted by the Bevy test offset)
+  if (pierBottom > groundY + 0.05) {
     const x = p.x * CELL + CELL / 2 + MAZE_ORIGIN + (p.lat ? CELL / 2 : 0), z = p.z * CELL + CELL / 2 + MAZE_ORIGIN + (p.lat ? CELL / 2 : 0)
     const ext = engine.addEntity()
     // same footprint, centre and material as the GLB pier, so the join does not show
-    Transform.create(ext, { position: Vector3.create(x, pierBottom / 2, z), scale: Vector3.create(10 * TILE_SCALE, pierBottom + 0.02, 10 * TILE_SCALE) })
+    Transform.create(ext, { position: Vector3.create(x, (pierBottom + groundY) / 2, z), scale: Vector3.create(10 * TILE_SCALE, pierBottom - groundY + 0.02, 10 * TILE_SCALE) })
     MeshRenderer.setBox(ext)
     // plain tint only: a default box UV would stretch the texture over the whole column
-    Material.setPbrMaterial(ext, { albedoColor: (mat.material as any).pbr.albedoColor, roughness: 1, metallic: 0, specularIntensity: 0 })
+    const pierAlbedo = CONFIG.heightGradient.enabled ? heightGradientColor((pierBottom + groundY) / 2) : (mat.material as any).pbr.albedoColor
+    Material.setPbrMaterial(ext, { albedoColor: pierAlbedo, roughness: 1, metallic: 0, specularIntensity: 0 })
     spawned.push(ext)
-    pierBoxes.push({ e: ext, tier: p.tier ?? 0, src })
+    pierBoxes.push({ e: ext, tier: p.tier ?? 0, src, y: (pierBottom + groundY) / 2 })
   }
   return e
 }
@@ -302,19 +445,20 @@ function pumpColliders(dt: number): void {
 // Level blocks are recoloured in place: the body material override (GltfNodeModifiers) is rewritten with the theme tint,
 // so nothing reloads. Tiles still loading get the theme once their GLB reports FINISHED (theme pump), because a
 // material written before the mesh is in may not stick.
-const pierBoxes: { e: Entity; tier: number; src: string }[] = []
+const pierBoxes: { e: Entity; tier: number; src: string; y: number }[] = []
 const tileTiers = new Map<Entity, number>()
 let themePumpOn = false
 function paintTile(item: TileLoad): void {
   if (CONFIG.tileSet !== 'tiles32' || !GltfContainer.getOrNull(item.ent)) return
-  GltfNodeModifiers.createOrReplace(item.ent, { modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(item.tier ?? 0, item.src) }] })
+  const y = Transform.getOrNull(item.ent)?.position.y
+  GltfNodeModifiers.createOrReplace(item.ent, { modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(item.tier ?? 0, item.src, false, y) }] })
 }
 function themePump(): void {
   let waiting = false
   for (const item of tileLoads) {
     if (item.themePainted || !GltfContainer.getOrNull(item.ent)) continue
     if (GltfContainerLoadingState.getOrNull(item.ent)?.currentState === LoadingState.FINISHED) {
-      paintTile(item)
+      deferThemePaint(item.ent, () => paintTile(item))
       item.themePainted = true
     } else waiting = true
   }
@@ -324,7 +468,10 @@ onThemeChange(() => {
   let waiting = false
   for (const item of tileLoads) {
     if (!GltfContainer.getOrNull(item.ent)) continue
-    if (GltfContainerLoadingState.getOrNull(item.ent)?.currentState === LoadingState.FINISHED) { paintTile(item); item.themePainted = true }
+    // Write now, even if the client has not reported FINISHED. Keep the post-load repaint as well,
+    // because a material override written before the mesh is loaded may not stick.
+    deferThemePaint(item.ent, () => paintTile(item))
+    if (GltfContainerLoadingState.getOrNull(item.ent)?.currentState === LoadingState.FINISHED) item.themePainted = true
     else { item.themePainted = false; waiting = true }
   }
   const live = new Set<Entity>(spawned)
@@ -333,13 +480,21 @@ onThemeChange(() => {
   for (let i = pierBoxes.length - 1; i >= 0; i--) {
     const b = pierBoxes[i]
     if (!Transform.getOrNull(b.e)) { pierBoxes.splice(i, 1); continue }
-    const mat = tileMaterial(b.tier, b.src)
-    Material.setPbrMaterial(b.e, { albedoColor: (mat.material as any).pbr.albedoColor, roughness: 1, metallic: 0, specularIntensity: 0 })
+    const mat = tileMaterial(b.tier, b.src, false, b.y)
+    const pierAlbedo = CONFIG.heightGradient.enabled ? heightGradientColor(b.y) : (mat.material as any).pbr.albedoColor
+    deferThemePaint(b.e, () => { if (Transform.getOrNull(b.e)) Material.setPbrMaterial(b.e, { albedoColor: pierAlbedo, roughness: 1, metallic: 0, specularIntensity: 0 }) })
   }
+  const loading = new Set<Entity>(tileLoads.map(t => t.ent))
   for (const e of live) {
-    if (!GltfContainer.getOrNull(e) || tileLoads.some(t => t.ent === e)) continue
+    if (!GltfContainer.getOrNull(e) || loading.has(e)) continue
     const src = GltfContainer.get(e).src
-    GltfNodeModifiers.createOrReplace(e, { modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(tileTiers.get(e) ?? 0, src) }] })
+    const y = Transform.getOrNull(e)?.position.y
+    deferThemePaint(e, () => {
+      if (!GltfContainer.getOrNull(e)) return
+      // Read the theme / height when the write runs: a ripple may apply it a few frames later.
+      const yy = Transform.getOrNull(e)?.position.y ?? y
+      GltfNodeModifiers.createOrReplace(e, { modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(tileTiers.get(e) ?? 0, GltfContainer.get(e).src, false, yy) }] })
+    })
   }
   if (waiting && !themePumpOn) { themePumpOn = true; engine.addSystem(themePump, 1, 'tile-theme') }
 })
@@ -347,6 +502,10 @@ onThemeChange(() => {
 
 // Reveal cascade + chunked teardown.
 engine.addSystem((dt: number) => {
+  if (staggerTiles.length) {
+    const n = Math.min(TILES_PER_FRAME, staggerTiles.length)
+    for (let i = 0; i < n; i++) spawnTile(staggerTiles.shift()!, true)
+  }
   if (spawnQueue.length) {
     spawnClock += dt
     while (spawnQueue.length && spawnQueue[0].delay <= spawnClock) spawnTile(spawnQueue.shift()!.p, false)

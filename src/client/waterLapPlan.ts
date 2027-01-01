@@ -681,7 +681,7 @@ export function setLapWalls(walls: LapWall[]): void {
 }
 
 const WALL_TOP_NATIVE = -4.25
-const WALL_FULL_BOTTOM_NATIVE = -101.25
+const WALL_FULL_BOTTOM_NATIVE = -160.25
 
 /**
  * Plan cross-section of arch-infill.glb (gltf native, before the DCL X flip).

@@ -1,27 +1,32 @@
 /**
  * winGate.ts — bottom-level white-bowl pink-zone finish tile, white vertical beacon, & "You Win!" trigger.
  *
- * Places a pink-zone tile with a slightly emissive white bowl (assets/models/pinkzone/pinkzone-tile-white.glb)
+ * Places a flat pink-zone floor tile (pinkzone-tile-flat.glb) where the white finish bowl used to be;
  * in a bottom-layer void (below Stage 2 water, revealed on Stage 3 drain), flush with the surrounding walkways.
- * Once drained, a pulsing white Y-billboard beacon rises from the bowl (matching keyOrb.ts), and walking into
- * the white bowl opens the "You Win!" modal.
+ * Once drained, a pulsing white Y-billboard beacon rises from the bowl (matching keyOrb.ts), and jumping into
+ * the bottom d20 opens the "You Win!" modal.
  */
 import {
   engine, Entity, Transform, MeshRenderer, Material, MaterialTransparencyMode,
   Billboard, BillboardMode, GltfContainer, GltfContainerLoadingState, GltfNodeModifiers,
-  LoadingState, ColliderLayer,
+  LoadingState, ColliderLayer, MeshCollider,
 } from '@dcl/sdk/ecs'
 import { Vector3, Quaternion, Color3, Color4 } from '@dcl/sdk/math'
 import { CONFIG } from '../config'
 import { Placed, STEP, TILE_SCALE } from './generator'
+import { groundTrimSrc } from './groundTrim'
 import { tileMaterial } from './render'
 import { onThemeChange } from '../client/themeState'
+import { deferThemePaint } from '../client/themeRipple'
 import { drainStageWaters } from './waterLevel'
+import { isJumpingIntoD20, remainsInD20Jump, PORTAL_PEDESTAL_TOP } from './bowlPortalState'
 import { findVoidCandidates, Void } from './voids'
 import { getWaterY, getWaterDrainStage } from '../client/water'
-import { restartCurrentSeed, onWinGateEntered } from './daily'
+import { isDebugDrainRun, isDebugDrainActive } from '../shared/debugDrain' // TEMP debug drain
+import { restartCurrentSeed, onWinGateEntered, startRunTimerForAct } from './daily'
 
-export const WIN_BOWL_MODEL = 'assets/models/pinkzone/pinkzone-tile-white.glb'
+/** Flat floor tile that replaces the former white finish bowl tile (solid shaft floor under the bottom d20). */
+export const WIN_BOWL_MODEL = 'assets/models/pinkzone/pinkzone-tile-flat.glb'
 export const WIN_GATE_MODEL = WIN_BOWL_MODEL
 
 const TILE_MASK = ColliderLayer.CL_PHYSICS | ColliderLayer.CL_POINTER
@@ -37,6 +42,7 @@ export interface ActiveWinBowl {
 export type ActiveWinGate = ActiveWinBowl
 
 let tileEntity: Entity | null = null
+let tileBackup: Entity | null = null
 let tileColliderDone = false
 let tileSeals = 0
 let beaconRoot: Entity | null = null
@@ -50,7 +56,71 @@ let activeGate: ActiveWinBowl | null = null
 let requiredDrainStage = 3
 let winModalOpen = false
 let suppressedUntilExit = false
+let winDismissed = false
 let systemAdded = false
+
+// Session-wide progress. Switching acts clears only the per-act gate above, never this set.
+export type WinAct = 'A' | 'B' | 'C'
+let winSession: { active: WinAct; completed: Record<WinAct, boolean>; finalWin: boolean } | null = null
+
+export function resetWinSession(): void {
+  winSession = null
+}
+
+/** A new three-act session, reset or rejoin starts with no completed acts. */
+export function beginWinSession(active: WinAct = 'A'): void {
+  winSession = { active, completed: { A: false, B: false, C: false }, finalWin: false }
+}
+
+export function setWinSessionAct(active: WinAct): void {
+  if (winSession) winSession.active = active
+}
+
+export function getWinSessionProgress(): { active: WinAct; completed: WinAct[]; finalWin: boolean } | null {
+  if (!winSession) return null
+  return {
+    active: winSession.active,
+    completed: (['A', 'B', 'C'] as WinAct[]).filter(a => winSession!.completed[a]),
+    finalWin: winSession.finalWin,
+  }
+}
+
+function canShowFinalWin(): boolean {
+  // Standalone live fallback has no three-act portals and keeps its single-level finish.
+  if (!winSession) return true
+  return winSession.active === 'C' && winSession.finalWin &&
+    winSession.completed.A && winSession.completed.B && winSession.completed.C
+}
+
+/** Forward travel through an unlocked finish also records the outgoing act. Debug runs never count. */
+export function recordWinActForForwardTravel(): void {
+  if (!winSession || !isWinBowlActive() || isDebugDrainRun()) return
+  const s = winSession
+  if (s.completed[s.active]) return
+  s.completed[s.active] = true
+  startRunTimerForAct()
+}
+
+/**
+ * Handle a jump into an unlocked finish. Returning true means an intermediate finish was recorded
+ * silently and its portal can carry the player onward in the same frame.
+ */
+function enterActFinish(): boolean {
+  if (!winSession) return false
+  const s = winSession
+  s.completed[s.active] = true
+  if (s.active === 'C' && s.completed.A && s.completed.B && s.completed.C) {
+    s.finalWin = true
+    return false
+  }
+  winModalOpen = false
+  // Use the same unblocked portal state as a dismissed finish, without opening or recording a win.
+  winDismissed = true
+  startRunTimerForAct()
+  console.log('[WinBowl] act ' + s.active + ' completed; session progress ' +
+    (['A', 'B', 'C'] as WinAct[]).filter(a => s.completed[a]).join(','))
+  return true
+}
 
 /** Deterministic hash in [0, n) for a seed. */
 function seededIndex(seed: number, n: number): number {
@@ -130,33 +200,104 @@ export function pickWinBowlVoid(
   return { voidPick: null, bottomCount: 0, stage2WaterY, usedFallback: false, sidesUsed: CONFIG.voids.minSides, tier: 0 }
 }
 
+/** Same condition that activates the white finish bowl and its win trigger. */
+export function isWinBowlActive(): boolean {
+  return activeGate !== null && !isDebugDrainRun() && getWaterDrainStage() >= requiredDrainStage && getWaterY() <= activeGate.deckTopY + 1.5
+}
+
+/**
+ * Bottom d20 portal unlock: the finish is fully drained (same water condition as the win beacon), or the
+ * TEMP debug drain is holding the level drained.
+ */
+export function isBottomFinishUnlocked(): boolean {
+  if (activeGate === null) return false
+  if (isDebugDrainActive() && getWaterDrainStage() >= requiredDrainStage) return true
+  return getWaterDrainStage() >= requiredDrainStage && getWaterY() <= activeGate.deckTopY + 1.5
+}
+
+export function getWinGateRequiredStage(): number {
+  return requiredDrainStage
+}
+
+export interface WinGateSnapshot {
+  winModalOpen: boolean
+  suppressedUntilExit: boolean
+  winDismissed: boolean
+}
+
+export function getWinGateSnapshot(): WinGateSnapshot {
+  return { winModalOpen, suppressedUntilExit, winDismissed }
+}
+
+export function restoreWinGateSnapshot(s: WinGateSnapshot): void {
+  winModalOpen = s.winModalOpen
+  suppressedUntilExit = s.suppressedUntilExit
+  winDismissed = s.winDismissed
+  if (winSession) {
+    if (winModalOpen && !canShowFinalWin()) {
+      // Never restore a premature win from an older per-act snapshot.
+      winModalOpen = false
+      winDismissed = winSession.completed[winSession.active]
+    }
+    // A player who visited C before finishing A and B can return to C and claim the final win.
+    if (winSession.active === 'C' && !winSession.finalWin &&
+        winSession.completed.A && winSession.completed.B && winSession.completed.C) {
+      winDismissed = false
+      suppressedUntilExit = true
+    }
+  }
+}
+
+/** Block the bottom portal only on the first un-dismissed real finish so the win modal still opens as before. */
+export function shouldBlockBottomPortalForWin(): boolean {
+  // The portal system may run before the win-gate system. Record an intermediate finish here too,
+  // so the first jump carries the player to the next act.
+  if (winSession && activeGate && isWinBowlActive() && !isDebugDrainRun() &&
+      !suppressedUntilExit && !winModalOpen && !winDismissed) {
+    const t = Transform.getOrNull(engine.PlayerEntity)
+    if (t && insideBowlVolume(t.position.x, t.position.y, t.position.z, activeGate, 0)) {
+      const s = winSession
+      const final = s.active === 'C' && s.completed.A && s.completed.B
+      if (!final) enterActFinish()
+    }
+  }
+  return isWinBowlActive() && !winDismissed
+}
+
 export function isWinModalOpen(): boolean {
-  return winModalOpen
+  return winModalOpen && canShowFinalWin()
 }
 
 export function dismissWinModal(): void {
   winModalOpen = false
   suppressedUntilExit = true
+  winDismissed = true
 }
 
 export function confirmWinReset(): void {
   winModalOpen = false
   suppressedUntilExit = false
+  winDismissed = false
   restartCurrentSeed()
 }
 
-// d20 theme swap: the finish bowl's body follows the level-block theme (its white bowl node is untouched).
+// The finish tile's square plate follows the height gradient; its white bowl node is untouched.
 onThemeChange(() => {
   if (tileEntity === null || !GltfContainer.getOrNull(tileEntity)) return
-  if (GltfContainerLoadingState.getOrNull(tileEntity)?.currentState !== LoadingState.FINISHED) return   // pumpWinTileCollider repaints it
-  GltfNodeModifiers.createOrReplace(tileEntity, {
-    modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, CONFIG.pinkzone.magentaTileSrc) }],
+  // Paint now even while loading; pumpWinTileCollider repaints it with the current theme once loaded.
+  const te0 = tileEntity
+  deferThemePaint(te0, () => {
+    if (!GltfContainer.getOrNull(te0)) return
+    GltfNodeModifiers.createOrReplace(te0, {
+      modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, CONFIG.pinkzone.magentaTileSrc, false, Transform.getOrNull(te0)?.position.y) }],
+    })
   })
 })
 
 export function clearWinGate(): void {
   requiredDrainStage = 3
   if (tileEntity !== null) { engine.removeEntity(tileEntity); tileEntity = null }
+  if (tileBackup !== null) { engine.removeEntity(tileBackup); tileBackup = null }
   if (beaconInner !== null) { engine.removeEntity(beaconInner); beaconInner = null }
   if (beaconOuter !== null) { engine.removeEntity(beaconOuter); beaconOuter = null }
   if (beaconRoot !== null) { engine.removeEntity(beaconRoot); beaconRoot = null }
@@ -167,6 +308,7 @@ export function clearWinGate(): void {
   activeGate = null
   winModalOpen = false
   suppressedUntilExit = false
+  winDismissed = false
 }
 
 function whiteBeaconMat(inner: boolean, fade: number, pulse = 1) {
@@ -187,11 +329,10 @@ function whiteBeaconMat(inner: boolean, fade: number, pulse = 1) {
 }
 
 function makeWhiteBeaconPlane(inner: boolean, parent: Entity): Entity {
-  const b = CONFIG.key.beacon
   const ent = engine.addEntity()
   Transform.create(ent, {
     parent,
-    position: { x: 0, y: b.baseY + beaconH / 2, z: 0 },
+    position: { x: 0, y: PORTAL_PEDESTAL_TOP + beaconH / 2, z: 0 },
     scale: Vector3.Zero(),
   })
   MeshRenderer.setPlane(ent)
@@ -209,48 +350,33 @@ function beaconFade(t: number): number {
 }
 
 function insideBowlVolume(px: number, py: number, pz: number, g: ActiveWinBowl, padM: number): boolean {
-  // White bowl interior in pinkzone-tile-white.glb has radius 6.0 native (12 m at TILE_SCALE=2), dipping 1.5 m below deckTopY.
-  const radius = 5.5 * TILE_SCALE + padM
-  const dx = px - g.cx
-  const dz = pz - g.cz
-  const minY = g.deckTopY - 3.0 - padM
-  const maxY = g.deckTopY + 4.0 + padM
-  return (dx * dx + dz * dz) <= radius * radius && py >= minY && py <= maxY
+  // Same jump-into-d20 volume as the bottom d20 portal trigger.
+  const p = { x: px, y: py, z: pz }
+  const b = { x: g.cx, y: g.deckTopY, z: g.cz }
+  return padM > 0 ? remainsInD20Jump(p, b) : isJumpingIntoD20(p, b)
 }
 
-function pumpWinTileCollider(): void {
-  if (tileEntity === null || tileColliderDone) return
-  const g = GltfContainer.getOrNull(tileEntity)
-  if (!g) return
-  const st = GltfContainerLoadingState.getOrNull(tileEntity)?.currentState
-  if (st !== LoadingState.FINISHED) return
-
-  const m = GltfContainer.getMutable(tileEntity)
-  m.visibleMeshesCollisionMask = 0
-  m.invisibleMeshesCollisionMask = CONFIG.voids.pinkTileCollider ? TILE_MASK : 0
-  // Re-apply terracotta masonry override on 'body' once loaded so it never renders raw grey; 'bowl' keeps baked Bowl_white.
-  GltfNodeModifiers.createOrReplace(tileEntity, {
-    modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, CONFIG.pinkzone.magentaTileSrc) }],
-  })
-  if (tileSeals > 0) {
-    tileSeals--
-  } else {
-    tileColliderDone = true
+function isFinishBeaconVisible(): boolean {
+  if (!activeGate || !CONFIG.key.beacon.enabled || beaconRoot === null) return false
+  const root = Transform.getOrNull(beaconRoot)
+  if (!root) return false
+  if (root.parent !== undefined && root.parent !== engine.RootEntity) {
+    const parent = Transform.getOrNull(root.parent)
+    if (!parent || parent.position.y < -1000) return false
   }
+  return isBottomFinishUnlocked()
 }
 
-function winGateTriggerSystem(dt: number): void {
-  pumpWinTileCollider()
+function updateFinishBeacon(dt: number, immediate = false): void {
   if (!activeGate) return
-
-  // Win only after the final drain (stage 3 = all three orbs seated, per-orb volume) and once that water is below the bowl.
-  const drained = getWaterDrainStage() >= requiredDrainStage && getWaterY() <= activeGate.deckTopY + 1.5
-
-  // White vertical beacon: hidden while underwater, fades in and pulses gently once Stage 3 drains.
-  if (CONFIG.key.beacon.enabled && beaconInner !== null && beaconOuter !== null) {
+  // White vertical beacon: hidden while locked; fades in and pulses once the bottom d20 unlocks. Stays after winning.
+  if (beaconInner !== null && beaconOuter !== null) {
     const b = CONFIG.key.beacon
-    if (drained) {
-      if (!beaconShown) {
+    if (isFinishBeaconVisible()) {
+      if (immediate) {
+        beaconShown = true
+        beaconClock = Math.max(beaconClock, b.fadeIn)
+      } else if (!beaconShown) {
         beaconShown = true
         beaconClock = 0
       } else {
@@ -269,6 +395,57 @@ function winGateTriggerSystem(dt: number): void {
       Transform.getMutable(beaconOuter).scale = Vector3.Zero()
     }
   }
+}
+
+/** A/B swap: show or hide the incoming state's bottom beacon immediately, matching its restored water. */
+export function syncFinishBeaconForSwap(): void {
+  updateFinishBeacon(0, true)
+}
+
+/** Immediate solid floor for the central 44 m opening, available before the GLB finishes loading. */
+function addWinFloorBackup(cx: number, topY: number, cz: number, s: number, parent?: Entity): void {
+  if (!CONFIG.voids.pinkTileCollider) return
+  const e = engine.addEntity()
+  const position = Vector3.create(cx, topY - 0.5, cz)
+  const rotation = Quaternion.fromEulerDegrees(0, CONFIG.voids.pinkTileRotation * 90, 0)
+  const width = 22 * s + 0.04 // overlap the surrounding hut floor slightly to close the seam
+  const scale = Vector3.create(width, 1, width)
+  Transform.create(e, parent === undefined ? { position, rotation, scale } : { parent, position, rotation, scale })
+  MeshCollider.setBox(e, TILE_MASK)
+  tileBackup = e
+}
+
+function pumpWinTileCollider(): void {
+  if (tileEntity === null || tileColliderDone) return
+  const g = GltfContainer.getOrNull(tileEntity)
+  if (!g) return
+  const st = GltfContainerLoadingState.getOrNull(tileEntity)?.currentState
+  if (st !== LoadingState.FINISHED) return
+
+  const m = GltfContainer.getMutable(tileEntity)
+  m.visibleMeshesCollisionMask = 0
+  m.invisibleMeshesCollisionMask = CONFIG.voids.pinkTileCollider ? TILE_MASK : 0
+  // Re-apply terracotta masonry override on 'body' once loaded so it never renders raw grey; 'bowl' keeps baked Bowl_white.
+  const te1 = tileEntity
+  deferThemePaint(te1, () => {
+    if (!GltfContainer.getOrNull(te1)) return
+    GltfNodeModifiers.createOrReplace(te1, {
+      modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, CONFIG.pinkzone.magentaTileSrc, false, Transform.getOrNull(te1)?.position.y) }],
+    })
+  })
+  if (tileSeals > 0) {
+    tileSeals--
+  } else {
+    tileColliderDone = true
+  }
+}
+
+function winGateTriggerSystem(dt: number): void {
+  pumpWinTileCollider()
+  if (!activeGate) return
+  // Win only after the final drain (stage 3 = all three orbs seated, per-orb volume) and once that water is below the bowl.
+  const drained = !isDebugDrainRun() && getWaterDrainStage() >= requiredDrainStage && getWaterY() <= activeGate.deckTopY + 1.5
+  updateFinishBeacon(dt)
 
   const t = Transform.getOrNull(engine.PlayerEntity)
   if (!t) return
@@ -281,9 +458,11 @@ function winGateTriggerSystem(dt: number): void {
     return
   }
 
-  if (winModalOpen || !drained) return
+  if (isDebugDrainRun()) return // TEMP debug drain: the white bowl stays locked for the rest of a debug run.
+  if (winModalOpen || winDismissed || !drained) return
 
   if (insideBowlVolume(x, y, z, activeGate, 0)) {
+    if (enterActFinish()) return
     winModalOpen = true
     onWinGateEntered()
     console.log(`[WinBowl] player entered white finish bowl at (${x.toFixed(1)}, ${y.toFixed(2)}, ${z.toFixed(1)})`)
@@ -291,27 +470,34 @@ function winGateTriggerSystem(dt: number): void {
 }
 
 /** Hand-placed prototype (prototypeLayout.ts): the real white finish bowl + beacon at a fixed spot. */
-export function placePrototypeWinBowl(cx: number, cz: number, topY: number, deckLevel: number, requiredStage = 3): ActiveWinBowl {
+export function placePrototypeWinBowl(cx: number, cz: number, topY: number, deckLevel: number, requiredStage = 3, parent?: Entity): ActiveWinBowl {
   clearWinGate()
   requiredDrainStage = requiredStage
   const s = TILE_SCALE * CONFIG.voids.pinkTileScale
   activeGate = { cx, cz, deckTopY: topY, deckLevel }
   const te = engine.addEntity()
-  Transform.create(te, {
-    position: Vector3.create(cx, topY - 0.25 * TILE_SCALE, cz),
-    rotation: Quaternion.fromEulerDegrees(0, CONFIG.voids.pinkTileRotation * 90, 0),
-    scale: Vector3.create(s, s, s),
+  const floorY = topY - 0.25 * TILE_SCALE
+  const floorPosition = Vector3.create(cx, floorY, cz)
+  const floorRotation = Quaternion.fromEulerDegrees(0, CONFIG.voids.pinkTileRotation * 90, 0)
+  const floorScale = Vector3.create(s, s, s)
+  Transform.create(te, parent === undefined
+    ? { position: floorPosition, rotation: floorRotation, scale: floorScale }
+    : { parent, position: floorPosition, rotation: floorRotation, scale: floorScale })
+  GltfContainer.create(te, {
+    src: groundTrimSrc(WIN_BOWL_MODEL, floorY),
+    visibleMeshesCollisionMask: 0,
+    invisibleMeshesCollisionMask: CONFIG.voids.pinkTileCollider ? TILE_MASK : 0,
   })
-  GltfContainer.create(te, { src: WIN_BOWL_MODEL, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
+  addWinFloorBackup(cx, topY, cz, s, parent)
   GltfNodeModifiers.create(te, {
-    modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, CONFIG.pinkzone.magentaTileSrc) }],
+    modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, CONFIG.pinkzone.magentaTileSrc, false, Transform.getOrNull(te)?.position.y) }],
   })
   tileEntity = te
   tileColliderDone = false
   tileSeals = 1
-  beaconH = Math.max(10, CONFIG.key.beacon.topY - topY)
+  beaconH = Math.max(10, CONFIG.key.beacon.topY - topY - PORTAL_PEDESTAL_TOP)
   const root = engine.addEntity()
-  Transform.create(root, { position: Vector3.create(cx, topY, cz) })
+  Transform.create(root, parent === undefined ? { position: Vector3.create(cx, topY, cz) } : { parent, position: Vector3.create(cx, topY, cz) })
   beaconRoot = root
   beaconInner = makeWhiteBeaconPlane(true, root)
   beaconOuter = makeWhiteBeaconPlane(false, root)
@@ -348,16 +534,21 @@ export function placeWinBowl(
     rotation: Quaternion.fromEulerDegrees(0, CONFIG.voids.pinkTileRotation * 90, 0),
     scale: Vector3.create(s, s, s),
   })
-  GltfContainer.create(te, { src: WIN_BOWL_MODEL, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
+  GltfContainer.create(te, {
+    src: groundTrimSrc(WIN_BOWL_MODEL, v.walkTopY - 0.25 * TILE_SCALE),
+    visibleMeshesCollisionMask: 0,
+    invisibleMeshesCollisionMask: CONFIG.voids.pinkTileCollider ? TILE_MASK : 0,
+  })
+  addWinFloorBackup(v.center.x, v.walkTopY, v.center.z, s)
   GltfNodeModifiers.create(te, {
-    modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, CONFIG.pinkzone.magentaTileSrc) }],
+    modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, CONFIG.pinkzone.magentaTileSrc, false, Transform.getOrNull(te)?.position.y) }],
   })
   tileEntity = te
   tileColliderDone = false
   tileSeals = 1
 
   // Spawn white vertical beacon rising from the white bowl.
-  beaconH = Math.max(10, CONFIG.key.beacon.topY - topY)
+  beaconH = Math.max(10, CONFIG.key.beacon.topY - topY - PORTAL_PEDESTAL_TOP)
   const root = engine.addEntity()
   Transform.create(root, { position: Vector3.create(v.center.x, topY, v.center.z) })
   beaconRoot = root

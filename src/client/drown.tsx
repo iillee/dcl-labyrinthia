@@ -11,6 +11,7 @@
  * Tuning: CONFIG.drown in src/config.ts. Hooked in from swim.ts (setupDrown()).
  */
 import { engine, Entity, Transform, InputModifier, AudioSource, AssetLoad } from '@dcl/sdk/ecs'
+import { triggerEmote, stopEmote } from '~system/RestrictedActions'
 import { Color4 } from '@dcl/sdk/math'
 import ReactEcs, { Label, UiEntity } from '@dcl/sdk/react-ecs'
 import { isMobile } from '@dcl/sdk/platform'
@@ -28,12 +29,17 @@ export const drownState = {
   barVisible: false,
   /** seconds left of the death sequence, 0 when alive */
   deathLeft: 0,
+  /** 0..1 sink progress before respawn teleport (drives swim floor drop while drowning). */
+  sinkProgress: 0,
 }
 
 let air = 1 // fraction
 let outOfWater = 99
 let cooldown = 0
+const LAYDOWN_EMOTE_URN = 'urn:decentraland:matic:collections-v2:0x7bdc37ff3e8dca2d69f01a3dc34f3ad82e2e1870:0'
 let teleported = false
+let emoteWaitFrames = 0
+let emoteSent = false
 let inputLocked = false
 let built = false
 
@@ -80,9 +86,13 @@ function die(): void {
   // Drop the key orb before the respawn teleport so it is not carried back to spawn (Luke, Dec 17).
   void import('../level/keyOrb').then(m => m.dropKeyOnDrown()).catch(err => console.log('[Drown] orb drop failed:', err))
   drownState.deathLeft = D.deathS
+  drownState.sinkProgress = 0
   teleported = false
+  emoteWaitFrames = 2
+  emoteSent = false
   drownState.barVisible = false
   setInputLocked(true)
+  stopEmote({}).catch(() => {})
   playDrownSound()
   console.log('[Drown] drowned')
 }
@@ -96,11 +106,21 @@ export function setupDrown(): void {
 
     // Death sequence: fade to black, teleport while black, fade back.
     if (drownState.deathLeft > 0) {
+      if (!emoteSent) {
+        if (emoteWaitFrames > 0) emoteWaitFrames--
+        else {
+          emoteSent = true
+          void triggerEmote({ predefinedEmote: LAYDOWN_EMOTE_URN }).catch(err => console.log('[Drown] laydown emote failed:', err))
+        }
+      }
       drownState.deathLeft = Math.max(0, drownState.deathLeft - dt)
+      const elapsed = D.deathS - drownState.deathLeft
       const teleportAt = D.deathS - D.fadeInS
-      if (!teleported && drownState.deathLeft <= teleportAt) { teleported = true; void respawn() }
+      drownState.sinkProgress = teleported ? 0 : Math.min(1, elapsed / Math.max(0.1, D.fadeInS))
+      if (!teleported && drownState.deathLeft <= teleportAt) { teleported = true; drownState.sinkProgress = 0; void respawn() }
       if (drownState.deathLeft <= 0) {
         setInputLocked(false)
+        drownState.sinkProgress = 0
         air = 1
         cooldown = D.cooldownS
         outOfWater = 99

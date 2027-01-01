@@ -16,14 +16,14 @@
  * If anything goes wrong the unstamped tiles are returned.
  */
 import { CONFIG } from '../config'
-import { Placed, CELL, MAZE_ORIGIN, STEP, MIN_Y } from './generator'
+import { Placed, CELL, MAZE_ORIGIN, STEP, MIN_Y, STACK_DROP } from './generator'
 import { Dir, S, OPP, DX, DZ, ALL_DIRS, openingsAt, highDirAt, rotDir, TileType } from './tiles'
 import { topDeckLevel } from './levelVoids'
 
 type Lat = 0 | 1
 const r3 = (y: number) => Math.round(y * 1000) / 1000
 const eq = (a: number, b: number) => Math.abs(a - b) < 0.01
-const lvlOfY = (y: number) => Math.round((y - MIN_Y) / STEP)
+const lvlOfY = (y: number) => Math.round((y + STACK_DROP - MIN_Y) / STEP)
 const yOfLvl = (l: number) => r3(MIN_Y + l * STEP)
 const isRamp = (p: Placed) => p.type === 'ramp' && !p.kind
 const latOf = (p: Placed): Lat => (p.lat ? 1 : 0)

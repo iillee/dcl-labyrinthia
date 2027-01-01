@@ -24,11 +24,44 @@ export interface LevelInfo {
   shift: { on: boolean; tiles: number; ramps: number; under: number; a: number; am: number; b: number; ms: number; note: string; tiers: number; perTier: string }
   /** Dressing pass: variant swaps / eligible tiles, per-variant counts ("straight:gate 4, …"), ms. */
   dress: { on: boolean; swapped: number; eligible: number; byVariant: string; ms: number }
+  levelSource: 'none' | 'prebuilt' | 'live-fallback' | 'live-forced'
+  levelSourceDay: string
+  fallbackWarning: string
 }
 export const info: LevelInfo = {
   status: 'waiting', requestedSeed: 0, winningSeed: 0, tiles: 0, ramps: 0, fallback: false, genMs: 0, slices: 0, levels: [0, 0, 0], totalMs: 0,
   shift: { on: false, tiles: 0, ramps: 0, under: 0, a: 0, am: 0, b: 0, ms: 0, note: '', tiers: 1, perTier: '' },
   dress: { on: false, swapped: 0, eligible: 0, byVariant: '', ms: 0 },
+  levelSource: 'none', levelSourceDay: '', fallbackWarning: '',
+}
+
+/** From a level rebuild until the player reaches the new spawn, the avatar is still at its position in the previous
+ *  level. New level objects must not react to that old position. */
+let awaitingSpawnTeleport = false
+let levelTeleportToken = 0
+let teleportSentAt = 0
+export function isAwaitingSpawnTeleport(): boolean {
+  // Never leave interactions disabled if the explorer does not answer the teleport.
+  if (awaitingSpawnTeleport && teleportSentAt && Date.now() - teleportSentAt > 2000) awaitingSpawnTeleport = false
+  return awaitingSpawnTeleport
+}
+export function beginLevelTeleport(): void {
+  awaitingSpawnTeleport = true
+  teleportSentAt = 0
+  levelTeleportToken++
+}
+export function finishLevelTeleport(sent: Promise<unknown>): void {
+  const token = levelTeleportToken
+  teleportSentAt = Date.now()
+  const done = () => {
+    if (token === levelTeleportToken) awaitingSpawnTeleport = false
+  }
+  sent.then(done, done)
+}
+export function cancelLevelTeleport(): void {
+  awaitingSpawnTeleport = false
+  teleportSentAt = 0
+  levelTeleportToken++
 }
 
 /** Ask everyone to build the level for this seed (writes the synced seed). */

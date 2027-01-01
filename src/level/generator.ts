@@ -51,6 +51,9 @@ export const BASE_Y = IS_SKY ? SKY_ALTITUDE : 0
  *  (paths ramp down to BASE_Y - STEP); otherwise the bases are the floor. */
 const LINE_MODE = IS_SKY && SKY_BASES_ONLY && SKY_BASE_LINE
 export const MIN_Y = LINE_MODE ? BASE_Y - STEP : BASE_Y
+/** Metres the six-layer stack is lowered so the true-angle peak hut top stays under 329.5 m.
+ *  MIN_Y, the base sea (CONFIG.water.y) and fall rescue stay where they are; only stack heights move. */
+export const STACK_DROP = 35
 export const MAX_Y = IS_SKY ? BASE_Y + (SKY_LEVEL_COUNT - 1) * STEP + 0.5 : 40                                              // stack cap — 4 levels max
                                                                      // (Y = 0, 10.77, 21.53, 32.30).
                                                                      // STEP is 10.767 so 40 blocks

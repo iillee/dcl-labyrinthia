@@ -4,33 +4,46 @@ import { getWaterLevel, getWaterDrainStage } from '../client/water'
 import { grantEquipment } from '../client/abilityState'
 import { Court, steps, chestsEnabled } from './expedition'
 import { onThemeChange, themeBlocks } from '../client/themeState'
+import { deferThemePaint } from '../client/themeRipple'
+import { CONFIG } from '../config'
+import { heightGradientColor } from './render'
 
 const wood = Color4.create(.34,.105,.035,1)
 const iron = Color4.create(.09,.08,.09,1)
 const gold = Color4.create(1,.61,.09,1)
 const v = Vector3.create
 
+export const PEDESTAL_COLLIDER_MIN_DEPTH = 1
+
 /** Pedestal step blocks (stone), repainted when a d20 toggles the theme. */
-const stoneBlocks: { e: Entity; stone: Color4 }[] = []
-function stoneNow(stone: Color4): Color4 {
+const stoneBlocks: { e: Entity; stone: Color4; y: number }[] = []
+const gradientOn = () => CONFIG.heightGradient.enabled && CONFIG.tileSet === 'tiles32'
+function stoneNow(stone: Color4, y: number): Color4 {
+  if (gradientOn()) return heightGradientColor(y)
   const t = themeBlocks()
   return t ? Color4.create(t[0], t[1], t[2], 1) : stone
+}
+function paintStone(e: Entity, stone: Color4, y: number): void {
+  Material.setPbrMaterial(e, {
+    albedoColor: stoneNow(stone, y), roughness: .85, metallic: 0,
+    ...(gradientOn() ? { specularIntensity: .3 } : {}),
+  })
 }
 onThemeChange(() => {
   for (let i = stoneBlocks.length - 1; i >= 0; i--) {
     const b = stoneBlocks[i]
     if (!Transform.getOrNull(b.e)) { stoneBlocks.splice(i, 1); continue }
-    Material.setPbrMaterial(b.e, { albedoColor: stoneNow(b.stone), roughness: .85, metallic: 0 })
+    deferThemePaint(b.e, () => { if (Transform.getOrNull(b.e)) paintStone(b.e, b.stone, b.y) })
   }
 })
 
 /** Four butt-jointed strips. Keep the dark joint independent of the
  * GLB back faces, with no overlapping top faces or extra colliders. */
-export function outlineSquare(x: number, y: number, z: number, width: number, stroke = .26): () => void {
+export function outlineSquare(x: number, y: number, z: number, width: number, stroke = .26, parent?: Entity): () => void {
   const edges: Entity[] = []
   const edge = (dx: number, dz: number, w: number, d: number) => {
     const e = engine.addEntity()
-    Transform.create(e, { position:v(x+dx,y-.01,z+dz), scale:v(w,.04,d) })
+    Transform.create(e, { parent, position:v(x+dx,y-.01,z+dz), scale:v(w,.04,d) })
     MeshRenderer.setBox(e)
     Material.setPbrMaterial(e,{albedoColor:Color4.create(.026,.02,.036,1),roughness:1,metallic:0})
     edges.push(e)
@@ -43,7 +56,7 @@ export function outlineSquare(x: number, y: number, z: number, width: number, st
 }
 
 /** Local scene entities. Removing a court also removes its callback and animation. */
-export function treasure(c: Court, stone: Color4): () => void {
+export function treasure(c: Court, stone: Color4, rootParent?: Entity): () => void {
   const parts: Entity[] = []
   function part(parent: Entity | undefined, x: number, y: number, z: number) {
     const e = engine.addEntity()
@@ -51,7 +64,7 @@ export function treasure(c: Court, stone: Color4): () => void {
     parts.push(e)
     return e
   }
-  const root = part(undefined,c.x,c.top,c.z)
+  const root = part(rootParent,c.x,c.top,c.z)
   function block(parent: Entity, x: number, y: number, z: number,
     w: number, h: number, d: number, color: Color4, physics = false) {
     const e = part(parent,x,y,z)
@@ -61,11 +74,24 @@ export function treasure(c: Court, stone: Color4): () => void {
     if (physics) MeshCollider.setBox(e,ColliderLayer.CL_PHYSICS)
     return e
   }
-  for (const s of steps) stoneBlocks.push({ e: block(root,0,s.bottom+s.height/2,0,s.width,s.height,s.width,stoneNow(stone),true), stone })
-  const borders = steps.map(s => outlineSquare(c.x,c.top+s.bottom+s.height,c.z,s.width-.12,.12))
+  for (const s of steps) {
+    const y = c.top + s.bottom + s.height
+    const e = block(root,0,s.bottom+s.height/2,0,s.width,s.height,s.width,stoneNow(stone,y),false)
+    // Keep the visible top, but make each step collider deep enough to stop fast falls and dashes.
+    const depth = Math.max(s.height, PEDESTAL_COLLIDER_MIN_DEPTH)
+    const collider = part(root,0,s.bottom+s.height-depth/2,0)
+    Transform.getMutable(collider).scale = v(s.width,depth,s.width)
+    MeshCollider.setBox(collider,ColliderLayer.CL_PHYSICS)
+    if (gradientOn()) paintStone(e,stone,y)
+    stoneBlocks.push({ e, stone, y })
+  }
+  const borders = steps.map(s => outlineSquare(c.x,c.top+s.bottom+s.height,c.z,s.width-.12,.12,rootParent))
   const clear = () => {
     for (const remove of borders) remove()
-    for (const e of parts.reverse()) engine.removeEntity(e)
+    for (let i = stoneBlocks.length - 1; i >= 0; i--) {
+      if (parts.includes(stoneBlocks[i].e)) stoneBlocks.splice(i, 1)
+    }
+    for (const e of [...parts].reverse()) if (Transform.getOrNull(e)) engine.removeEntity(e)
   }
   if (!chestsEnabled) return clear
   const base = part(root,0,steps.reduce((h,s)=>h+s.height,0),0)

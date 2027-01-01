@@ -10,7 +10,7 @@
  * Pure and deterministic.
  */
 import { CONFIG } from '../config'
-import { startGenJob, Placed, STEP, MIN_Y } from './generator'
+import { startGenJob, Placed, STEP, MIN_Y, STACK_DROP } from './generator'
 import { startTierJob, ShiftResult } from './shift'
 import { openingsAt, highDirAt, rotDir, OPP, DX, DZ, S, Dir } from './tiles'
 import { topDeckLevel } from './levelVoids'
@@ -19,7 +19,7 @@ import type { GenResult } from './generator'
 const r3 = (y: number) => Math.round(y * 1000) / 1000
 const eq = (a: number, b: number) => Math.abs(a - b) < 0.01
 const edgeY = (p: Placed, d: Dir) => r3(p.y + (highDirAt(p.type, p.r) === d ? STEP : 0))
-const lvlOf = (p: Placed) => Math.round((p.y - MIN_Y) / STEP)
+const lvlOf = (p: Placed) => Math.round((p.y + STACK_DROP - MIN_Y) / STEP)
 const isRamp = (p: Placed) => p.type === 'ramp' && !p.kind
 
 /** Walkable adjacency (matched openings at the same edge height, plus transitions), as in scripts/shift-test.ts. */

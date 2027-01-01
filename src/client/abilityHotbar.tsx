@@ -29,15 +29,19 @@ export const PANEL_LIGHT = WHITE
 export const TILE_RING = 6
 const DIM = Color4.create(1, 1, 1, 0.35)
 const CHIP_BG = Color4.create(0.1, 0.1, 0.1, 0.92) // = COUNTDOWN_BG in ui.tsx
-/** Orb icon shown in the F slot while an orb is held (Luke, Dec 17), colour-matched to the held orb: magenta / blue / yellow / green. */
+/** Orb icon shown in the F slot while an orb is held (Luke, Dec 17), colour-matched to the held orb: magenta / blue / yellow / green / cyan / orange / violet. */
 const ORB_ICON = 'assets/images/orb-icon.png'
-const ORB_ICONS: Record<'magenta' | 'blue' | 'yellow' | 'green', string> = {
+const ORB_ICONS: Record<'magenta' | 'blue' | 'yellow' | 'green' | 'cyan' | 'orange' | 'violet', string> = {
   blue: 'assets/images/orb-icon-yellow.png',
   magenta: ORB_ICON,
   yellow: 'assets/images/orb-icon-yellow.png',
   green: 'assets/images/orb-icon-green.png',
+  cyan: 'assets/images/orb-icon-cyan.png',
+  orange: 'assets/images/orb-icon-orange.png',
+  violet: 'assets/images/orb-icon-violet.png',
 }
-const isOrbIcon = (src: string | undefined) => src !== undefined && (src === ORB_ICONS.magenta || src === ORB_ICONS.blue || src === ORB_ICONS.yellow || src === ORB_ICONS.green)
+const ORB_ICON_SET = new Set<string>(Object.values(ORB_ICONS))
+const isOrbIcon = (src: string | undefined) => src !== undefined && ORB_ICON_SET.has(src)
 
 export const RADIUS = 18
 const RADIUS_SM = 12
@@ -271,7 +275,8 @@ export function AbilityHotbar() {
   const keyHud: Hud = { show: true, enabled: keyMode !== null, ready: keyMode !== null, cooldown: 0, cooldownFrac: 0 }
   // While holding the orb, the F letter (desktop) / centre text (mobile) is replaced by the held orb icon; the DROP (F) chip stays.
   const orbHeld = isHoldingKey() && keyMode !== null
-  const heldOrbIcon = ORB_ICONS[getHeldKeyColor() ?? 'magenta']
+  const heldKeyCol = getHeldKeyColor() ?? 'magenta'
+  const heldOrbIcon = ORB_ICONS[heldKeyCol]
   // Flagtag blue boomerang charge / burnout state for the F slot.
   const keyBurnout = isKeyBurnoutFlash()
   const keyCharging = isKeyCharging()

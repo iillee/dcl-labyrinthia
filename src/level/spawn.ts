@@ -13,7 +13,7 @@
  * Height: tile surface (p.y + deck top 0.5) + 1 m. Pure and deterministic: same tiles + seed → same spawn.
  */
 import { CONFIG } from '../config'
-import { Placed, CELL, MAZE_ORIGIN, STEP, MIN_Y, TILE_SCALE, GRID_W } from './generator'
+import { Placed, CELL, MAZE_ORIGIN, STEP, MIN_Y, STACK_DROP, TILE_SCALE, GRID_W } from './generator'
 import { openingsAt, DX, DZ, Dir } from './tiles'
 import { findLevelVoids, topDeckLevel } from './levelVoids'
 
@@ -42,7 +42,7 @@ const MAX_IDEAL_DIST = 40              // a walkway point is at most ~32 m from 
 const SAMPLE = 1                       // ideal-spot search step, metres
 
 type Rect = { x0: number; x1: number; z0: number; z1: number }
-const lvlOf = (p: Placed) => Math.round((p.y - MIN_Y) / STEP)
+const lvlOf = (p: Placed) => Math.round((p.y + STACK_DROP - MIN_Y) / STEP)
 const isRamp = (p: Placed) => p.type === 'ramp' && !p.kind
 const centreOf = (p: Placed) => ({
   x: (p.x + 0.5) * CELL + MAZE_ORIGIN + (p.lat ? HALF : 0),

@@ -89,6 +89,13 @@ function bandsFor(src: string): { bands: Band[]; pier: Rect } | null {
   if (name.includes('cross')) return { bands: CROSS, pier: PIER }
   if (name.includes('fork')) return { bands: FORK, pier: PIER }
   if (name.includes('turn')) return { bands: TURN, pier: [11, 20.84, 11, 20.84] }
+  if (name.includes('tile32-cap')) return {
+    bands: [
+      { top: -2, bottom: -4.3, rects: [[11, 21, 11, 32]] },
+      { top: -4.3, bottom: -15.5, rects: [PIER] },
+    ],
+    pier: PIER,
+  }
   if (name.includes('straight')) return { bands: STRAIGHT, pier: PIER }
   return null
 }

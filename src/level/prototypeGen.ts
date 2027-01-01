@@ -4,15 +4,17 @@
  * Pure TypeScript (no @dcl/sdk/ecs imports) so both the scene (prototypeLayout.ts) and headless
  * verification scripts can import and validate it deterministically across seeds.
  *
- * Magenta tutorial on Level 1. Yellow and the Green destination share
- * Level 2. Bring Green up from Level 3 and lift Yellow to refloat the crossing.
+ * 6-layer vertical restructure:
+ * Magenta tutorial on Level 1 (F12, 261.79 m), Cyan on Level 2 (F10, 218.72 m), Yellow (#FFE000) on Level 3 (F8, 175.65 m).
+ * Violet and the Green island share Level 4 (F6, 132.58 m). Bring Green up from Level 5 (F4, ledge F5 111.05 m) and lift Violet to refloat the crossing.
+ * White finish bowl on Level 6 (F2, 46.45 m).
  */
 import { cellCenter, tileWalkBoxes, cisternIsClear, WalkBox } from './walkBoxes'
 export { tileWalkBoxes, cisternIsClear, WalkBox } from './walkBoxes'
 import { CisternPick, carveContinuousCisterns, carvedPool, pickCisterns } from './cisternPick'
 import { expedition, Court, Cistern, CisternShape, cisternTemplates } from './expedition'
 import { CONFIG } from '../config'
-import { CELL, MAZE_ORIGIN, MIN_Y, Placed, STEP, TILE_SCALE } from './generator'
+import { CELL, MAZE_ORIGIN, MIN_Y, STACK_DROP, Placed, STEP, TILE_SCALE } from './generator'
 import { ALL_DIRS, DX, DZ, Dir, E, N, OPP, S, W, rotDir } from './tiles'
 import { SHIFT_MODELS, tileFor } from './shift'
 import { BOWL_DRY_CLEARANCE, WAVE_CREST } from './waterLevel'
@@ -22,14 +24,32 @@ const PIER_HALF = 5 * TILE_SCALE // 10 m
 const HALF_CELL = CELL / 2       // 32 m
 const r3 = (v: number) => Math.round(v * 1000) / 1000
 
-export const protoDeckTopY = (level: number): number => r3(MIN_Y + level * STEP + DECK_TOP)
-export const protoTileY = (level: number): number => r3(MIN_Y + level * STEP)
+export const protoDeckTopY = (level: number): number => r3(MIN_Y + level * STEP + DECK_TOP - STACK_DROP)
+export const protoTileY = (level: number): number => r3(MIN_Y + level * STEP - STACK_DROP)
 
 /** Worst-case empty-handed drop + double-jump (3.5 m) + dash (25 m) + glide (5.5:1 ratio) horizontal reach. */
+/** Horizontal dash distance (m) assumed by the reach helpers: 25 m at the original impulse 56, scaled with CONFIG.abilities.dash.impulse (112 = 50 m). */
+export const DASH_REACH_M = 25.0 * CONFIG.abilities.dash.impulse / 56
+
 export function maxDropDashGlideReachM(dropM: number): number {
-  return r3((Math.max(0, dropM) + 3.5) * 5.5 + 25.0)
+  return r3((Math.max(0, dropM) + 3.5) * 5.5 + DASH_REACH_M)
 }
 
+/** Worst-case carrying-orb drop (glide disabled, halved jump) + dash (25 m) horizontal reach. */
+export function maxCarryDropDashReachM(dropM: number): number {
+  return r3(Math.sqrt(2 * Math.max(0, dropM) / 15) * 8.0 + DASH_REACH_M)
+}
+
+export const PROTOTYPE_LAYERS = 6
+export interface ExtraLayerSpot {
+  layer: number
+  floor: number
+  lat: 0 | 1
+  id: 'cyan' | 'yellow' | 'orange' | 'violet'
+  color: [number, number, number]
+  bowl: BowlSpot
+  orb: OrbSpot
+}
 export interface BowlSpot { x: number; z: number; top: number; deckLevel: number }
 export interface OrbSpot { x: number; z: number; deck: number; deckLevel: number }
 export interface BridgeLilyPad { x: number; z: number; diameter: number; yaw: number; yOffset: number }
@@ -47,20 +67,22 @@ export interface VerticalPrototypePlan {
   spawn: { x: number; y: number; z: number }
   bowls: {
     magenta: BowlSpot
-    blue: BowlSpot
+    blue?: BowlSpot
     green: BowlSpot
     white: BowlSpot
   }
   orbs: {
     magenta: OrbSpot
-    blue: OrbSpot
+    blue?: OrbSpot
     green: OrbSpot
   }
   lilypads: BridgeLilyPad[]
   /** Level 2 shore edge centre facing the Green channel, with channel axis (a) and lateral axis (u). */
   lilyShore: { x: number; z: number; ux: number; uz: number; ax: number; az: number }
-  /** Water heights for 0, 1, 2, 3 occupied bowls. */
-  stageWaters: [number, number, number, number]
+  /** Extra lower layers (Layers 4, 5, 6) added below Layer 3 to fill the 330 m Worlds height cap. */
+  extraLayers?: ExtraLayerSpot[]
+  /** Water heights for 0..N occupied bowls (6 stages: 0..5 for 6 layers). */
+  stageWaters: number[]
   metrics: {
     /** Level numbers with a second descent to the following level. */
     alternateDescents?: number[]
@@ -68,8 +90,11 @@ export interface VerticalPrototypePlan {
       layer1: number
       layer2Blue: number
       layer2Throw: number
-      layer2Green: number
+      layer5Green: number
       layer3: number
+      layer4: number
+      layer5: number
+      layer6: number
       finish: number
     }
     greenMinClearanceFromUpperM: number
@@ -100,7 +125,7 @@ interface CellNode {
   highDir?: Dir
   transR?: Dir
   tier: number
-  tag: 'layer1' | 'desc12' | 'layer2Blue' | 'blueThrow' | 'layer2Green' | 'desc23' | 'layer3' | 'desc30' | 'finish'
+  tag: 'layer1' | 'desc12' | 'layer2Blue' | 'blueThrow' | 'layer5Green' | 'desc23' | 'layer3' | 'desc30' | 'desc34' | 'layer4' | 'desc45' | 'layer5' | 'desc56' | 'layer6' | 'desc67' | 'finish'
 }
 
 function makeRng(seed: number): () => number {
@@ -292,7 +317,7 @@ class Builder {
     preferOverlay: boolean,
     biasDir?: Dir,
     extraFilter?: (gx: number, gz: number) => boolean,
-    opts?: { attract?: { x: number; z: number }; attractW?: number; overlayW?: number; jitter?: number },
+    opts?: { attract?: { x: number; z: number }; attractW?: number; overlayW?: number; crossW?: number; jitter?: number },
   ): CellNode[] {
     const mine = () => [...this.nodes.values()].filter(n => n.lat === lat && n.tag === tag && n.kind === 'flat')
     for (let iter = 0; iter < 160; iter++) {
@@ -338,7 +363,8 @@ class Builder {
           }
           const score = (preferOverlay ? ov * (opts?.overlayW ?? 1.8) : 0) + (biasDir !== undefined ? bias * 1.4 : 0)
             + pull * (opts?.attractW ?? 0) + rand() * (opts?.jitter ?? 3.0) + (add.length === 1 ? 10.0 : -Math.abs(add.length - 2) * 0.4)
-          const cover = this.weave ? this.crossings(lat, vx, vz, level) * (lat ? 6 : 25) : 0
+          const cw = opts?.crossW ?? (this.weave ? (lat ? 6 : 25) : 0)
+          const cover = cw ? this.crossings(lat, vx, vz, level) * cw : 0
           cands.push({ vx, vz, add, score: score + cover })
         }
       }
@@ -705,17 +731,22 @@ function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expe
   b.weave = !!recipe
 
   // CellNode.level is the floor index. A floor is one ramp rise. Each drain reveals the next two-floor level.
-  const finishFloor = 0
-  const L3 = finishFloor + 2
-  const L2 = L3 + 2
-  const L1 = L2 + 2
-  const L_TOP_ORB = L1 + 1
-  const waterFor = (floor: number) => r3(CONFIG.water.y + floor * STEP)
+  // 6 layers (Layers 1..6 top-down): L1=12 (261.79 m, arch 283.32 m, city roof 304.86 m) down to L6=2 (46.45 m), leaving ~43 m open underneath.
+  const finishFloor = 2        // 2  (Layer 6, deck 46.45 m — White finish bowl)
+  const L5 = finishFloor + 2   // 4  (Layer 5, deck 89.52 m — Green orb; ledge F5 = 111.05 m; towers spawn here)
+  const L4 = L5 + 2            // 6  (Layer 4, deck 132.58 m — Violet + Green bowl island; towers spawn here)
+  const L3 = L4 + 2            // 8  (Layer 3, deck 175.65 m — Yellow #FFE000)
+  const L2 = L3 + 2            // 10 (Layer 2, deck 218.72 m — Cyan)
+  const L1 = L2 + 2            // 12 (Layer 1, deck 261.79 m — Spawn + Magenta)
+  const L_TOP_ORB = L1 + 1     // 13 (Layer 1 arch crest, deck 283.32 m)
+  const waterFor = (floor: number) => r3(CONFIG.water.y + floor * STEP - STACK_DROP)
   const sw0 = waterFor(L1)
   const sw1 = waterFor(L2)
   const sw2 = waterFor(L3)
-  const sw3 = waterFor(finishFloor)
-  const stageWaters: [number, number, number, number] = [sw0, sw1, sw2, sw3]
+  const sw3 = waterFor(L4)
+  const sw4 = waterFor(L5)
+  const sw5 = waterFor(finishFloor)
+  const stageWaters: number[] = [sw0, sw1, sw2, sw3, sw4, sw5]
 
 
   // ── 1. LEVEL 1 (Magenta — Main lat=0, F6 ring + F7 elevated orb loop) ──
@@ -888,17 +919,7 @@ function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expe
       if (cnt === before) break
     }
   }
-  // One compact peninsula spur off ONE edge of the dense core so Green Island sits ~450-530 m out
-  // without dragging Layer 2's main body away from under Layer 1.
-  const vistaDirs: Dir[] = []
-  {
-    const curLen = [...b.nodes.values()].filter(n => n.lat === 1 && n.tag === 'layer2Blue' && n.kind === 'flat').length
-    for (const spurDir of shuffled(ALL_DIRS, rand)) {
-      b.growRings(1, L2, 2, 'layer2Blue', curLen + 4, rand, false, spurDir, undefined, { jitter: 1.0 })
-      const nextLen = [...b.nodes.values()].filter(n => n.lat === 1 && n.tag === 'layer2Blue' && n.kind === 'flat').length
-      if (nextLen >= curLen + 4) { vistaDirs.push(spurDir); break }
-    }
-  }
+  // Layer 2 stays compact around Layer 1 (Green Island now sits on Layer 5).
   l2BlueNodes.length = 0
   l2BlueNodes.push(...[...b.nodes.values()].filter(n => n.lat === 1 && n.tag === 'layer2Blue' && n.kind === 'flat'))
   if (recipe && !highWalk(b,shuffled(l2BlueNodes,rand),rand)) return null
@@ -917,252 +938,19 @@ function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expe
   }
   const c2 = l2Corners[0]
   b.reserveBowlCorner(1, c2.vx, c2.vz)
-  const blueC = cornerWorld(1, c2.vx, c2.vz)
-  const blueBowl: BowlSpot = { x: blueC.x, z: blueC.z, top: protoDeckTopY(L2), deckLevel: L2 }
-
-  // ── 5. LEVEL 2 BLUE ORB DASH CHECK (LAB-82: closed 2x2 ring on the MAIN lat=0 lattice, grid-snapped) ──
-  // Level 2 Blue mainland is lat=1. A lat=0 cell diagonally adjacent to a lat=1 launch tile has its centre 32 m away in
-  // both X and Z. Both tiles are closed toward that corner, so the closest points are the two pier corners
-  // (10 m from each centre along each axis): gap = sqrt(12^2 + 12^2) = 16.97 m. Dash check, throwable (8-38 m),
-  // not reachable by a plain jump (~9.8 m). The island shares the mainland floor.
-  const throwY = protoTileY(L2)
-  const throwDeckTop = protoDeckTopY(L2)
-  let blueOrb: OrbSpot | null = null
-  let blueThrowGapM = 0
-  const blueThrowNodes: CellNode[] = []
-
-  const curBeforeThrow = b.toPlaced().filter(p => p.y >= protoTileY(L2) - 1.5)
-  outerThrow:
-  for (const launch of shuffled(l2BlueNodes, rand)) {
-    for (const sx of shuffled([-1, 1], rand)) {
-      for (const sz of shuffled([-1, 1], rand)) {
-        // lat=0 near cell diagonally at (sx, sz) from the launch tile: centre offset (sx*32, sz*32).
-        const nx = sx > 0 ? launch.gx + 1 : launch.gx
-        const nz = sz > 0 ? launch.gz + 1 : launch.gz
-        const dx: Dir = sx > 0 ? E : W
-        const dz: Dir = sz > 0 ? N : S
-        // launch must be closed on both sides facing that diagonal corner
-        if (launch.open.has(dx) || launch.open.has(dz)) continue
-        const cells: Array<[number, number]> = [
-          [nx, nz],
-          [nx + sx, nz],
-          [nx, nz + sz],
-          [nx + sx, nz + sz],
-        ]
-        if (!cells.every(([cx, cz]) => b.isFree(0, cx, cz))) continue
-        const mk = (opens: Dir[], [cx, cz]: [number, number]): Placed => {
-          const tf = tileFor(new Set<Dir>(opens))!
-          return { type: tf.t, r: tf.r, x: cx, z: cz, y: throwY, order: 0 }
-        }
-        const candTiles: Placed[] = [
-          mk([dx, dz], cells[0]),
-          mk([OPP[dx], dz], cells[1]),
-          mk([dx, OPP[dz]], cells[2]),
-          mk([OPP[dx], OPP[dz]], cells[3]),
-        ]
-        const launchPlaced: Placed = { ...b.placedOf(launch) }
-        let minD = Infinity
-        let launchD = Infinity
-        for (const ct of candTiles) {
-          const dl = minTileDistXZ(ct, launchPlaced)
-          if (dl < launchD) launchD = dl
-          if (dl < minD) minD = dl
-          for (const other of curBeforeThrow) {
-            if (other.lat === 1 && other.x === launch.gx && other.z === launch.gz) continue
-            const d = minTileDistXZ(ct, other)
-            if (d < minD) minD = d
-          }
-        }
-        // No overlap with any tile on either lattice at overlapping elevations.
-        if (crossLatticeConflicts([...b.toPlaced(), ...candTiles]).length) continue
-        let hitsOther = false
-        for (const ct of candTiles) for (const other of b.toPlaced()) {
-          if ((other.lat ? 1 : 0) !== 0) continue
-          if (Math.abs(other.y - throwY) > STEP + 0.05 && !(other.type === 'ramp' && other.y <= throwY + 0.05 && other.y + STEP >= throwY - 0.05)) continue
-          if (minTileDistXZ(ct, other) < 0.01 && !(other.x === ct.x && other.z === ct.z)) { hitsOther = true }
-          if (other.x === ct.x && other.z === ct.z) hitsOther = true
-        }
-        if (hitsOther) continue
-        if (minD >= 16.8 && minD <= 17.1 && launchD >= 16.8 && launchD <= 17.1) {
-          const nodes = cells.map(([cx, cz]) => b.addFlat(0, cx, cz, L2, 2, 'blueThrow'))
-          const [nNear, nA, nC, nFar] = nodes
-          b.linkFlat(nNear, nA, dx)
-          b.linkFlat(nNear, nC, dz)
-          b.linkFlat(nA, nFar, dz)
-          b.linkFlat(nC, nFar, dx)
-          blueThrowNodes.push(...nodes)
-          const pickup = nodes[recipe?.yellow.card.islandIndex ?? 0]
-          const bc = cellCenter(0, pickup.gx, pickup.gz)
-          blueOrb = { x: bc.x, z: bc.z, deck: throwDeckTop, deckLevel: L2 }
-          blueThrowGapM = r3(minD)
-          break outerThrow
-        }
-      }
-    }
-  }
-  if (!blueOrb) return null
-
-  let greenBowl: BowlSpot | null = null
-  let lilypads: BridgeLilyPad[] | null = null
-  let lilyShore: { x: number; z: number; ux: number; uz: number; ax: number; az: number } | null = null
-  let lilypadChannelM = 0
-  const greenIslandNodes: CellNode[] = []
-  const shores = shuffled(l2BlueNodes, rand).sort((a, b) => {
-    const distance = (n: CellNode) => {
-      const c = cellCenter(1, n.gx, n.gz)
-      return Math.hypot(c.x - l1Centre.x, c.z - l1Centre.z)
-    }
-    return distance(b) - distance(a)
+  const cyanC = cornerWorld(1, c2.vx, c2.vz)
+  const cyanBowl: BowlSpot = { x: cyanC.x, z: cyanC.z, top: protoDeckTopY(L2), deckLevel: L2 }
+  const l2ByDist = [...l2BlueNodes].sort((a, c) => {
+    const ca = cellCenter(1, a.gx, a.gz), cc = cellCenter(1, c.gx, c.gz)
+    return Math.hypot(cc.x - cyanC.x, cc.z - cyanC.z) - Math.hypot(ca.x - cyanC.x, ca.z - cyanC.z)
   })
-  const sources = b.toPlaced()
-  outerGreen:
-  for (const shore of shores) for (const awayDir of shuffled(ALL_DIRS, rand)) {
-    if (shore.open.has(awayDir)) continue
-    const chx = shore.gx + DX[awayDir], chz = shore.gz + DZ[awayDir]
-    if (!b.isFree(1, chx, chz)) continue
-    const g0x = shore.gx + 2 * DX[awayDir], g0z = shore.gz + 2 * DZ[awayDir]
-    for (const dp of shuffled([rotDir(awayDir, 1), rotDir(awayDir, 3)] as Dir[], rand)) {
-      const ringCoords: Array<[number, number]> = [
-        [g0x, g0z],
-        [g0x + DX[dp], g0z + DZ[dp]],
-        [g0x + DX[awayDir], g0z + DZ[awayDir]],
-        [g0x + DX[awayDir] + DX[dp], g0z + DZ[awayDir] + DZ[dp]],
-      ]
-      if (!ringCoords.every(([rx, rz]) => b.isFree(1, rx, rz))) continue
-      const ch2x = chx + DX[dp], ch2z = chz + DZ[dp]
-      if (!b.isFree(1, ch2x, ch2z)) continue
-      const vx = Math.max(...ringCoords.map(c => c[0]))
-      const vz = Math.max(...ringCoords.map(c => c[1]))
-      if (!b.isBowlCornerClear(1, vx, vz)) continue
+  const cyanOrbTile = l2ByDist[Math.floor(rand() * Math.min(3, l2ByDist.length))]
+  const cyanOrbC = cellCenter(1, cyanOrbTile.gx, cyanOrbTile.gz)
+  const cyanOrb: OrbSpot = { x: cyanOrbC.x, z: cyanOrbC.z, deck: protoDeckTopY(L2), deckLevel: L2 }
+  const extraLayers: ExtraLayerSpot[] = [
+    { layer: 2, floor: L2, lat: 1, id: 'cyan', color: [0.0, 0.85, 1.0], bowl: cyanBowl, orb: cyanOrb },
+  ]
 
-      // Test the actual island perimeter before reserving this shore.
-      const outline = ringCoords.map(([x,z],i) => {
-        const model = tileFor(new Set<Dir>([i<2 ? awayDir : OPP[awayDir], i%2 ? OPP[dp] : dp]))!
-        return { x,z,lat:1 as const,y:protoTileY(L2),order:0,type:model.t,r:model.r }
-      })
-      if (outline.some(t => sources.some(u => {
-        const drop = u.y + DECK_TOP + (u.type === 'ramp' ? STEP : 0) - protoDeckTopY(L2)
-        return minTileDistXZ(t,u) < maxDropDashGlideReachM(Math.max(0,drop)) + 10
-      }))) continue
-      b.forbid.add(b.k(1, chx, chz))
-      b.forbid.add(b.k(1, ch2x, ch2z))
-      const gNodes = ringCoords.map(([rx, rz]) => b.addFlat(1, rx, rz, L2, 2, 'layer2Green'))
-      b.linkFlat(gNodes[0], gNodes[1], dp)
-      b.linkFlat(gNodes[0], gNodes[2], awayDir)
-      b.linkFlat(gNodes[1], gNodes[3], awayDir)
-      b.linkFlat(gNodes[2], gNodes[3], dp)
-      b.reserveBowlCorner(1, vx, vz)
-      greenIslandNodes.push(...gNodes)
-      const gc = cornerWorld(1, vx, vz)
-      greenBowl = { x: gc.x, z: gc.z, top: protoDeckTopY(L2), deckLevel: L2 }
-
-      // Closed pier edges: shore edge at +10 m, island near edge at 118 m -> 108 m channel.
-      // LAB-82c: the guaranteed crossing is a sparse organic meandering scatter of SMALL pads, indistinguishable from the
-      // ambient field: diameters 3-7 m (occasional 8-9 m), sparse 8-14 m edge-to-edge hops (players can double jump + dash
-      // while carrying, ~18-20 m), lateral wander, plus small flanking pads (2-6 m). Walkability (BFS hop <= 15 m) is
-      // enforced by construction and re-checked by BFS in verify-vertical-proto.ts.
-      lilypadChannelM = 2 * CELL - 2 * PIER_HALF
-      const sc = cellCenter(1, shore.gx, shore.gz)
-      const perp: Dir = dp // lateral direction toward the second channel cell / second near island tile
-      type Pad = { a: number; u: number; d: number }
-      const padsL: Pad[] = []
-      // keep every pad clear of all tile footprints in plan (piers of lower tiles rise through the water too)
-      const tileBoxesAll = b.toPlaced().flatMap(t => tileWalkBoxes(t))
-      const clearOfTiles = (a: number, u: number, d: number) => {
-        const px = sc.x + DX[awayDir] * (PIER_HALF + a) + DX[dp] * u
-        const pz = sc.z + DZ[awayDir] * (PIER_HALF + a) + DZ[dp] * u
-        const rr = d / 2 + 1.0
-        for (const bx of tileBoxesAll) {
-          const cx = Math.max(bx.x0, Math.min(px, bx.x1)), cz = Math.max(bx.z0, Math.min(pz, bx.z1))
-          if ((px - cx) ** 2 + (pz - cz) ** 2 < rr * rr) return false
-        }
-        return true
-      }
-      const sepOk = (a: number, u: number, d: number) => padsL.every(p => Math.hypot(p.a - a, p.u - u) >= (p.d + d) / 2 + 3.0)
-      // reachable lateral band at channel coordinate a (0 = shore edge, 108 = island edge): shore face is 20 m wide
-      // (u in [-10, 10] from the shore centre); island near face spans the two near island tiles.
-      const uLo = -10, uHi = 74
-      const margin = 1.5
-      // walk from the shore: candidate pads chosen randomly ahead, within hop reach of the reachable set
-      type Node = { a: number; u: number; r: number; src: number }
-      const reach: Node[] = [{ a: 0, u: 0, r: 0, src: -1 }]
-      const pathIdx: number[] = []
-      let guard = 0
-      const snakePhase = rand() * Math.PI * 2
-      const snakeAmp = 16 + rand() * 8
-      const snakeFreq = 1.0 + rand() * 0.8
-      while (guard++ < 60) {
-        // reached island?
-        if (reach.some(n => 108 - n.a - n.r <= 14.0 && n.a + n.r < 108 + 0.01)) break
-        let placed = false
-        for (let tries = 0; tries < 80 && !placed; tries++) {
-          const d = rand() < 0.12 ? 8 + rand() * 1 : 3 + rand() * 4
-          const r = d / 2
-          const from = reach[Math.floor(rand() * reach.length)]
-          const hop = 8.0 + rand() * 6.0
-          const stepA = from.r + hop + r
-          const a = from.a + stepA * (0.75 + rand() * 0.35)
-          if (a - r < 1.0) continue
-          const t = Math.min(1, Math.max(0, a / 108))
-          const target = 32 + snakeAmp * Math.sin(snakePhase + t * Math.PI * snakeFreq) * Math.sin(Math.PI * t) + (rand() - 0.5) * 10
-          let u = from.u + (target - from.u) * (0.35 + rand() * 0.5) + (rand() - 0.5) * 8
-          const lo = (a < 22 ? uLo : uLo - 22) + r + margin
-          const hi = (a > 86 ? uHi : uHi + 22) - r - margin
-          if (lo > hi) continue
-          u = Math.min(hi, Math.max(lo, u))
-          // connectivity: edge gap from 'from' must be <= 7.0 (margin under 7.5)
-          const gap = Math.hypot(a - from.a, u - from.u) - r - from.r
-          if (gap > 14.0 || gap < 7.0) continue
-          if (108 - a - r < -0.01) continue
-          if (!sepOk(a, u, d) || !clearOfTiles(a, u, d)) continue
-          padsL.push({ a, u, d })
-          reach.push({ a, u, r, src: padsL.length - 1 })
-          pathIdx.push(padsL.length - 1)
-          placed = true
-        }
-        if (!placed) break
-      }
-      const pathOk = reach.some(n => 108 - n.a - n.r <= 14.0 && n.a + n.r < 108 + 0.01)
-      if (!pathOk) return null
-      // flanking / branching scatter around the channel
-      const flankTarget = 10 + Math.floor(rand() * 6)
-      let flank = 0
-      for (let tries = 0; tries < 400 && flank < flankTarget; tries++) {
-        const d = rand() < 0.6 ? 2 + rand() * 3 : 5 + rand() * 2.5
-        const r = d / 2
-        const a = -6 + rand() * 120
-        const u = -44 + rand() * 150
-        if (a - r < -14 || a + r > 122) continue
-        if (!sepOk(a, u, d) || !clearOfTiles(a, u, d)) continue
-        padsL.push({ a, u, d })
-        flank++
-      }
-      lilypads = padsL.map(p => ({
-        x: r3(sc.x + DX[awayDir] * (PIER_HALF + p.a) + DX[perp] * p.u),
-        z: r3(sc.z + DZ[awayDir] * (PIER_HALF + p.a) + DZ[perp] * p.u),
-        diameter: r3(p.d),
-        yaw: Math.floor(rand() * 360),
-        yOffset: 0.0,
-      }))
-      lilyShore = { x: sc.x + DX[awayDir] * PIER_HALF, z: sc.z + DZ[awayDir] * PIER_HALF, ux: DX[perp], uz: DZ[perp], ax: DX[awayDir], az: DZ[awayDir] }
-      break outerGreen
-    }
-  }
-  if (!greenBowl || !lilypads) return null
-  // Keep later piers and arms clear of the guaranteed water crossing.
-  {
-    for (const pad of lilypads!) for (const lat of [0, 1] as const) {
-      const x = Math.floor((pad.x - MAZE_ORIGIN) / CELL - lat / 2)
-      const z = Math.floor((pad.z - MAZE_ORIGIN) / CELL - lat / 2)
-      for (let i = x-1; i <= x+1; i++) for (let j = z-1; j <= z+1; j++) {
-        const c = cellCenter(lat,i,j)
-        const dx = Math.abs(c.x-pad.x), dz = Math.abs(c.z-pad.z)
-        const margin = pad.diameter/2 + 1
-        if (Math.max(dx,dz) < HALF_CELL+margin && Math.min(dx,dz) < PIER_HALF+margin)
-          b.forbid.add(b.k(lat,i,j))
-      }
-    }
-  }
   // ── 6. DESCENT L2 (F4, lat=1) → L3 (F2, lat=0) via 2 ramps + CLOSED 2x2 landing ring + transition-b ──
   // LAB-87: enumerate and pick the descent whose Level 3 seed lands closest to the Level 1 tower centre (turn back inward).
   let l3Seed: CellNode | null = null
@@ -1223,9 +1011,8 @@ function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expe
                 if (plannedCross(x, z)) continue
                 if (b.isFree(0, x, z) && b.cellCrossOk(0, x, z, L3)) room++
               }
-              const returnPenalty = Math.max(0, Math.hypot(cn.x - greenBowl.x, cn.z - greenBowl.z) - 280) / 40
               const distL1 = Math.hypot(cn.x - l1Centre.x, cn.z - l1Centre.z) / CELL
-              cands.push({ start, d1, d2, dp, r1: [r1x, r1z], m: [mx, mz], r2: [r2x, r2z], ring, tb, next: [mNextX, mNextZ], score: distL1 * 1.3 + (dist / CELL) * 0.6 + returnPenalty + rand() * 0.6 + (room === 0 ? 50 : 0) - Math.min(room, 2) * 0.3 - under2 * 3.0 })
+              cands.push({ start, d1, d2, dp, r1: [r1x, r1z], m: [mx, mz], r2: [r2x, r2z], ring, tb, next: [mNextX, mNextZ], score: distL1 * 1.3 + (dist / CELL) * 0.6 + rand() * 0.6 + (room === 0 ? 50 : 0) - Math.min(room, 2) * 0.3 - under2 * 3.0 })
             }
           }
         }
@@ -1287,51 +1074,43 @@ function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expe
   }
   l3Nodes = [...b.nodes.values()].filter(n => n.lat === 0 && n.tag === 'layer3' && n.kind === 'flat')
   if (l3Nodes.length < 20) return null
-  // Place Green orb on a Level 3 high walk, one floor below the crossing
-  const l3EntryC = cellCenter(0, l3Seed.gx, l3Seed.gz)
+  // ── 7b. LAYER 3 BOWL & ORB (Yellow #FFE000 — Main lat=0, L3) ──
+  const l3Corners = shuffled(b.framedCorners(0, L3, 'layer3'), rand)
+  if (!l3Corners.length) return null
+  const c3 = l3Corners[0]
+  b.reserveBowlCorner(0, c3.vx, c3.vz)
+  const yellowC = cornerWorld(0, c3.vx, c3.vz)
+  const yellowBowl: BowlSpot = { x: yellowC.x, z: yellowC.z, top: protoDeckTopY(L3), deckLevel: L3 }
   const l3ByDist = [...l3Nodes].sort((a, c) => {
     const ca = cellCenter(0, a.gx, a.gz), cc = cellCenter(0, c.gx, c.gz)
-    return Math.hypot(cc.x - l3EntryC.x, cc.z - l3EntryC.z) - Math.hypot(ca.x - l3EntryC.x, ca.z - l3EntryC.z)
+    return Math.hypot(cc.x - yellowC.x, cc.z - yellowC.z) - Math.hypot(ca.x - yellowC.x, ca.z - yellowC.z)
   })
-  const hops = walkingDistances(b, l3Seed)
-  if (recipe) {
-    const cost = (n: CellNode) => Math.abs((hops.get(n) ?? 999) - recipe.green.card.greenHops)
-    l3ByDist.sort((a, c) => cost(a) - cost(c))
-  }
-  const walk = recipe ? highWalk(b, l3ByDist.filter(n => hops.has(n)), rand) : undefined
-  if (recipe && !walk) return null
-  // Preserve the route to the actual foot of the pickup ramp when carving.
-  const greenOrbTile = walk?.base ?? l3ByDist[Math.floor(rand() * Math.min(4, l3ByDist.length))]
-  const greenPickup = walk?.top ?? greenOrbTile
-  const greenOrbC = cellCenter(0, greenPickup.gx, greenPickup.gz)
-  const greenOrb: OrbSpot = { x: greenOrbC.x, z: greenOrbC.z, deck: protoDeckTopY(greenPickup.level), deckLevel: greenPickup.level }
+  const yellowOrbTile = l3ByDist[Math.floor(rand() * Math.min(3, l3ByDist.length))]
+  const yellowOrbC = cellCenter(0, yellowOrbTile.gx, yellowOrbTile.gz)
+  const yellowOrb: OrbSpot = { x: yellowOrbC.x, z: yellowOrbC.z, deck: protoDeckTopY(L3), deckLevel: L3 }
+  extraLayers.push({ layer: 3, floor: L3, lat: 0, id: 'yellow', color: [1.0, 0.878431, 0.0], bowl: yellowBowl, orb: yellowOrb })
 
-  // Two ramps and a landing lead to the finish, preferring a lat=1 undercroft directly beneath L3 (or scored lat=0 under L2).
-  let whiteBowl: BowlSpot | null = null
-  {
-    type D30Lat1 = {
-      start: CellNode; d1: Dir; dSide?: Dir; d2: Dir; side: Dir
-      r1: [number, number]; m: [number, number]; m2?: [number, number]; r2: [number, number]; t: [number, number]
-      ring: Array<[number, number]>; vx: number; vz: number; pair: ReturnType<typeof transBShiftedPair>; score: number
+  // ── 8. LOWER LAYERS (L4 Orange lat=1, L5 Violet + Green Island lat=0, L6 Green Orb lat=1) → L7 FINISH (lat=1 F0) ──
+  // Helper: descend 2 ramps + transition-b from main lat=0 (fromLevel) to shifted lat=1 (toLevel), then grow + place bowl & orb.
+  const buildShiftedLowerLayer = (
+    fromNodes: CellNode[],
+    fromLevel: number,
+    toLevel: number,
+    layerNum: number,
+    descTag: 'desc34' | 'desc56',
+    layerTag: 'layer4' | 'layer6',
+    id: 'cyan' | 'yellow' | 'orange' | 'violet' | null,
+    color: [number, number, number] | null,
+    targetCells: number,
+  ): { seed: CellNode; nodes: CellNode[] } | null => {
+    type Cand = {
+      start: CellNode; d1: Dir; d2: Dir
+      r1: [number, number]; m: [number, number]; r2: [number, number]; t: [number, number]
+      pair: ReturnType<typeof transBShiftedPair>; score: number
     }
-    const cands1: D30Lat1[] = []
-    const pushLat1 = (start: CellNode, d1: Dir, dSide: Dir | undefined, d2: Dir, r1: [number, number], m: [number, number], m2: [number, number] | undefined, r2: [number, number], t: [number, number]) => {
-      const pair = transBShiftedPair(t[0], t[1], d2)
-      if (!b.isFree(1, pair.s1[0], pair.s1[1]) || !b.isFree(1, pair.s2[0], pair.s2[1])) return
-      for (const side of [d2, OPP[d2]] as Dir[]) {
-        const s3: [number, number] = [pair.s1[0] + DX[side], pair.s1[1] + DZ[side]]
-        const s4: [number, number] = [pair.s2[0] + DX[side], pair.s2[1] + DZ[side]]
-        const ring: Array<[number, number]> = [pair.s1, pair.s2, s3, s4]
-        if (!b.isFree(1, s3[0], s3[1]) || !b.isFree(1, s4[0], s4[1])) continue
-        const vx = Math.max(...ring.map(p => p[0])), vz = Math.max(...ring.map(p => p[1]))
-        if (!b.isBowlCornerClear(1, vx, vz)) continue
-        const ov = ring.reduce((acc, [rx, rz]) => acc + b.overlayScore(1, rx, rz, finishFloor), 0)
-        const wc = cornerWorld(1, vx, vz)
-        const dist = Math.hypot(wc.x - coreCentre.x, wc.z - coreCentre.z) / CELL
-        cands1.push({ start, d1, dSide, d2, side, r1, m, m2, r2, t, ring, vx, vz, pair, score: ov * 4.0 - dist * 0.8 + rand() * 0.5 })
-      }
-    }
-    for (const start of l3Nodes) {
+    const cands: Cand[] = []
+    for (const start of fromNodes) {
+      if (start.kind !== 'flat' || start.lat !== 0 || start.level !== fromLevel) continue
       for (const d1 of ALL_DIRS) {
         if (start.open.has(d1)) continue
         const r1x = start.gx + DX[d1], r1z = start.gz + DZ[d1]
@@ -1341,57 +1120,356 @@ function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expe
           const r2x = mx + DX[d2], r2z = mz + DZ[d2]
           const tx = r2x + DX[d2], tz = r2z + DZ[d2]
           if (!b.isFree(0, r2x, r2z) || !b.isFree(0, tx, tz)) continue
-          pushLat1(start, d1, undefined, d2, [r1x, r1z], [mx, mz], undefined, [r2x, r2z], [tx, tz])
-        }
-        // Folded U-turn back underneath L3!
-        for (const dSide of [rotDir(d1, 1), rotDir(d1, 3)] as Dir[]) {
-          const m2x = mx + DX[dSide], m2z = mz + DZ[dSide]
-          const d2 = OPP[d1]
-          const r2x = m2x + DX[d2], r2z = m2z + DZ[d2]
-          const tx = r2x + DX[d2], tz = r2z + DZ[d2]
-          if (!b.isFree(0, m2x, m2z) || !b.isFree(0, r2x, r2z) || !b.isFree(0, tx, tz)) continue
-          pushLat1(start, d1, dSide, d2, [r1x, r1z], [mx, mz], [m2x, m2z], [r2x, r2z], [tx, tz])
+          const pair = transBShiftedPair(tx, tz, d2)
+          if (!b.isFree(1, pair.s1[0], pair.s1[1]) || !b.isFree(1, pair.s2[0], pair.s2[1])) continue
+          const ca = cellCenter(1, pair.s1[0], pair.s1[1]), cb = cellCenter(1, pair.s2[0], pair.s2[1])
+          const dist = Math.hypot((ca.x + cb.x) / 2 - coreCentre.x, (ca.z + cb.z) / 2 - coreCentre.z) / CELL
+          const ov = b.overlayScore(1, pair.s1[0], pair.s1[1], toLevel) + b.overlayScore(1, pair.s2[0], pair.s2[1], toLevel)
+          const descOvW = layerNum >= 6 ? 9.0 : 5.0
+          const descDistW = layerNum >= 6 ? 2.6 : 1.6
+          cands.push({ start, d1, d2, r1: [r1x, r1z], m: [mx, mz], r2: [r2x, r2z], t: [tx, tz], pair, score: ov * descOvW - dist * descDistW + rand() * 0.6 })
         }
       }
     }
-    cands1.sort((a, c) => c.score - a.score)
-    for (const c of cands1.filter(x => x.ring.some(([rx, rz]) => b.overlayScore(1, rx, rz, finishFloor) >= 2)).slice(0, 20)) {
+    cands.sort((a, c) => c.score - a.score)
+    for (const c of cands.slice(0, 36)) {
       const before = new Map(b.nodes)
       c.start.open.add(c.d1)
-      b.addRamp(0, c.r1[0], c.r1[1], L3 - 1, OPP[c.d1], 0, 'desc30')
-      const mid = b.addFlat(0, c.m[0], c.m[1], L3 - 1, 0, 'desc30')
-      if (c.dSide !== undefined && c.m2) {
-        mid.open.add(OPP[c.d1]); mid.open.add(c.dSide)
-        const mid2 = b.addFlat(0, c.m2[0], c.m2[1], L3 - 1, 0, 'desc30')
-        mid2.open.add(OPP[c.dSide]); mid2.open.add(c.d2)
-      } else {
-        mid.open.add(OPP[c.d1]); mid.open.add(c.d2)
-      }
-      b.addRamp(0, c.r2[0], c.r2[1], finishFloor, OPP[c.d2], 0, 'desc30')
-      b.addTransB(c.t[0], c.t[1], finishFloor, c.d2, 0, 'desc30')
-      const f = c.ring.map(([a, g]) => b.addFlat(1, a, g, finishFloor, 0, 'finish'))
-      b.linkFlat(f[0], f[1], c.pair.d1)
-      b.linkFlat(f[2], f[3], c.pair.d1)
-      b.linkFlat(f[0], f[2], c.side)
-      b.linkFlat(f[1], f[3], c.side)
-      if (b.layoutCrossOk()) {
-        b.reserveBowlCorner(1, c.vx, c.vz)
-        whiteBowl = { ...cornerWorld(1, c.vx, c.vz), top: protoDeckTopY(finishFloor), deckLevel: finishFloor }
-        break
+      b.addRamp(0, c.r1[0], c.r1[1], fromLevel - 1, OPP[c.d1], 0, descTag)
+      const mid = b.addFlat(0, c.m[0], c.m[1], fromLevel - 1, 0, descTag)
+      mid.open.add(OPP[c.d1]); mid.open.add(c.d2)
+      b.addRamp(0, c.r2[0], c.r2[1], toLevel, OPP[c.d2], 0, descTag)
+      b.addTransB(c.t[0], c.t[1], toLevel, c.d2, 0, descTag)
+      const sA = b.addFlat(1, c.pair.s1[0], c.pair.s1[1], toLevel, 0, layerTag)
+      const sB = b.addFlat(1, c.pair.s2[0], c.pair.s2[1], toLevel, 0, layerTag)
+      b.linkFlat(sA, sB, c.pair.d1)
+      if (!b.layoutCrossOk()) { c.start.open.delete(c.d1); b.nodes = before; continue }
+      const growOpts = layerNum >= 6
+        ? { attract: coreCentre, attractW: 18.0, overlayW: 20.0, crossW: 30.0, jitter: 0.6 }
+        : { attract: coreCentre, attractW: 12.0, overlayW: 12.0, crossW: 12.0, jitter: 0.9 }
+      const grown = b.growRings(1, toLevel, 0, layerTag, targetCells, rand, true, undefined, undefined, growOpts)
+      if (id && color) {
+        const corners = b.framedCorners(1, toLevel, layerTag)
+        if (grown.length >= 6 && corners.length > 0 && b.layoutCrossOk()) {
+          const pickC = corners[Math.floor(rand() * corners.length)]
+          b.reserveBowlCorner(1, pickC.vx, pickC.vz)
+          const bc = cornerWorld(1, pickC.vx, pickC.vz)
+          const bowl: BowlSpot = { x: bc.x, z: bc.z, top: protoDeckTopY(toLevel), deckLevel: toLevel }
+          const byDist = [...grown].sort((p, q) => {
+            const cp = cellCenter(1, p.gx, p.gz), cq = cellCenter(1, q.gx, q.gz)
+            return Math.hypot(cq.x - bc.x, cq.z - bc.z) - Math.hypot(cp.x - bc.x, cp.z - bc.z)
+          })
+          const orbTile = byDist[Math.floor(rand() * Math.min(3, byDist.length))]
+          const oc = cellCenter(1, orbTile.gx, orbTile.gz)
+          const orb: OrbSpot = { x: oc.x, z: oc.z, deck: protoDeckTopY(toLevel), deckLevel: toLevel }
+          extraLayers.push({ layer: layerNum, floor: toLevel, lat: 1, id, color, bowl, orb })
+          return { seed: sA, nodes: grown }
+        }
+      } else if (grown.length >= 8 && b.layoutCrossOk()) {
+        return { seed: sA, nodes: grown }
       }
       c.start.open.delete(c.d1)
       b.nodes = before
     }
+    return null
   }
-  // Fallback: lat=0 finish ring scored by overlay under L2 and proximity to the stacked core
-  if (!whiteBowl) {
-    type D30Lat0 = {
+
+  // Helper: descend 2 ramps + 2x2 landing ring + transition-b from shifted lat=1 (fromLevel) to main lat=0 (toLevel), then grow + place bowl & orb.
+  const buildMainLowerLayer = (
+    fromNodes: CellNode[],
+    fromLevel: number,
+    toLevel: number,
+    layerNum: number,
+    descTag: 'desc45',
+    layerTag: 'layer5',
+    id: 'cyan' | 'yellow' | 'orange' | 'violet' | null,
+    color: [number, number, number] | null,
+    targetCells: number,
+  ): { seed: CellNode; nodes: CellNode[] } | null => {
+    type Cand = {
+      start: CellNode; d1: Dir; d2: Dir; dp: Dir
+      r1: [number, number]; m: [number, number]; r2: [number, number]
+      ring: Array<[number, number]>; tb: { mx: number; mz: number; r: Dir }; next: [number, number]; score: number
+    }
+    const cands: Cand[] = []
+    for (const start of fromNodes) {
+      if (start.kind !== 'flat' || start.lat !== 1 || start.level !== fromLevel) continue
+      for (const d1 of ALL_DIRS) {
+        if (start.open.has(d1)) continue
+        const r1x = start.gx + DX[d1], r1z = start.gz + DZ[d1]
+        const mx = r1x + DX[d1], mz = r1z + DZ[d1]
+        if (!b.isFree(1, r1x, r1z) || !b.isFree(1, mx, mz)) continue
+        for (const d2 of [d1, rotDir(d1, 1), rotDir(d1, 3)] as Dir[]) {
+          const r2x = mx + DX[d2], r2z = mz + DZ[d2]
+          const s0x = r2x + DX[d2], s0z = r2z + DZ[d2]
+          if (!b.isFree(1, r2x, r2z) || !b.isFree(1, s0x, s0z)) continue
+          for (const dp of [rotDir(d2, 1), rotDir(d2, 3)] as Dir[]) {
+            const ring: Array<[number, number]> = [
+              [s0x, s0z],
+              [s0x + DX[d2], s0z + DZ[d2]],
+              [s0x + DX[dp], s0z + DZ[dp]],
+              [s0x + DX[d2] + DX[dp], s0z + DZ[d2] + DZ[dp]],
+            ]
+            if (!ring.every(([rx, rz]) => b.isFree(1, rx, rz))) continue
+            const tbCands = [
+              ...mainTransBCandidatesForShiftedEdge(s0x, s0z, dp),
+              ...mainTransBCandidatesForShiftedEdge(ring[1][0], ring[1][1], dp),
+            ]
+            for (const tb of tbCands) {
+              if (!b.isFree(0, tb.mx, tb.mz)) continue
+              const nx = tb.mx + DX[OPP[tb.r]], nz = tb.mz + DZ[OPP[tb.r]]
+              if (!b.isFree(0, nx, nz)) continue
+              const cn = cellCenter(0, nx, nz)
+              const dist = Math.hypot(cn.x - coreCentre.x, cn.z - coreCentre.z) / CELL
+              const ov = b.overlayScore(0, nx, nz, toLevel)
+              cands.push({ start, d1, d2, dp, r1: [r1x, r1z], m: [mx, mz], r2: [r2x, r2z], ring, tb, next: [nx, nz], score: ov * 7.0 - dist * 2.2 + rand() * 0.6 })
+            }
+          }
+        }
+      }
+    }
+    cands.sort((a, c) => c.score - a.score)
+    for (const c of cands.slice(0, 36)) {
+      const before = new Map(b.nodes)
+      c.start.open.add(c.d1)
+      b.addRamp(1, c.r1[0], c.r1[1], fromLevel - 1, OPP[c.d1], 0, descTag)
+      const mid = b.addFlat(1, c.m[0], c.m[1], fromLevel - 1, 0, descTag)
+      mid.open.add(OPP[c.d1]); mid.open.add(c.d2)
+      b.addRamp(1, c.r2[0], c.r2[1], toLevel, OPP[c.d2], 0, descTag)
+      const rn = c.ring.map(([rx, rz]) => b.addFlat(1, rx, rz, toLevel, 0, descTag))
+      rn[0].open.add(OPP[c.d2])
+      b.linkFlat(rn[0], rn[1], c.d2)
+      b.linkFlat(rn[2], rn[3], c.d2)
+      b.linkFlat(rn[0], rn[2], c.dp)
+      b.linkFlat(rn[1], rn[3], c.dp)
+      b.addTransB(c.tb.mx, c.tb.mz, toLevel, c.tb.r, 0, descTag)
+      const seedN = b.addFlat(0, c.next[0], c.next[1], toLevel, 0, layerTag)
+      seedN.open.add(c.tb.r)
+      if (!b.layoutCrossOk()) { c.start.open.delete(c.d1); b.nodes = before; continue }
+      const grown = b.growRings(0, toLevel, 0, layerTag, targetCells, rand, true, undefined, undefined, { attract: coreCentre, attractW: 15.0, overlayW: 16.0, crossW: 22.0, jitter: 0.7 })
+      const corners = b.framedCorners(0, toLevel, layerTag)
+      if (grown.length >= 6 && (!id || corners.length > 0) && b.layoutCrossOk()) {
+        if (id && color) {
+          const pickC = corners[Math.floor(rand() * corners.length)]
+          b.reserveBowlCorner(0, pickC.vx, pickC.vz)
+          const bc = cornerWorld(0, pickC.vx, pickC.vz)
+          const bowl: BowlSpot = { x: bc.x, z: bc.z, top: protoDeckTopY(toLevel), deckLevel: toLevel }
+          const byDist = [...grown].sort((p, q) => {
+            const cp = cellCenter(0, p.gx, p.gz), cq = cellCenter(0, q.gx, q.gz)
+            return Math.hypot(cq.x - bc.x, cq.z - bc.z) - Math.hypot(cp.x - bc.x, cp.z - bc.z)
+          })
+          const orbTile = byDist[Math.floor(rand() * Math.min(3, byDist.length))]
+          const oc = cellCenter(0, orbTile.gx, orbTile.gz)
+          const orb: OrbSpot = { x: oc.x, z: oc.z, deck: protoDeckTopY(toLevel), deckLevel: toLevel }
+          extraLayers.push({ layer: layerNum, floor: toLevel, lat: 0, id, color, bowl, orb })
+        }
+        return { seed: seedN, nodes: grown }
+      }
+      c.start.open.delete(c.d1)
+      b.nodes = before
+    }
+    return null
+  }
+
+  const l4Built = buildShiftedLowerLayer(l3Nodes, L3, L4, 4, 'desc34', 'layer4', 'violet', [0.66, 0.33, 0.97], 18 + Math.floor(rand() * 4))
+  if (!l4Built) return null
+  const l4Nodes = l4Built.nodes
+
+  // ── 8b. GREEN ISLAND & LILYPAD CROSSING ON LEVEL 4 (Shifted lat=1, L4 = deck 132.58 m) ──
+  // Violet sits on L4 mainland; lifting Violet refloats the pads to sw3 (130.78 m) to carry Green across.
+  const greenIslandNodes: CellNode[] = []
+  type GreenPlacement = { greenBowl: BowlSpot; lilypads: BridgeLilyPad[]; lilyShore: { x: number; z: number; ux: number; uz: number; ax: number; az: number }; lilypadChannelM: number }
+  const tryPlaceGreenIslandOnL4 = (candidateShores: CellNode[]): GreenPlacement | null => {
+    const shores = shuffled(candidateShores, rand).sort((a, c) => {
+      const da = cellCenter(1, a.gx, a.gz), dc = cellCenter(1, c.gx, c.gz)
+      return Math.hypot(dc.x - coreCentre.x, dc.z - coreCentre.z) - Math.hypot(da.x - coreCentre.x, da.z - coreCentre.z)
+    })
+    const sources = b.toPlaced()
+    for (const shore of shores) for (const awayDir of shuffled(ALL_DIRS, rand)) {
+      if (shore.open.has(awayDir)) continue
+      const chx = shore.gx + DX[awayDir], chz = shore.gz + DZ[awayDir]
+      if (!b.isFree(1, chx, chz)) continue
+      const g0x = shore.gx + 2 * DX[awayDir], g0z = shore.gz + 2 * DZ[awayDir]
+      for (const dp of shuffled([rotDir(awayDir, 1), rotDir(awayDir, 3)] as Dir[], rand)) {
+        const ringCoords: Array<[number, number]> = [
+          [g0x, g0z],
+          [g0x + DX[dp], g0z + DZ[dp]],
+          [g0x + DX[awayDir], g0z + DZ[awayDir]],
+          [g0x + DX[awayDir] + DX[dp], g0z + DZ[awayDir] + DZ[dp]],
+        ]
+        if (!ringCoords.every(([rx, rz]) => b.isFree(1, rx, rz) && b.cellCrossOk(1, rx, rz, L4))) continue
+        const ch2x = chx + DX[dp], ch2z = chz + DZ[dp]
+        if (!b.isFree(1, ch2x, ch2z)) continue
+        const vx = Math.max(...ringCoords.map(c => c[0]))
+        const vz = Math.max(...ringCoords.map(c => c[1]))
+        if (!b.isBowlCornerClear(1, vx, vz)) continue
+
+        // Test the island perimeter against all L1..L4 tiles so no orb can be carried/dropped/thrown onto the island.
+        const outline = ringCoords.map(([x, z], i) => {
+          const model = tileFor(new Set<Dir>([i < 2 ? awayDir : OPP[awayDir], i % 2 ? OPP[dp] : dp]))!
+          return { x, z, y: protoTileY(L4), order: 0, type: model.t, r: model.r, lat: 1 } as Placed
+        })
+        if (outline.some(t => sources.some(u => {
+          const drop = Math.max(0, u.y + DECK_TOP + (u.type === 'ramp' ? STEP : 0) - protoDeckTopY(L4))
+          return minTileDistXZ(t, u) < Math.max(90, maxCarryDropDashReachM(drop) + 15)
+        }))) continue
+
+        b.forbid.add(b.k(1, chx, chz))
+        b.forbid.add(b.k(1, ch2x, ch2z))
+        const gNodes = ringCoords.map(([rx, rz]) => b.addFlat(1, rx, rz, L4, 0, 'layer5Green'))
+        b.linkFlat(gNodes[0], gNodes[1], dp)
+        b.linkFlat(gNodes[0], gNodes[2], awayDir)
+        b.linkFlat(gNodes[1], gNodes[3], awayDir)
+        b.linkFlat(gNodes[2], gNodes[3], dp)
+        b.reserveBowlCorner(1, vx, vz)
+        greenIslandNodes.push(...gNodes)
+        const gc = cornerWorld(1, vx, vz)
+        const greenBowl: BowlSpot = { x: gc.x, z: gc.z, top: protoDeckTopY(L4), deckLevel: L4 }
+
+        const lilypadChannelM = 2 * CELL - 2 * PIER_HALF
+        const sc = cellCenter(1, shore.gx, shore.gz)
+        const perp: Dir = dp
+        type Pad = { a: number; u: number; d: number }
+        const padsL: Pad[] = []
+        const tileBoxesAll = b.toPlaced().flatMap(t => tileWalkBoxes(t))
+        const clearOfTiles = (a: number, u: number, d: number) => {
+          const px = sc.x + DX[awayDir] * (PIER_HALF + a) + DX[dp] * u
+          const pz = sc.z + DZ[awayDir] * (PIER_HALF + a) + DZ[dp] * u
+          const rr = d / 2 + 1.0
+          for (const bx of tileBoxesAll) {
+            const cx = Math.max(bx.x0, Math.min(px, bx.x1)), cz = Math.max(bx.z0, Math.min(pz, bx.z1))
+            if ((px - cx) ** 2 + (pz - cz) ** 2 < rr * rr) return false
+          }
+          return true
+        }
+        const sepOk = (a: number, u: number, d: number) => padsL.every(p => Math.hypot(p.a - a, p.u - u) >= (p.d + d) / 2 + 3.0)
+        const uLo = -10, uHi = 74
+        const margin = 1.5
+        type Node = { a: number; u: number; r: number; src: number }
+        const reach: Node[] = [{ a: 0, u: 0, r: 0, src: -1 }]
+        let guard = 0
+        const snakePhase = rand() * Math.PI * 2
+        const snakeAmp = 16 + rand() * 8
+        const snakeFreq = 1.0 + rand() * 0.8
+        while (guard++ < 60) {
+          if (reach.some(n => 108 - n.a - n.r <= 14.0 && n.a + n.r < 108 + 0.01)) break
+          let placed = false
+          for (let tries = 0; tries < 80 && !placed; tries++) {
+            const d = rand() < 0.12 ? 8 + rand() * 1 : 3 + rand() * 4
+            const r = d / 2
+            const from = reach[Math.floor(rand() * reach.length)]
+            const hop = 8.0 + rand() * 6.0
+            const stepA = from.r + hop + r
+            const a = from.a + stepA * (0.75 + rand() * 0.35)
+            if (a - r < 1.0) continue
+            const t = Math.min(1, Math.max(0, a / 108))
+            const target = 32 + snakeAmp * Math.sin(snakePhase + t * Math.PI * snakeFreq) * Math.sin(Math.PI * t) + (rand() - 0.5) * 10
+            let u = from.u + (target - from.u) * (0.35 + rand() * 0.5) + (rand() - 0.5) * 8
+            const lo = (a < 22 ? uLo : uLo - 22) + r + margin
+            const hi = (a > 86 ? uHi : uHi + 22) - r - margin
+            if (lo > hi) continue
+            u = Math.min(hi, Math.max(lo, u))
+            const gap = Math.hypot(a - from.a, u - from.u) - r - from.r
+            if (gap > 14.0 || gap < 7.0) continue
+            if (108 - a - r < -0.01) continue
+            if (!sepOk(a, u, d) || !clearOfTiles(a, u, d)) continue
+            padsL.push({ a, u, d })
+            reach.push({ a, u, r, src: padsL.length - 1 })
+            placed = true
+          }
+          if (!placed) break
+        }
+        const pathOk = reach.some(n => 108 - n.a - n.r <= 14.0 && n.a + n.r < 108 + 0.01)
+        if (!pathOk) return null
+        const flankTarget = 10 + Math.floor(rand() * 6)
+        let flank = 0
+        for (let tries = 0; tries < 400 && flank < flankTarget; tries++) {
+          const d = rand() < 0.6 ? 2 + rand() * 3 : 5 + rand() * 2.5
+          const r = d / 2
+          const a = -6 + rand() * 120
+          const u = -44 + rand() * 150
+          if (a - r < -14 || a + r > 122) continue
+          if (!sepOk(a, u, d) || !clearOfTiles(a, u, d)) continue
+          padsL.push({ a, u, d })
+          flank++
+        }
+        const lilypads: BridgeLilyPad[] = padsL.map(p => ({
+          x: r3(sc.x + DX[awayDir] * (PIER_HALF + p.a) + DX[perp] * p.u),
+          z: r3(sc.z + DZ[awayDir] * (PIER_HALF + p.a) + DZ[perp] * p.u),
+          diameter: r3(p.d),
+          yaw: Math.floor(rand() * 360),
+          yOffset: 0.0,
+        }))
+        const lilyShore = { x: sc.x + DX[awayDir] * PIER_HALF, z: sc.z + DZ[awayDir] * PIER_HALF, ux: DX[perp], uz: DZ[perp], ax: DX[awayDir], az: DZ[awayDir] }
+        return { greenBowl, lilypads, lilyShore, lilypadChannelM }
+      }
+    }
+    return null
+  }
+
+  let greenPlacedRes = tryPlaceGreenIslandOnL4(l4Nodes)
+  if (!greenPlacedRes) {
+    // Grow a compact 4-tile peninsula spur off L4 away from the core to open a clean shoreline.
+    const curLen = l4Nodes.length
+    for (const spurDir of shuffled(ALL_DIRS, rand)) {
+      b.growRings(1, L4, 0, 'layer4', curLen + 4, rand, false, spurDir, undefined, { jitter: 1.0 })
+      const grownL4 = [...b.nodes.values()].filter(n => n.lat === 1 && n.tag === 'layer4' && n.kind === 'flat')
+      if (grownL4.length >= curLen + 2) {
+        l4Nodes.length = 0
+        l4Nodes.push(...grownL4)
+        break
+      }
+    }
+    greenPlacedRes = tryPlaceGreenIslandOnL4(l4Nodes)
+  }
+  if (!greenPlacedRes) return null
+  const { greenBowl, lilypads, lilyShore, lilypadChannelM } = greenPlacedRes
+  // Keep Layer 6 & Layer 7 piers clear of the guaranteed water crossing.
+  for (const pad of lilypads!) for (const lat of [0, 1] as const) {
+    const x = Math.floor((pad.x - MAZE_ORIGIN) / CELL - lat / 2)
+    const z = Math.floor((pad.z - MAZE_ORIGIN) / CELL - lat / 2)
+    for (let i = x - 1; i <= x + 1; i++) for (let j = z - 1; j <= z + 1; j++) {
+      const c = cellCenter(lat, i, j)
+      const dx = Math.abs(c.x - pad.x), dz = Math.abs(c.z - pad.z)
+      const margin = pad.diameter / 2 + 1
+      if (Math.max(dx, dz) < HALF_CELL + margin && Math.min(dx, dz) < PIER_HALF + margin)
+        b.forbid.add(b.k(lat, i, j))
+    }
+  }
+
+  // ── 8c. LAYER 5 (Green Orb — Main lat=0, L5 = floor 4, with high-walk ledge at floor 5 = 111.05 m) ──
+  const l5Built = buildMainLowerLayer(l4Nodes, L4, L5, 5, 'desc45', 'layer5', null, null, 18 + Math.floor(rand() * 4))
+  if (!l5Built) return null
+  const l5Seed = l5Built.seed
+  const l5Nodes = l5Built.nodes
+  const l5EntryC = cellCenter(0, l5Seed.gx, l5Seed.gz)
+  const l5ByDist = [...l5Nodes].sort((a, c) => {
+    const ca = cellCenter(0, a.gx, a.gz), cc = cellCenter(0, c.gx, c.gz)
+    return Math.hypot(cc.x - l5EntryC.x, cc.z - l5EntryC.z) - Math.hypot(ca.x - l5EntryC.x, ca.z - l5EntryC.z)
+  })
+  const l5Hops = walkingDistances(b, l5Seed)
+  if (recipe) {
+    const cost = (n: CellNode) => Math.abs((l5Hops.get(n) ?? 999) - recipe.green.card.greenHops)
+    l5ByDist.sort((a, c) => cost(a) - cost(c))
+  }
+  const greenWalk = highWalk(b, l5ByDist.filter(n => l5Hops.has(n)), rand)
+  if (recipe && !greenWalk) return null
+  const greenOrbTile = greenWalk?.base ?? l5ByDist[Math.floor(rand() * Math.min(4, l5ByDist.length))]
+  const greenPickup = greenWalk?.top ?? greenOrbTile
+  const greenOrbC = cellCenter(0, greenPickup.gx, greenPickup.gz)
+  const greenOrb: OrbSpot = { x: greenOrbC.x, z: greenOrbC.z, deck: protoDeckTopY(greenPickup.level), deckLevel: greenPickup.level }
+
+  // Layer 6 (Finish, floor 2, deck 46.448 m): 2 ramps down from Layer 5 (lat=0, F4) to a closed 2x2 finish ring on lat=0 at finishFloor=2.
+  let whiteBowl: BowlSpot | null = null
+  {
+    type D56 = {
       start: CellNode; d1: Dir; d: Dir; side: Dir
       r1: [number, number]; m: [number, number]; r2: [number, number]
       ring: Array<[number, number]>; vx: number; vz: number; score: number
     }
-    const cands0: D30Lat0[] = []
-    for (const start of l3Nodes) {
+    const candsF: D56[] = []
+    for (const start of l5Nodes) {
+      if (start.kind !== 'flat' || start.lat !== 0 || start.level !== L5) continue
       for (const d1 of ALL_DIRS) {
         if (start.open.has(d1)) continue
         const r1x = start.gx + DX[d1], r1z = start.gz + DZ[d1]
@@ -1409,75 +1487,34 @@ function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expe
             const ov = ring.reduce((acc, [a, g]) => acc + b.overlayScore(0, a, g, finishFloor), 0)
             const wc = cornerWorld(0, vx, vz)
             const dist = Math.hypot(wc.x - coreCentre.x, wc.z - coreCentre.z) / CELL
-            cands0.push({ start, d1, d, side, r1: [r1x, r1z], m: [mx, mz], r2: [rx, rz], ring, vx, vz, score: ov * 2.5 - dist * 0.8 + rand() * 0.6 })
+            const xing = b.crossings(0, vx, vz, finishFloor)
+            candsF.push({ start, d1, d, side, r1: [r1x, r1z], m: [mx, mz], r2: [rx, rz], ring, vx, vz, score: ov * 8.0 + xing * 16.0 - dist * 2.4 + rand() * 0.5 })
           }
         }
       }
     }
-    cands0.sort((a, c) => c.score - a.score)
-    for (const c of cands0.slice(0, 12)) {
+    candsF.sort((a, c) => c.score - a.score)
+    for (const c of candsF.slice(0, 32)) {
       const before = new Map(b.nodes)
       c.start.open.add(c.d1)
-      b.addRamp(0, c.r1[0], c.r1[1], L3 - 1, OPP[c.d1], 0, 'desc30')
-      const mid = b.addFlat(0, c.m[0], c.m[1], L3 - 1, 0, 'desc30')
+      b.addRamp(0, c.r1[0], c.r1[1], L5 - 1, OPP[c.d1], 0, 'desc56')
+      const mid = b.addFlat(0, c.m[0], c.m[1], L5 - 1, 0, 'desc56')
       mid.open.add(OPP[c.d1]); mid.open.add(c.d)
-      b.addRamp(0, c.r2[0], c.r2[1], finishFloor, OPP[c.d], 0, 'desc30')
+      b.addRamp(0, c.r2[0], c.r2[1], finishFloor, OPP[c.d], 0, 'desc56')
       const f = c.ring.map(([a, g]) => b.addFlat(0, a, g, finishFloor, 0, 'finish'))
       f[0].open.add(OPP[c.d])
       b.linkFlat(f[0], f[1], c.d); b.linkFlat(f[2], f[3], c.d)
       b.linkFlat(f[0], f[2], c.side); b.linkFlat(f[1], f[3], c.side)
       if (b.layoutCrossOk()) {
         b.reserveBowlCorner(0, c.vx, c.vz)
+        const beforeExtra = new Map(b.nodes)
+        b.growRings(0, finishFloor, 0, 'finish', 12, rand, true, undefined, undefined, { attract: coreCentre, attractW: 18.0, overlayW: 22.0, crossW: 34.0, jitter: 0.5 })
+        if (!b.layoutCrossOk()) b.nodes = beforeExtra
         whiteBowl = { ...cornerWorld(0, c.vx, c.vz), top: protoDeckTopY(finishFloor), deckLevel: finishFloor }
         break
       }
       c.start.open.delete(c.d1)
       b.nodes = before
-    }
-  }
-  if (!whiteBowl) {
-    // Final fallback: accept any valid lat=0 or lat=1 finish ring
-    for (const start of shuffled(l3Nodes, rand)) {
-      for (const d1 of ALL_DIRS) {
-        if (start.open.has(d1)) continue
-        const r1x = start.gx + DX[d1], r1z = start.gz + DZ[d1]
-        const mx = r1x + DX[d1], mz = r1z + DZ[d1]
-        if (!b.isFree(0, r1x, r1z) || !b.isFree(0, mx, mz)) continue
-        for (const d2 of [d1, rotDir(d1, 1), rotDir(d1, 3)] as Dir[]) {
-          const r2x = mx + DX[d2], r2z = mz + DZ[d2]
-          const tx = r2x + DX[d2], tz = r2z + DZ[d2]
-          if (!b.isFree(0, r2x, r2z) || !b.isFree(0, tx, tz)) continue
-          const pair = transBShiftedPair(tx, tz, d2)
-          if (!b.isFree(1, pair.s1[0], pair.s1[1]) || !b.isFree(1, pair.s2[0], pair.s2[1])) continue
-          for (const side of [d2, OPP[d2]] as Dir[]) {
-            const s3: [number, number] = [pair.s1[0] + DX[side], pair.s1[1] + DZ[side]]
-            const s4: [number, number] = [pair.s2[0] + DX[side], pair.s2[1] + DZ[side]]
-            const ring: Array<[number, number]> = [pair.s1, pair.s2, s3, s4]
-            if (!b.isFree(1, s3[0], s3[1]) || !b.isFree(1, s4[0], s4[1])) continue
-            const vx = Math.max(...ring.map(p => p[0])), vz = Math.max(...ring.map(p => p[1]))
-            if (!b.isBowlCornerClear(1, vx, vz)) continue
-            const before = new Map(b.nodes)
-            start.open.add(d1)
-            b.addRamp(0, r1x, r1z, L3 - 1, OPP[d1], 0, 'desc30')
-            const mid = b.addFlat(0, mx, mz, L3 - 1, 0, 'desc30')
-            mid.open.add(OPP[d1]); mid.open.add(d2)
-            b.addRamp(0, r2x, r2z, finishFloor, OPP[d2], 0, 'desc30')
-            b.addTransB(tx, tz, finishFloor, d2, 0, 'desc30')
-            const f = ring.map(([a, g]) => b.addFlat(1, a, g, finishFloor, 0, 'finish'))
-            b.linkFlat(f[0], f[1], pair.d1); b.linkFlat(f[2], f[3], pair.d1)
-            b.linkFlat(f[0], f[2], side); b.linkFlat(f[1], f[3], side)
-            if (b.layoutCrossOk()) {
-              b.reserveBowlCorner(1, vx, vz)
-              whiteBowl = { ...cornerWorld(1, vx, vz), top: protoDeckTopY(finishFloor), deckLevel: finishFloor }
-              break
-            }
-            start.open.delete(d1); b.nodes = before
-          }
-          if (whiteBowl) break
-        }
-        if (whiteBowl) break
-      }
-      if (whiteBowl) break
     }
   }
   if (!whiteBowl) return null
@@ -1486,12 +1523,12 @@ function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expe
   const alternateDescents: number[] = []
   if (recipe) {
     const branchRng = makeRng(seed ^ (attempt*8191) ^ 0x5187)
-    if (alternateDescent(b,'desc23',branchRng,greenPickup,L3)) alternateDescents.push(2)
-    if (alternateDescent(b,'desc12',branchRng,greenPickup,L1)) alternateDescents.unshift(1)
-    if (alternateDescent(b,'desc30',branchRng,greenPickup,L3)) alternateDescents.push(3)
+    if (alternateDescent(b,'desc23',branchRng,yellowOrbTile,L3)) alternateDescents.push(2)
+    if (alternateDescent(b,'desc12',branchRng,yellowOrbTile,L1)) alternateDescents.unshift(1)
   }
-  const cistern = recipe && CONFIG.cisterns.enabled && CONFIG.cisterns.count > 0 ? carveCistern(b, l3Seed, greenOrbTile, recipe.cistern,
-    makeRng(seed ^ 0x713b), [magentaBowl, blueBowl, greenBowl, whiteBowl, ...lilypads!]) : undefined
+  const allExtraBowls = extraLayers.map(e => e.bowl)
+  const cistern = recipe && CONFIG.cisterns.enabled && CONFIG.cisterns.count > 0 ? carveCistern(b, l3Seed, yellowOrbTile, recipe.cistern,
+    makeRng(seed ^ 0x713b), [magentaBowl, greenBowl, whiteBowl, ...allExtraBowls, ...lilypads!]) : undefined
 
   // ── 9. FINAL INVARIANT & METRIC VERIFICATION ──
   if (!b.layoutCrossOk()) return null
@@ -1501,8 +1538,11 @@ function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expe
     layer1: [...b.nodes.values()].filter(n => n.tag === 'layer1').length,
     layer2Blue: [...b.nodes.values()].filter(n => n.tag === 'layer2Blue').length,
     layer2Throw: [...b.nodes.values()].filter(n => n.tag === 'blueThrow').length,
-    layer2Green: [...b.nodes.values()].filter(n => n.tag === 'layer2Green').length,
+    layer5Green: [...b.nodes.values()].filter(n => n.tag === 'layer5Green').length,
     layer3: [...b.nodes.values()].filter(n => n.tag === 'layer3').length,
+    layer4: [...b.nodes.values()].filter(n => n.tag === 'layer4').length,
+    layer5: [...b.nodes.values()].filter(n => n.tag === 'layer5').length,
+    layer6: [...b.nodes.values()].filter(n => n.tag === 'layer6').length,
     finish: [...b.nodes.values()].filter(n => n.tag === 'finish').length,
   }
   const l2Total = layerCounts.layer2Blue + layerCounts.layer2Throw
@@ -1510,9 +1550,9 @@ function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expe
   if (!(l1Total >= 4 && l2Total >= 14 && layerCounts.layer3 >= 20)) return null
 
   // Verify the crossing again after adding the lower routes.
-  const greenDeck = protoDeckTopY(L2)
-  const isGreen = (p: Placed) => p.lat === 1 && greenIslandNodes.some(g => g.gx === p.x && g.gz === p.z)
-  const greenPlaced = tiles.filter(p => isGreen(p) && Math.abs(p.y - protoTileY(L2)) < 0.1)
+  const greenDeck = protoDeckTopY(L4)
+  const isGreen = (p: Placed) => Boolean(p.lat) && greenIslandNodes.some(g => g.gx === p.x && g.gz === p.z)
+  const greenPlaced = tiles.filter(p => isGreen(p) && Math.abs(p.y - protoTileY(L4)) < 0.1)
   if (greenPlaced.length !== 4) return null
   const greenSources = tiles.filter(p => {
     if (isGreen(p)) return false
@@ -1528,32 +1568,19 @@ function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expe
       const d = minTileDistXZ(gp, up)
       const topY = up.y + DECK_TOP + (up.type === 'ramp' && !up.kind ? STEP : 0)
       const drop = Math.max(0, topY - greenDeck)
-      const margin = d - maxDropDashGlideReachM(drop)
+      const margin = d - maxCarryDropDashReachM(drop)
       if (d < greenMinClearanceFromUpperM) greenMinClearanceFromUpperM = d
       if (margin < greenMinGlideMarginM) greenMinGlideMarginM = margin
       if (Math.abs(topY - protoDeckTopY(L1)) < 0.05) { if (d < greenMinClearanceFromL8M) greenMinClearanceFromL8M = d }
       else if (topY > protoDeckTopY(L1) + 0.05 && d < greenMinClearanceFromL9M) greenMinClearanceFromL9M = d
     }
   }
-  if (greenMinGlideMarginM < 10.0) return null
-  // After seating Green, the pads descend. Leave a glide back to a dry
-  // mainland landing, with a conservative allowance for aiming and takeoff.
-  const returnDecks = tiles.filter(t => t.tier === 1 && !t.kind && t.type !== 'ramp' && t.y === protoTileY(L3))
+  if (greenMinGlideMarginM < 10.0 || greenMinClearanceFromUpperM < 80.0) return null
+  // After seating Green, the pads descend to sw4. Leave a glide back from the L4 island
+  // to a dry L5 mainland landing, with a conservative allowance for aiming and takeoff.
+  const returnDecks = tiles.filter(t => !t.kind && t.type !== 'ramp' && Math.abs(t.y - protoTileY(L5)) < 0.1)
   if (!greenPlaced.some(g => returnDecks.some(t =>
     minTileDistXZ(g,t) + 32 < maxDropDashGlideReachM(g.y-t.y)))) return null
-
-  // Re-verify Blue throw L-cluster gap against ALL tiles at or above F4
-  const throwPlaced = tiles.filter(p => !p.lat && blueThrowNodes.some(n => n.gx === p.x && n.gz === p.z))
-  if (throwPlaced.length !== 4) return null
-  let finalThrowGap = Infinity
-  for (const tp of throwPlaced) {
-    for (const other of tiles) {
-      if (throwPlaced.includes(other) || other.y < protoTileY(L2) - 1.5) continue
-      const d = minTileDistXZ(tp, other)
-      if (d < finalThrowGap) finalThrowGap = d
-    }
-  }
-  if (finalThrowGap < 16.8 || finalThrowGap > 17.1) return null
 
   // Verify ZERO unmatched open arms except the intentional open ends (no ledges / caps anywhere).
   let unmatchedOpenArms = 0
@@ -1582,8 +1609,8 @@ function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expe
   if (verticalOverlayPairs < 14) return null
   // Require real Layer 2 deck overlap directly beneath Layer 1 (no more adjacent-only 0% underlap).
   {
-    const l1Boxes = tiles.filter(t => Math.round((t.y - MIN_Y) / STEP) >= L1).flatMap(tileWalkBoxes)
-    const l2Tiles = tiles.filter(t => Math.round((t.y - MIN_Y) / STEP) === L2)
+    const l1Boxes = tiles.filter(t => Math.round((t.y + STACK_DROP - MIN_Y) / STEP) >= L1).flatMap(tileWalkBoxes)
+    const l2Tiles = tiles.filter(t => Math.round((t.y + STACK_DROP - MIN_Y) / STEP) === L2)
     let l2UnderL1 = 0
     for (const t of l2Tiles) {
       if (tileWalkBoxes(t).some(a => l1Boxes.some(c => a.x0 < c.x1 - 0.01 && c.x0 < a.x1 - 0.01 && a.z0 < c.z1 - 0.01 && c.z0 < a.z1 - 0.01))) l2UnderL1++
@@ -1604,13 +1631,17 @@ function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expe
     }
   }
 
-  // Water-stage bounds verification (0..3)
+  // Water-stage bounds verification (0..5 for 6 layers)
   if (!(magentaBowl.top > sw0 + BOWL_DRY_CLEARANCE && magentaOrb.deck > sw0 + WAVE_CREST)) return null
-  if (!(blueBowl.top < sw0 && blueBowl.top > sw1 + BOWL_DRY_CLEARANCE)) return null
-  if (!(greenBowl.deckLevel === L2 && greenBowl.top < sw0 && greenBowl.top > sw1 + BOWL_DRY_CLEARANCE)) return null
-  if (!(blueOrb.deck < sw0 && blueOrb.deck > sw1 + WAVE_CREST)) return null
-  if (!(greenOrb.deck < sw1 && greenOrb.deck > sw2 + WAVE_CREST)) return null
-  if (!(whiteBowl.top < sw2 && whiteBowl.top > sw3 + BOWL_DRY_CLEARANCE)) return null
+  for (let ei = 0; ei < extraLayers.length; ei++) {
+    const el = extraLayers[ei]
+    const prevW = stageWaters[ei], curW = stageWaters[1 + ei]
+    if (!(el.bowl.top < prevW && el.bowl.top > curW + BOWL_DRY_CLEARANCE)) return null
+    if (!(el.orb.deck < prevW && el.orb.deck > curW + WAVE_CREST)) return null
+  }
+  if (!(greenBowl.deckLevel === L4 && greenBowl.top < sw2 && greenBowl.top > sw3 + BOWL_DRY_CLEARANCE)) return null
+  if (!(greenOrb.deck < sw3 && greenOrb.deck > sw4 + WAVE_CREST)) return null
+  if (!(whiteBowl.top < sw4 && whiteBowl.top > sw5 + BOWL_DRY_CLEARANCE)) return null
 
   // Max lilypad hop: true BFS (minimax) worst edge-to-edge hop on the best route from the Level 2 shore edge
   // segment to the Green island near edge segment, in the lilyShore local frame (same check as verify-vertical-proto.ts).
@@ -1646,7 +1677,7 @@ function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expe
       for (const {vx, vz} of b.framedCorners(entry.lat, entry.level, entry.tag)) {
         const c = cornerWorld(entry.lat, vx, vz)
         if (cistern?.cells.some(p => Math.abs(p.x-c.x)<44 && Math.abs(p.z-c.z)<44)) continue
-        if ([magentaBowl, blueBowl, greenBowl, whiteBowl, ...courts].some(p =>
+        if ([magentaBowl, greenBowl, whiteBowl, ...allExtraBowls, ...courts].some(p =>
           Math.abs(p.x - c.x) < 44 && Math.abs(p.z - c.z) < 44)) continue
         if (lilypads.some(p => Math.max(Math.abs(p.x-c.x), Math.abs(p.z-c.z)) < 23+p.diameter/2)) continue
         const ring = [[-1,-1],[0,-1],[0,0],[-1,0]].map(([dx,dz]) => b.get(entry.lat, vx+dx, vz+dz)!)
@@ -1661,8 +1692,46 @@ function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expe
       courts.push(choices[0])
     }
   }
+  // Lower-layer d20 theme-switch podiums (Luke, Dec 29): one per lower layer (Layers 4, 5, 6 and the Layer 7 finish)
+  // where a framed corner passes the same rules as the Layer 2 / 3 courts. A layer with no valid corner is simply
+  // skipped, so the layout never fails because of it. Uses its own RNG stream, so the upper courts are unchanged.
+  if (recipe) {
+    const lower: Array<{ layer: number; lat: Lat; level: number; tag: CellNode['tag'] }> = [
+      { layer: 4, lat: 1, level: L4, tag: 'layer4' },
+      { layer: 5, lat: 0, level: L5, tag: 'layer5' },
+      { layer: 6, lat: 0, level: finishFloor, tag: 'finish' },
+    ]
+    const lowerBowls = extraLayers.map(e => e.bowl)
+    for (const L of lower) {
+      // Arrival tile: a tile of this layer joined to the descent that lands on it (else any tile of the layer).
+      const mine = [...b.nodes.values()].filter(n => n.lat === L.lat && n.tag === L.tag && n.kind === 'flat' && n.level === L.level)
+      const arrival = mine.find(n => [...n.open].some(d => {
+        const o = b.get(n.lat, n.gx + DX[d], n.gz + DZ[d])
+        return !!o && o.tag !== L.tag && o.open.has(OPP[d])
+      })) ?? mine[0]
+      if (!arrival) continue
+      const dist = walkingDistances(b, arrival)
+      const candidates: Court[] = []
+      for (const { vx, vz } of b.framedCorners(L.lat, L.level, L.tag)) {
+        const c = cornerWorld(L.lat, vx, vz)
+        if (cistern?.cells.some(p => Math.abs(p.x - c.x) < 44 && Math.abs(p.z - c.z) < 44)) continue
+        if ([magentaBowl, greenBowl, whiteBowl, ...lowerBowls, ...courts].some(p =>
+          Math.abs(p.x - c.x) < 44 && Math.abs(p.z - c.z) < 44)) continue
+        if (lilypads.some(p => Math.max(Math.abs(p.x - c.x), Math.abs(p.z - c.z)) < 23 + p.diameter / 2)) continue
+        const ring = [[-1, -1], [0, -1], [0, 0], [-1, 0]].map(([dx, dz]) => b.get(L.lat, vx + dx, vz + dz)!)
+        if (!ring.every((n, i) => dist.has(n) && n.open.has([E, N, W, S][i] as Dir))) continue
+        const approachM = Math.min(...ring.map(n => dist.get(n)!)) * CELL + Math.hypot(HALF_CELL, HALF_CELL)
+        if (approachM > 180) continue
+        candidates.push({ ...c, layer: L.layer, top: protoDeckTopY(L.level), reward: null, approachM })
+      }
+      if (!candidates.length) continue
+      const choices = shuffled(candidates, makeRng(seed * 131 + L.layer))
+      choices.sort((a, c) => a.approachM - c.approachM)
+      courts.push(choices[0])
+    }
+  }
   if (cistern && !cisternIsClear(cistern.openings, protoDeckTopY(L3), tiles,
-    [magentaBowl, blueBowl, greenBowl, whiteBowl, ...courts])) return null
+    [magentaBowl, greenBowl, whiteBowl, ...allExtraBowls, ...courts])) return null
   const primary = cistern && carvedPool(cistern.cells, l3Seed.lat, L3, protoDeckTopY(L3), tiles)
   if (cistern && !primary) return null
   const ramps = tiles.filter(t => t.type === 'ramp').length
@@ -1674,8 +1743,9 @@ function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expe
     tiles,
     ramps,
     spawn: { x: spawnC.x, y: magentaOrb.deck + 1.5, z: spawnC.z },
-    bowls: { magenta: magentaBowl, blue: blueBowl, green: greenBowl, white: whiteBowl },
-    orbs: { magenta: magentaOrb, blue: blueOrb, green: greenOrb },
+    bowls: { magenta: magentaBowl, green: greenBowl, white: whiteBowl },
+    extraLayers,
+    orbs: { magenta: magentaOrb, green: greenOrb },
     lilypads,
     lilyShore: lilyShore!,
     stageWaters,
@@ -1686,7 +1756,7 @@ function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expe
       greenMinGlideMarginM: r3(greenMinGlideMarginM),
       greenMinClearanceFromL8M: r3(greenMinClearanceFromL8M),
       greenMinClearanceFromL9M: r3(greenMinClearanceFromL9M),
-      blueThrowGapM: r3(finalThrowGap),
+      blueThrowGapM: 0,
       blueThrowStepUpM: 0,
       verticalOverlayPairs,
       lilypadChannelM,
@@ -1699,8 +1769,14 @@ function tryBuild(seed: number, attempt: number, recipe?: ReturnType<typeof expe
   }
 }
 
+export const VERTICAL_PROTOTYPE_MAX_ATTEMPTS = 120
+
+export function tryBuildVerticalPrototype(seed: number, attempt: number): VerticalPrototypePlan | null {
+  return tryBuild(seed, attempt)
+}
+
 export function generateVerticalPrototype(seed: number): VerticalPrototypePlan {
-  for (let attempt = 0; attempt < 120; attempt++) {
+  for (let attempt = 0; attempt < VERTICAL_PROTOTYPE_MAX_ATTEMPTS; attempt++) {
     const plan = tryBuild(seed, attempt)
     if (plan) return plan
   }
@@ -1728,6 +1804,77 @@ export function layerThreeCover(tiles: Placed[]): number {
   return area ? covered / area : 0
 }
 
+export interface ExpeditionJob {
+  seed: number
+  recipe: ReturnType<typeof expedition>
+  attempt: number
+  best: VerticalPrototypePlan | undefined
+  bestScore: number
+  valid: number
+  fallback: boolean
+  fallbackAttempt: number
+  fallbackRecipe: ReturnType<typeof expedition> | null
+}
+
+function scoreExpeditionPlan(plan: VerticalPrototypePlan): number {
+  const links = plan.metrics.alternateDescents ?? []
+  // Reward optional routes without trading away the stacked core.
+  const ov = (a: WalkBox, c: WalkBox) => a.x0 < c.x1 - 0.01 && c.x0 < a.x1 - 0.01 && a.z0 < c.z1 - 0.01 && c.z0 < a.z1 - 0.01
+  const fl = (t: Placed) => Math.round((t.y + STACK_DROP - MIN_Y) / STEP)
+  const l1T = plan.tiles.filter(t => fl(t) >= 12), l2T = plan.tiles.filter(t => fl(t) === 10)
+  const l3T = plan.tiles.filter(t => fl(t) === 8), l4T = plan.tiles.filter(t => fl(t) <= 6)
+  const l1B = l1T.flatMap(tileWalkBoxes), l2B = l2T.flatMap(tileWalkBoxes), l3B = l3T.flatMap(tileWalkBoxes)
+  const l2OnL1 = l2T.filter(t => tileWalkBoxes(t).some(a => l1B.some(c => ov(a, c)))).length / Math.max(1, l2T.length)
+  const l3OnUp = l3T.filter(t => tileWalkBoxes(t).some(a => l1B.some(c => ov(a, c)) || l2B.some(c => ov(a, c)))).length / Math.max(1, l3T.length)
+  const l4OnUp = l4T.filter(t => tileWalkBoxes(t).some(a => l1B.some(c => ov(a, c)) || l2B.some(c => ov(a, c)) || l3B.some(c => ov(a, c)))).length / Math.max(1, l4T.length)
+  return l2OnL1 * 2.2 + l3OnUp * 1.8 + l4OnUp * 0.9 + layerThreeCover(plan.tiles) * 1.5
+    + (links.includes(2) ? .042 : 0) + (links.includes(1) ? .018 : 0) + (links.includes(3) ? .009 : 0)
+    + 0.002 * plan.metrics.verticalOverlayPairs + (plan.cistern?.cells.length ?? 0) * 0.012
+}
+
+export function startExpeditionJob(seed: number): ExpeditionJob {
+  return {
+    seed,
+    recipe: expedition(seed),
+    attempt: 0,
+    best: undefined,
+    bestScore: -Infinity,
+    valid: 0,
+    fallback: false,
+    fallbackAttempt: 0,
+    fallbackRecipe: null,
+  }
+}
+
+/** Run 1 attempt per tick so startup never stalls Bevy's 10 s not-responding timeout. */
+export function stepExpeditionJob(job: ExpeditionJob): VerticalPrototypePlan | null {
+  if (!job.fallback) {
+    if (job.attempt < 120) {
+      const attempt = job.attempt++
+      const plan = tryBuild(job.seed, attempt, job.recipe)
+      if (plan) {
+        const score = scoreExpeditionPlan(plan)
+        if (score > job.bestScore) { job.best = plan; job.bestScore = score }
+        job.valid++
+        if (job.valid >= 8 || attempt >= 24) return completePools(job.best!)
+      }
+      return null
+    }
+    if (job.best) return completePools(job.best)
+    job.fallback = true
+    job.fallbackRecipe = expedition(890246)
+    return null
+  }
+  const fallbackSeed = 890246
+  if (job.fallbackAttempt < 120) {
+    const attempt = job.fallbackAttempt++
+    const plan = tryBuild(fallbackSeed, attempt, job.fallbackRecipe!)
+    if (plan) return completePools({ ...plan, seed: job.seed, fallbackSeed })
+    return null
+  }
+  throw new Error('Expedition reference layout failed validation')
+}
+
 /** Both modes enforce the same tutorial and destination rules. */
 export function generateExpedition(seed: number): VerticalPrototypePlan {
   const recipe = expedition(seed)
@@ -1741,9 +1888,9 @@ export function generateExpedition(seed: number): VerticalPrototypePlan {
     const links = plan.metrics.alternateDescents ?? []
     // Reward optional routes without trading away the stacked core.
     const ov = (a: WalkBox, c: WalkBox) => a.x0 < c.x1 - 0.01 && c.x0 < a.x1 - 0.01 && a.z0 < c.z1 - 0.01 && c.z0 < a.z1 - 0.01
-    const fl = (t: Placed) => Math.round((t.y - MIN_Y) / STEP)
-    const l1T = plan.tiles.filter(t => fl(t) >= 6), l2T = plan.tiles.filter(t => fl(t) === 4)
-    const l3T = plan.tiles.filter(t => fl(t) === 2), l4T = plan.tiles.filter(t => fl(t) === 0)
+    const fl = (t: Placed) => Math.round((t.y + STACK_DROP - MIN_Y) / STEP)
+    const l1T = plan.tiles.filter(t => fl(t) >= 12), l2T = plan.tiles.filter(t => fl(t) === 10)
+    const l3T = plan.tiles.filter(t => fl(t) === 8), l4T = plan.tiles.filter(t => fl(t) <= 6)
     const l1B = l1T.flatMap(tileWalkBoxes), l2B = l2T.flatMap(tileWalkBoxes), l3B = l3T.flatMap(tileWalkBoxes)
     const l2OnL1 = l2T.filter(t => tileWalkBoxes(t).some(a => l1B.some(c => ov(a, c)))).length / Math.max(1, l2T.length)
     const l3OnUp = l3T.filter(t => tileWalkBoxes(t).some(a => l1B.some(c => ov(a, c)) || l2B.some(c => ov(a, c)))).length / Math.max(1, l3T.length)
@@ -1769,11 +1916,11 @@ export function generateExpedition(seed: number): VerticalPrototypePlan {
 // opening already has priority, even when it has no internal walkways.
 function completePools(plan: VerticalPrototypePlan): VerticalPrototypePlan {
   plan.pools = pickCisterns(plan.tiles, plan.seed,
-    [...Object.values(plan.bowls), ...(plan.courts ?? []), ...plan.lilypads],
+    [...Object.values(plan.bowls).filter((b): b is BowlSpot => Boolean(b)), ...(plan.extraLayers?.map(e => e.bowl) ?? []), ...(plan.courts ?? []), ...plan.lilypads],
     plan.stageWaters, (plan.pools ?? []).filter(p => p.holes.length >= 2))
   // Open multi-hole cisterns into one continuous pool by carving their interior divider walkways.
   carveContinuousCisterns(plan.tiles, plan.pools ?? [], [
-    plan.spawn, ...Object.values(plan.bowls), ...Object.values(plan.orbs), ...(plan.courts ?? []),
+    plan.spawn, ...Object.values(plan.bowls).filter((b): b is BowlSpot => Boolean(b)), ...(plan.extraLayers?.map(e => e.bowl) ?? []), ...Object.values(plan.orbs).filter((o): o is OrbSpot => Boolean(o)), ...(plan.extraLayers?.map(e => e.orb) ?? []), ...(plan.courts ?? []),
   ])
   return plan
 }

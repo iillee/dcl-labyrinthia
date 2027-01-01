@@ -155,6 +155,16 @@ function ensurePool(): void {
 
 function viewXZ(): { x: number; z: number } | null {
   const player = Transform.getOrNull(engine.PlayerEntity)?.position
+  if (teleportView) {
+    // Hold the destination view until the explorer reports the player's new position.
+    if (player && Math.hypot(player.x - teleportView.x, player.z - teleportView.z) <= 3) {
+      teleportView = null
+    } else {
+      teleportViewAge += 1
+      if (teleportViewAge <= 180) return teleportView
+      teleportView = null
+    }
+  }
   if (player) return { x: player.x, z: player.z }
   const cam = Transform.getOrNull(engine.CameraEntity)?.position
   if (cam) return { x: cam.x, z: cam.z }
@@ -358,6 +368,20 @@ function hideAllWaves(): void {
   for (const s of corners) hide(s.e)
 }
 
+let teleportView: { x: number; z: number } | null = null
+let teleportViewAge = 0
+
+/** Generation swap: rebuild shoreline ripples now, around the destination landing point. */
+export function syncWaterLapForTeleport(x: number, z: number): void {
+  teleportView = { x, z }
+  teleportViewAge = 0
+  lastWater = Number.NaN
+  lastPx = lastPz = Number.NaN
+  rebuildAge = 1
+  for (const r of rings) { r.life = 0; hide(r.e) }
+  if (built) lapSystem(0)
+}
+
 function lapSystem(dt: number): void {
   if (!CONFIG.water.enabled || !lapCfg().enabled) {
     hideAllWaves()
@@ -408,6 +432,7 @@ function lapSystem(dt: number): void {
 
 /** Called whenever a level is built (session.ts / prototypeLayout.ts). */
 export function setLapLevel(next: Placed[]): void {
+  teleportView = null
   tiles = next
   live = []
   liveCorners = []

@@ -1,3 +1,5 @@
+import { ArchitectureScene, archInstance } from '../level/architectureMesh'
+import { checkMoss, mossLocalEdgeIssue } from '../level/mossFilter'
 /**
  * moss.ts — subtle hanging moss / lichen drapes on exposed exterior TOP deck rims and TOP corners.
  *
@@ -14,12 +16,18 @@
  * lower deck, cap or wall is close below.
  * One entity per drape, no colliders, no per-frame system. Theme swaps only rewrite the GLB src.
  */
+import { CONFIG } from '../config'
+import { TILES } from '../level/tiles'
+import { MOSS_EDGES, MOSS_MESHES, MOSS_MESH_INDEX } from './mossEdges'
+import { groundTrimMossScaleY } from '../level/groundTrim'
 import { engine, Entity, Transform, GltfContainer } from '@dcl/sdk/ecs'
 import { Quaternion, Vector3 } from '@dcl/sdk/math'
 import { CELL, MAZE_ORIGIN, ROT_OFFSET, TILE_SCALE, STEP, Placed } from '../level/generator'
 import { Dir, openingsAt } from '../level/tiles'
-import { CityTile } from '../level/cityPlan'
+import { CityTile, CityRoof, CityWall } from '../level/cityPlan'
+import { BEVY_TEST_Y_OFFSET } from '../config'
 import { getTheme, onThemeChange, Theme } from './themeState'
+import { deferThemePaint } from './themeRipple'
 
 // ─── Tuning ────────────────────────────────────────────────────────────────
 // Rarity, spacing and scale live here so they can be changed in one place.
@@ -101,9 +109,10 @@ export interface MossSpot {
 
 /** Solids that are not maze/city deck tiles but can sit flush beside an exterior rim. */
 export interface MossSurroundings {
-  roofs?: { x: number; z: number; top: number; bottomY: number }[]
-  walls?: { x: number; y: number; z: number; r: number; bottomY?: number }[]
-  caps?: { x: number; z: number; top: number }[]
+  roofs?: ReadonlyArray<Pick<CityRoof, 'x' | 'z' | 'top' | 'bottomY'> & { src?: string }>
+  walls?: ReadonlyArray<Pick<CityWall, 'x' | 'y' | 'z' | 'r'> & { bottomY?: number; src?: string }>
+  caps?: ReadonlyArray<{ x: number; z: number; top: number; src?: string }>
+  ruins?: ReadonlyArray<{ x: number; z: number; y: number; r: number; lat?: 1; src: string }>
 }
 type Tile = {
   type: Placed['type']; r: number; x: number; z: number; y: number; lat?: 1
@@ -284,265 +293,317 @@ function outwardOf(yaw: number): P2 {
   return [Math.sin(r), Math.cos(r)]
 }
 
-/** Deterministic moss layout (exported for verification). */
+/** Deterministic moss layout (exported for verification). Anchors come only from the current models' extracted edges. */
+type V3 = [number, number, number]
+interface MossMesh { tri: Float32Array; lo: V3; hi: V3 }
+const meshCache = new Map<number, MossMesh>()
+
+function decode64(s: string): Uint8Array {
+  const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  const lut = new Int16Array(128).fill(-1)
+  for (let i = 0; i < abc.length; i++) lut[abc.charCodeAt(i)] = i
+  const pad = s.endsWith('==') ? 2 : s.endsWith('=') ? 1 : 0
+  const out = new Uint8Array(Math.floor(s.length * 3 / 4) - pad)
+  let acc = 0, bits = 0, o = 0
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    if (c >= 128 || lut[c] < 0) continue
+    acc = (acc << 6) | lut[c]; bits += 6
+    if (bits >= 8) { bits -= 8; if (o < out.length) out[o++] = (acc >> bits) & 255 }
+    acc &= (1 << bits) - 1
+  }
+  return out
+}
+
+function canonicalSrc(src: string): string {
+  return src.replace('-groundtrim.glb', '.glb').replace('/tiles32/', '/tiles32_shortcol/')
+}
+
+function meshFor(src: string): MossMesh | null {
+  const idx = MOSS_MESH_INDEX[canonicalSrc(src)]
+  if (idx === undefined) return null
+  const cached = meshCache.get(idx)
+  if (cached) return cached
+  const b = decode64(MOSS_MESHES[idx])
+  const dv = new DataView(b.buffer)
+  const nv = dv.getUint16(0, true), nt = dv.getUint16(2, true)
+  const tri = new Float32Array(nt * 9)
+  const lo: V3 = [Infinity, Infinity, Infinity], hi: V3 = [-Infinity, -Infinity, -Infinity]
+  const io = 4 + nv * 6
+  for (let i = 0; i < nt * 3; i++) {
+    const vi = dv.getUint16(io + i * 2, true)
+    for (let k = 0; k < 3; k++) {
+      const v = dv.getInt16(4 + vi * 6 + k * 2, true) / 100
+      tri[i * 3 + k] = v
+      if (v < lo[k]) lo[k] = v
+      if (v > hi[k]) hi[k] = v
+    }
+  }
+  const m = { tri, lo, hi }
+  meshCache.set(idx, m)
+  return m
+}
+
+interface MossInstance {
+  src: string; x: number; y: number; z: number; r: number
+  source: 'maze' | 'city'; mesh: MossMesh | null
+  x0: number; x1: number; y0: number; y1: number; z0: number; z1: number
+  box?: Box
+}
+
+/** First hit distance, or all hit count parity when parity=true. Coordinates are native local. */
+function castMesh(m: MossMesh, o: V3, d: V3, maxd: number, parity = false): number {
+  let best = Infinity, count = 0
+  const t = m.tri
+  const ex = o[0] + d[0] * maxd, ey = o[1] + d[1] * maxd, ez = o[2] + d[2] * maxd
+  if (Math.max(o[0], ex) < m.lo[0] || Math.min(o[0], ex) > m.hi[0] ||
+      Math.max(o[1], ey) < m.lo[1] || Math.min(o[1], ey) > m.hi[1] ||
+      Math.max(o[2], ez) < m.lo[2] || Math.min(o[2], ez) > m.hi[2]) return parity ? 0 : Infinity
+  let last: number[] | null = parity ? [] : null
+  for (let i = 0; i < t.length; i += 9) {
+    const ax = t[i], ay = t[i + 1], az = t[i + 2]
+    const e1x = t[i + 3] - ax, e1y = t[i + 4] - ay, e1z = t[i + 5] - az
+    const e2x = t[i + 6] - ax, e2y = t[i + 7] - ay, e2z = t[i + 8] - az
+    const px = d[1] * e2z - d[2] * e2y, py = d[2] * e2x - d[0] * e2z, pz = d[0] * e2y - d[1] * e2x
+    const det = e1x * px + e1y * py + e1z * pz
+    if (Math.abs(det) < 1e-9) continue
+    const inv = 1 / det
+    const tx = o[0] - ax, ty = o[1] - ay, tz = o[2] - az
+    const u = (tx * px + ty * py + tz * pz) * inv
+    if (u < -1e-6 || u > 1 + 1e-6) continue
+    const qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x
+    const v = (d[0] * qx + d[1] * qy + d[2] * qz) * inv
+    if (v < -1e-6 || u + v > 1 + 1e-6) continue
+    const h = (e2x * qx + e2y * qy + e2z * qz) * inv
+    if (h < 0 || h > maxd) continue
+    if (last) last.push(h)
+    else if (h < best) best = h
+  }
+  if (last) {
+    last.sort((a, b) => a - b)
+    let prev = -Infinity
+    for (const h of last) { if (h - prev > 1e-3) { count++; prev = h } }
+    return count % 2
+  }
+  return best
+}
+
+const MOSS_HALF_WIDTH: Record<Model, number> = { 'drape-a': 1.55, 'drape-b': 0.93, 'tuft-a': 0.81, corner: 1.14 }
+
 export function planMoss(tiles: Placed[], cityTiles: CityTile[], seed: number, around: MossSurroundings = {}): MossSpot[] {
-  const all: Tile[] = [
-    ...tiles.map((t): Tile => ({ type: t.type, r: t.r, x: t.x, z: t.z, y: t.y, lat: t.lat, kind: t.kind, src: 'maze' })),
-    ...cityTiles.map((t): Tile => ({ type: t.type, r: t.r, x: t.x, z: t.z, y: t.y, lat: t.lat, src: 'city' })),
-  ]
-
-  const mouths: Mouth[] = []
-  all.forEach((t, ti) => {
-    if (t.type === 'ramp' && !t.kind) {
-      for (const e of rampEndsLocal()) {
-        const y = t.y + (e.high ? STEP : 0)
-        mouths.push({ ti, a: toWorld(t, ...e.a), b: toWorld(t, ...e.b), y, ramp: true, conn: false })
+  const instances: MossInstance[] = []
+  const addInstance = (src: string, x: number, y: number, z: number, r: number, source: 'maze' | 'city', generate = true) => {
+    const mesh = meshFor(src)
+    const inst: MossInstance = { src: canonicalSrc(src), x, y, z, r: ((r % 4) + 4) % 4, source, mesh, x0: x, x1: x, y0: y, y1: y, z0: z, z1: z }
+    if (mesh) {
+      const xs: number[] = [], zs: number[] = []
+      for (const a of [mesh.lo[0], mesh.hi[0]]) for (const b of [mesh.lo[2], mesh.hi[2]]) {
+        const p = rotLocal(a, b, inst.r); xs.push(x + p[0] * TILE_SCALE); zs.push(z + p[1] * TILE_SCALE)
       }
-      return
+      inst.x0 = Math.min(...xs); inst.x1 = Math.max(...xs); inst.z0 = Math.min(...zs); inst.z1 = Math.max(...zs)
+      inst.y0 = y + mesh.lo[1] * TILE_SCALE; inst.y1 = y + mesh.hi[1] * TILE_SCALE
     }
-    for (const m of mouthsLocal(t)) mouths.push({ ti, a: toWorld(t, ...m.a), b: toWorld(t, ...m.b), y: t.y, ramp: false, conn: false })
-  })
-
-  for (const m of mouths) {
-    const mm = mid(m.a, m.b)
-    for (const o of mouths) {
-      if (o.ti === m.ti) continue
-      if (Math.abs(o.y - m.y) > 0.6) continue
-      const om = mid(o.a, o.b)
-      if (dist(mm, om) < 0.6) { m.conn = true; break }
-      if (segDist(o.a, m.a, m.b) < 0.6 || segDist(o.b, m.a, m.b) < 0.6 || segDist(m.a, o.a, o.b) < 0.6 || segDist(m.b, o.a, o.b) < 0.6) { m.conn = true; break }
-    }
+    instances.push(inst)
+    if (generate && mesh) generators.add(inst)
+    return inst
   }
+  const generators = new Set<MossInstance>()
 
-  type Cand = MossSpot & { score: number }
-  const cands: Record<Kind, Cand[]> = { joint: [], side: [], corner: [] }
-  const deckTop = (t: Tile) => t.y + MOSS.deckTopNative * TILE_SCALE
-  const blank = { sx: 1, sy: 1, sz: MOSS.depthScale }
-
-  const seenJoint = new Set<string>()
-  const seenCorner = new Set<string>()
-  for (const m of mouths) {
-    if (m.ramp) continue
-    const t = all[m.ti]
-    const top = deckTop(t)
-    const dx = m.b[0] - m.a[0], dz = m.b[1] - m.a[1]
-    const L = Math.hypot(dx, dz)
-    const perp: P2 = [dz / L, -dx / L]
-    const c = mid(m.a, m.b)
-    for (const e of [m.a, m.b]) {
-      const sgn = (e[0] - c[0]) * perp[0] + (e[1] - c[1]) * perp[1] > 0 ? 1 : -1
-      const n: P2 = [perp[0] * sgn, perp[1] * sgn]
-      const k = e[0].toFixed(1) + '|' + e[1].toFixed(1) + '|' + top.toFixed(1)
-      if (m.conn) {
-        if (seenJoint.has(k)) continue
-        seenJoint.add(k)
-        const h = hash01(seed, e[0], e[1], top)
-        cands.joint.push({ kind: 'joint', model: h < MOSS.jointTuftChance ? 'tuft-a' : 'drape-a', x: e[0], y: top, z: e[1], yaw: yawOutward(n[0], n[1]), src: t.src, score: hash01(seed + 1, e[0], e[1], top), ...blank })
-      } else {
-        if (seenCorner.has(k)) continue
-        seenCorner.add(k)
-        const ctr = toWorld(t, 16, 16)
-        const mw: P2 = [c[0] - ctr[0], c[1] - ctr[1]]
-        const ml = Math.hypot(mw[0], mw[1]) || 1
-        const mn: P2 = [mw[0] / ml, mw[1] / ml]
-        cands.corner.push({ kind: 'corner', model: 'corner', x: e[0], y: top, z: e[1], yaw: yawCorner(n, mn), src: t.src, score: hash01(seed + 2, e[0], e[1], top), ...blank })
-      }
+  const addTile = (t: Placed | CityTile, source: 'maze' | 'city') => {
+    const [dx, dz] = ROT_OFFSET[((t.r % 4) + 4) % 4]
+    const x = t.x * CELL + dx + MAZE_ORIGIN + (t.lat ? CELL / 2 : 0)
+    const z = t.z * CELL + dz + MAZE_ORIGIN + (t.lat ? CELL / 2 : 0)
+    let src = t.model ?? TILES[t.type].model
+    if (source === 'maze') {
+      const p = t as Placed
+      const v = !p.kind && !p.model && p.type !== 'end' ? (CONFIG.tileVariants[p.type] ?? (p.variant && (CONFIG.dress.catalogue as Partial<Record<string, readonly string[]>>)[p.type]?.includes(p.variant) ? p.variant : undefined)) : undefined
+      if (v) src = "assets/models/tiles32_variants/tile32-" + p.type + "-" + v + ".glb"
     }
+    addInstance(src, x, t.y, z, t.r, source)
   }
+  for (const t of tiles) addTile(t, 'maze')
+  for (const t of cityTiles) addTile(t, 'city')
 
-  all.forEach((t) => {
-    if (t.type !== 'turn' || t.kind) return
-    const p = toWorld(t, 11, 11)
-    const n1 = rotLocal(-1, 0, t.r)
-    const n2 = rotLocal(0, -1, t.r)
-    const top = deckTop(t)
-    const k = p[0].toFixed(1) + '|' + p[1].toFixed(1) + '|' + top.toFixed(1)
-    if (seenCorner.has(k)) return
-    seenCorner.add(k)
-    cands.corner.push({ kind: 'corner', model: 'corner', x: p[0], y: top, z: p[1], yaw: yawCorner(n1, n2), src: t.src, score: hash01(seed + 3, p[0], p[1], top), ...blank })
-  })
-
-  all.forEach((t) => {
-    const key = t.kind === 'transition-b' ? 'transition-b' : t.type
-    const segs = SIDES[key]
-    if (!segs) return
-    const top = deckTop(t)
-    segs.forEach((s, si) => {
-      const a = toWorld(t, ...s.a), b = toWorld(t, ...s.b)
-      const len = dist(a, b)
-      const n = rotLocal(s.n[0], s.n[1], t.r)
-      const count = len >= 40 ? 2 : 1
-      for (let q = 0; q < count; q++) {
-        const base = count === 1 ? 0.5 : (q === 0 ? 0.32 : 0.68)
-        const jitter = (hash01(seed + 4, a[0] + q, a[1], b[0]) - 0.5) * 0.16
-        const u = Math.max(0.15, Math.min(0.85, base + jitter))
-        const px = a[0] + (b[0] - a[0]) * u, pz = a[1] + (b[1] - a[1]) * u
-        const h = hash01(seed + 5, px, pz, top)
-        cands.side.push({ kind: 'side', model: h < MOSS.sideTrailingChance ? 'drape-b' : 'drape-a', x: px, y: top, z: pz, yaw: yawOutward(n[0], n[1]), src: t.src, score: hash01(seed + 6, px, pz, top + si), ...blank })
-      }
-    })
-  })
-
-  const springDrop = -MOSS.springlineNative * TILE_SCALE
-  const solids: Solid[] = []
-  for (const t of all) {
-    const key = t.kind === 'transition-b' ? 'transition-b' : t.type
-    const lp = DECK_POLY[key] ?? DECK_POLY.straight
-    const ramp = t.type === 'ramp' && !t.kind
-    const top = deckTop(t) + (ramp ? STEP : 0)
-    solids.push({
-      kind: 'poly',
-      poly: lp.map(p => toWorld(t, p[0], p[1])),
-      y0: t.y - springDrop,
-      y1: top,
-    })
+  const addBox = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => {
+    instances.push({ src: '', x: 0, y: 0, z: 0, r: 0, source: 'city', mesh: null, x0, x1, y0, y1, z0, z1, box: { x0, x1, z0, z1 } })
   }
   for (const rf of around.roofs ?? []) {
-    solids.push({ kind: 'box', box: { x0: rf.x - 22, x1: rf.x + 22, z0: rf.z - 22, z1: rf.z + 22 }, y0: rf.bottomY, y1: rf.top })
-  }
-  for (const cp of around.caps ?? []) {
-    solids.push({ kind: 'box', box: { x0: cp.x - 22, x1: cp.x + 22, z0: cp.z - 22, z1: cp.z + 22 }, y0: cp.top - 31.5, y1: cp.top })
+    if (rf.src && meshFor(rf.src)) addInstance(rf.src, rf.x, rf.top - 0.25 * TILE_SCALE, rf.z, CONFIG.voids.pinkTileRotation, 'city')
+    else addBox(rf.x - 22, rf.x + 22, rf.bottomY, rf.top, rf.z - 22, rf.z + 22)
   }
   for (const w of around.walls ?? []) {
-    const top = w.y - springDrop
-    const bottom = w.bottomY ?? w.y - 202.5
-    solids.push({ kind: 'box', box: wallBox(w), y0: bottom, y1: top })
-  }
-
-  const DIRS: P2[] = [[1, 0], [-1, 0], [0, 1], [0, -1]]
-  const deckOccupied = (x: number, z: number, deckY: number) => {
-    for (const t of all) {
-      const key = t.kind === 'transition-b' ? 'transition-b' : t.type
-      const lp = DECK_POLY[key] ?? DECK_POLY.straight
-      const ramp = t.type === 'ramp' && !t.kind
-      const y1 = t.y + (ramp ? STEP : 0)
-      if (deckY >= t.y - 0.6 && deckY <= y1 + 0.6 && pointInPoly([x, z], lp.map(p => toWorld(t, p[0], p[1])))) return true
+    const src = w.src ?? CONFIG.cisterns.src
+    if (meshFor(src)) {
+      const inst = addInstance(src, w.x, w.y, w.z, w.r, 'city', true)
+      if (!inst.mesh) inst.box = wallBox(w)
+    } else {
+      const b = wallBox(w)
+      addBox(b.x0, b.x1, w.bottomY ?? w.y - 202.5, w.y + MOSS.springlineNative * TILE_SCALE, b.z0, b.z1)
     }
-    return false
+  }
+  for (const cp of around.caps ?? []) {
+    // Integrated orb huts replace these bowls and contribute their own exact geometry.
+    const hut = instances.some(i => {
+      if (!i.src.includes('/orb-hut-')) return false
+      const cx = i.src.includes('orb-hut-bowl-fork') || i.src.includes('orb-hut-peak-fork') ? 0 : 32
+      const cz = i.src.includes('fork-b.glb') ? 0 : 32
+      const c = rotLocal(cx, cz, i.r)
+      return Math.hypot(i.x + c[0] * TILE_SCALE - cp.x, i.z + c[1] * TILE_SCALE - cp.z) < 2 && Math.abs(i.y + 0.5 - cp.top) < 2
+    })
+    if (!hut) addBox(cp.x - 22, cp.x + 22, cp.top - 31.5, cp.top, cp.z - 22, cp.z + 22)
+  }
+  for (const ru of around.ruins ?? []) {
+    const [dx, dz] = ROT_OFFSET[((ru.r % 4) + 4) % 4]
+    addInstance(ru.src, ru.x * CELL + dx + MAZE_ORIGIN + (ru.lat ? CELL / 2 : 0), ru.y,
+      ru.z * CELL + dz + MAZE_ORIGIN + (ru.lat ? CELL / 2 : 0), ru.r, 'city', false)
   }
 
-  const reorient = (list: Cand[]): Cand[] => {
-    const out: Cand[] = []
-    for (const c of list) {
-      const deckY = c.y - MOSS.deckTopNative * TILE_SCALE
-      const open = DIRS.filter(([dx, dz]) => !deckOccupied(c.x + dx * 0.5, c.z + dz * 0.5, deckY))
-      if (open.length === 1) {
-        c.yaw = yawOutward(open[0][0], open[0][1])
-        out.push(c)
-      } else if (open.length === 2 && open[0][0] * open[1][0] + open[0][1] * open[1][1] === 0) {
-        const k = c.x.toFixed(1) + '|' + c.z.toFixed(1) + '|' + c.y.toFixed(1)
-        if (seenCorner.has(k)) continue
-        seenCorner.add(k)
-        cands.corner.push({ ...c, kind: 'corner', model: 'corner', yaw: yawCorner(open[0], open[1]) })
+  type Cand = MossSpot & { score: number; owner: MossInstance; clear: number; available: number }
+  const allCands: Cand[] = []
+  for (const owner of generators) {
+    // Arch infill candidates are recessed springline ledges halfway down the wall.
+    // Keep vegetation on actual deck and building top edges, including the hut oculus.
+    const edges = owner.src.includes('/archinfill/') ? [] : (MOSS_EDGES[owner.src] ?? [])
+    for (let ei = 0; ei < edges.length; ei++) {
+      const e = edges[ei]
+      if (mossLocalEdgeIssue(owner.src, e)) continue
+      const lx = e[2] - e[0], lz = e[3] - e[1]
+      const len = Math.hypot(lx, lz) * TILE_SCALE
+      if (len < 1.45) continue
+      const y = owner.y + e[4] * TILE_SCALE
+      if (y < CONFIG.water.y + 1.5) continue
+      const n = rotLocal(e[5], e[6], owner.r)
+      const count = len >= 40 ? 2 : 1
+      for (let q = 0; q < count; q++) {
+        const base = count === 1 ? 0.5 : q === 0 ? 0.3 : 0.7
+        const jitter = (hash01(seed + 4, owner.x + ei, owner.z, y + q) - 0.5) * 0.16
+        const u0 = base + jitter
+        // Keep the drape away from the ends of its extracted edge.
+        const margin = Math.min(0.5, 0.8 / len)
+        const u = Math.max(margin, Math.min(1 - margin, u0))
+        const p = rotLocal(e[0] + lx * u, e[1] + lz * u, owner.r)
+        const x = owner.x + p[0] * TILE_SCALE, z = owner.z + p[1] * TILE_SCALE
+        const available = 2 * Math.min(u, 1 - u) * len
+        const h = hash01(seed + 5, x, z, y - BEVY_TEST_Y_OFFSET)
+        let model: Model = h < 0.22 ? 'tuft-a' : h < 0.48 ? 'drape-b' : 'drape-a'
+        if (model === 'drape-a' && available < 2 * MOSS_HALF_WIDTH[model] * MOSS.widthScale.min) model = 'tuft-a'
+        if (e[7] * TILE_SCALE - MOSS.clearanceMargin < MODEL_HANG[model] * MOSS.lengthScale.min) model = 'tuft-a'
+        if (e[7] * TILE_SCALE - MOSS.clearanceMargin < MODEL_HANG[model] * MOSS.lengthScale.min) continue
+        const k = hash01(seed + 8, x, z, y - BEVY_TEST_Y_OFFSET)
+        const kind: Kind = k < MOSS.share.corner ? 'corner' : k < MOSS.share.corner + MOSS.share.joint ? 'joint' : 'side'
+        allCands.push({ kind, model, x, y, z, yaw: yawOutward(n[0], n[1]), src: owner.source,
+          sx: 1, sy: 1, sz: MOSS.depthScale, score: hash01(seed + 6, x, z, y - BEVY_TEST_Y_OFFSET),
+          owner, clear: e[7] * TILE_SCALE, available })
       }
     }
-    return out
-  }
-  cands.joint = reorient(cands.joint)
-  cands.side = reorient(cands.side)
-
-  for (const c of cands.corner) {
-    const deckY = c.y - MOSS.deckTopNative * TILE_SCALE
-    const solidDiag = (yaw: number) => {
-      const r = yaw * Math.PI / 180
-      const outZ: P2 = [Math.sin(r), Math.cos(r)]
-      const outNX: P2 = [-Math.cos(r), Math.sin(r)]
-      const dx = -outZ[0] - outNX[0], dz = -outZ[1] - outNX[1]
-      const L = Math.hypot(dx, dz)
-      const openZ = !deckOccupied(c.x + outZ[0] * 0.5, c.z + outZ[1] * 0.5, deckY)
-      const openX = !deckOccupied(c.x + outNX[0] * 0.5, c.z + outNX[1] * 0.5, deckY)
-      return openZ && openX && deckOccupied(c.x + dx / L * 0.4, c.z + dz / L * 0.4, deckY)
-    }
-    if (!solidDiag(c.yaw)) {
-      for (let q = 0; q < 4; q++) if (solidDiag(q * 90)) { c.yaw = q * 90; break }
-    }
-  }
-  cands.corner = cands.corner.filter(c => {
-    const deckY = c.y - MOSS.deckTopNative * TILE_SCALE
-    const r = c.yaw * Math.PI / 180
-    const outZ: P2 = [Math.sin(r), Math.cos(r)]
-    const outNX: P2 = [-Math.cos(r), Math.sin(r)]
-    const dx = -outZ[0] - outNX[0], dz = -outZ[1] - outNX[1]
-    const L = Math.hypot(dx, dz)
-    return deckOccupied(c.x + dx / L * 0.4, c.z + dz / L * 0.4, deckY)
-  })
-
-  const sampleOffsets = (c: Cand): P2[] => {
-    const pts: P2[] = []
-    if (c.kind === 'corner') {
-      const r = c.yaw * Math.PI / 180
-      const outZ: P2 = [Math.sin(r), Math.cos(r)]
-      const outNX: P2 = [-Math.cos(r), Math.sin(r)]
-      for (const d of [0.45, 1.0, 1.6]) {
-        pts.push([c.x + outZ[0] * d, c.z + outZ[1] * d])
-        pts.push([c.x + outNX[0] * d, c.z + outNX[1] * d])
-        pts.push([c.x + (outZ[0] + outNX[0]) * d * 0.7, c.z + (outZ[1] + outNX[1]) * d * 0.7])
-      }
-      return pts
-    }
-    const n = outwardOf(c.yaw)
-    const t: P2 = [n[1], -n[0]]
-    for (const d of [0.45, 1.0, 1.6]) {
-      for (const a of [-1.6, -0.8, 0, 0.8, 1.6]) {
-        pts.push([c.x + n[0] * d + t[0] * a, c.z + n[1] * d + t[1] * a])
-      }
-    }
-    return pts
   }
 
-  const rimOpen = (c: Cand): boolean => {
-    const rim = c.y
-    for (const [x, z] of sampleOffsets(c)) {
-      if (occupiedAt(solids, x, z, rim - 0.15)) return false
-      if (occupiedAt(solids, x, z, rim - 0.8)) return false
-    }
-    return true
-  }
+  const nearby = (c: Cand, radius: number): MossInstance[] => instances.filter(i =>
+    (i.mesh || i.box) && i.x1 >= c.x - radius && i.x0 <= c.x + radius &&
+    i.z1 >= c.z - radius && i.z0 <= c.z + radius &&
+    i.y1 >= c.y - 19 && i.y0 <= c.y + 1)
 
-  const clearanceBelow = (c: Cand): number => {
-    let clear = 40
-    for (const [x, z] of sampleOffsets(c)) {
-      const top = lowerTop(solids, x, z, c.y)
-      if (top !== null) clear = Math.min(clear, c.y - top)
-    }
-    return clear
+  const localPoint = (i: MossInstance, p: V3): V3 => {
+    const q = rotLocal((p[0] - i.x) / TILE_SCALE, (p[2] - i.z) / TILE_SCALE, -i.r)
+    return [q[0], (p[1] - i.y) / TILE_SCALE, q[1]]
+  }
+  const localDir = (i: MossInstance, d: V3): V3 => {
+    const q = rotLocal(d[0], d[2], -i.r); return [q[0], d[1], q[1]]
+  }
+  const cast = (i: MossInstance, o: V3, d: V3, maxd: number): number => {
+    if (i.mesh) return castMesh(i.mesh, localPoint(i, o), localDir(i, d), maxd / TILE_SCALE) * TILE_SCALE
+    return Infinity
+  }
+  const inside = (i: MossInstance, p: V3): boolean => {
+    if (p[0] < i.x0 || p[0] > i.x1 || p[1] < i.y0 || p[1] > i.y1 || p[2] < i.z0 || p[2] > i.z1) return false
+    if (i.box) return true
+    if (!i.mesh) return false
+    const l = Math.hypot(0.011, 1, 0.017)
+    return castMesh(i.mesh, localPoint(i, p), localDir(i, [0.011 / l, 1 / l, 0.017 / l]), 1000, true) === 1
   }
 
   const dress = (c: Cand): Cand | null => {
-    if (!rimOpen(c)) return null
-    const clear = clearanceBelow(c)
+    const n = outwardOf(c.yaw), tangent: P2 = [n[1], -n[0]]
+    const u = hash01(seed + 11, c.x, c.z, c.y - BEVY_TEST_Y_OFFSET)
+    const v = hash01(seed + 17, c.x, c.z, c.y + 3 - BEVY_TEST_Y_OFFSET)
+    const half = MOSS_HALF_WIDTH[c.model]
+    c.sx = Math.min(MOSS.widthScale.min + u * (MOSS.widthScale.max - MOSS.widthScale.min), c.available / (2 * half))
+    if (c.sx < 0.35) return null
+    const near = nearby(c, 5)
     const hang = MODEL_HANG[c.model]
-    const minLen = hang * MOSS.lengthScale.min
-    if (clear - MOSS.clearanceMargin < minLen) return null
-    const u = hash01(seed + 11, c.x, c.z, c.y)
-    const v = hash01(seed + 17, c.x, c.z, c.y + 3)
-    c.sx = MOSS.widthScale.min + u * (MOSS.widthScale.max - MOSS.widthScale.min)
+    let clear = Math.min(c.clear, c.y - 0.02)
+    const width = half * c.sx * 0.85
+    for (const a of [-width, 0, width]) {
+      const base: V3 = [c.x + tangent[0] * a, c.y, c.z + tangent[1] * a]
+      const at = (out: number, dy: number): V3 => [base[0] + n[0] * out, base[1] + dy, base[2] + n[1] * out]
+      // The anchor must still be a top edge across the drape: support behind, open space above and in front.
+      const support = cast(c.owner, at(-0.16, 0.8), [0, -1, 0], 1.1)
+      if (!Number.isFinite(support) || Math.abs(0.8 - support) > 0.55) return null
+      for (const i of near) {
+        for (const p of [at(0.18, 0.25), at(0.18, -0.25), at(0.55, -0.25)]) {
+          if (inside(i, p)) return null
+        }
+        if (i !== c.owner) {
+          // A neighbouring model rising directly above the anchor turns it into a mid-wall point.
+          if (inside(i, at(-0.12, 0.35)) && cast(i, at(0.3, 0.35), [-n[0], 0, -n[1]], 0.5) < 0.5) return null
+          const across = cast(i, at(0.45, -0.3), [-n[0], 0, -n[1]], 0.4)
+          if (Number.isFinite(across)) return null
+        }
+        const down = cast(i, at(0.28, -0.12), [0, -1, 0], 18)
+        if (Number.isFinite(down)) clear = Math.min(clear, down + 0.12)
+      }
+    }
     let sy = MOSS.lengthScale.min + v * (MOSS.lengthScale.max - MOSS.lengthScale.min)
-    const maxSy = (clear - MOSS.clearanceMargin) / hang
-    if (sy > maxSy) sy = maxSy
-    if (sy < MOSS.lengthScale.min) return null
+    sy = Math.min(sy, (clear - Math.min(MOSS.clearanceMargin, 0.2)) / hang)
+    if (sy < MOSS.lengthScale.min) {
+      if (c.model !== 'tuft-a' && (clear - 0.2) / MODEL_HANG['tuft-a'] >= MOSS.lengthScale.min) {
+        c.model = 'tuft-a'
+        c.sx = Math.min(c.sx, c.available / (2 * MOSS_HALF_WIDTH['tuft-a']))
+        sy = Math.min(1, (clear - 0.2) / MODEL_HANG['tuft-a'])
+      } else return null
+    }
     c.sy = sy
     c.sz = MOSS.depthScale
+    // Recheck the front of the final hanging length against neighbouring solids.
+    const finalHang = MODEL_HANG[c.model] * sy
+    for (let dy = 1; dy <= finalHang; dy += 1.5) {
+      const p: V3 = [c.x + n[0] * 0.2, c.y - dy, c.z + n[1] * 0.2]
+      for (const i of near) if (inside(i, p)) return null
+    }
+    c.sy = groundTrimMossScaleY(c.model, c.y, c.sy)
     return c
   }
 
-  for (const kind of ['joint', 'side', 'corner'] as Kind[]) {
-    cands[kind] = cands[kind].map(dress).filter((c): c is Cand => c !== null)
+  const cands: Record<Kind, Cand[]> = { joint: [], side: [], corner: [] }
+  for (const c of allCands) cands[c.kind].push(c)
+
+  // Give the huts some moss as well, using their own extracted ledges.
+  for (const c of allCands) {
+    if (c.owner.src.includes('/orb-hut-')) c.score -= 0.12
+    else if (c.owner.src.includes('/archinfill/')) c.score += 1 // walls: use mainly when other edges run out
+  }
+
+  const mossScene = new ArchitectureScene()
+  for (const i of instances) {
+    if (i.src && i.mesh) mossScene.add(archInstance(i.src, i.x, i.y, i.z, i.r * 90, TILE_SCALE))
   }
 
   const picked: MossSpot[] = []
-  const placedPts: { x: number; y: number; z: number }[] = []
-  const farEnough = (c: MossSpot) => placedPts.every(p => Math.abs(p.y - c.y) > MOSS.spacingHeightBand || Math.hypot(p.x - c.x, p.z - c.z) >= MOSS.minSpacing)
-  const take = (c: Cand) => {
-    picked.push({ kind: c.kind, model: c.model, x: c.x, y: c.y, z: c.z, yaw: c.yaw, src: c.src, sx: c.sx, sy: c.sy, sz: c.sz })
-    placedPts.push({ x: c.x, y: c.y, z: c.z })
+  const farEnough = (c: MossSpot) => picked.every(p => Math.abs(p.y - c.y) > MOSS.spacingHeightBand || Math.hypot(p.x - c.x, p.z - c.z) >= MOSS.minSpacing)
+  const take = (c: Cand): boolean => {
+    const d = dress(c)
+    if (!d) return false
+    if (checkMoss(mossScene, d).reason) return false
+    picked.push({ kind: d.kind, model: d.model, x: d.x, y: d.y, z: d.z, yaw: d.yaw, src: d.src, sx: d.sx, sy: d.sy, sz: d.sz })
+    return true
   }
   const order: Kind[] = ['corner', 'joint', 'side']
   for (const kind of order) {
     const quota = Math.round(MOSS.totalBudget * MOSS.share[kind])
     const bands = new Map<number, Cand[]>()
     for (const c of cands[kind]) {
-      const band = Math.round(c.y)
+      // Group similar world heights into level bands; y itself always comes from the model edge.
+      const band = Math.floor((c.y + 0.001) / (STEP * 2))
       if (!bands.has(band)) bands.set(band, [])
       bands.get(band)!.push(c)
     }
@@ -556,10 +617,7 @@ export function planMoss(tiles: Placed[], cityTiles: CityTile[], seed: number, a
         while (list.length) {
           const c = list.shift()!
           if (!farEnough(c)) continue
-          take(c)
-          n++
-          progress = true
-          break
+          if (take(c)) { n++; progress = true; break }
         }
       }
     }
@@ -577,27 +635,84 @@ export function planMoss(tiles: Placed[], cityTiles: CityTile[], seed: number, a
 }
 
 let spawned: { e: Entity; model: Model }[] = []
+let deferredMoss: MossSpot[] = []
+let mossQueue: MossSpot[] = []
+let mossStaggerOn = false
+const MOSS_PER_FRAME = 10
 
-export function buildMoss(tiles: Placed[], cityTiles: CityTile[], seed: number, around: MossSurroundings = {}): number {
+function spawnOneMoss(s: MossSpot): void {
+  const e = engine.addEntity()
+  Transform.create(e, {
+    position: Vector3.create(s.x, s.y, s.z),
+    rotation: Quaternion.fromEulerDegrees(0, s.yaw, 0),
+    scale: Vector3.create(s.sx, groundTrimMossScaleY(s.model, s.y, s.sy), s.sz),
+  })
+  GltfContainer.create(e, { src: SRC[getTheme()][s.model], visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
+  spawned.push({ e, model: s.model })
+}
+
+function pumpMossStagger(): void {
+  if (!mossQueue.length) {
+    engine.removeSystem('moss-stagger')
+    mossStaggerOn = false
+    return
+  }
+  const n = Math.min(MOSS_PER_FRAME, mossQueue.length)
+  for (let i = 0; i < n; i++) spawnOneMoss(mossQueue.shift()!)
+  if (!mossQueue.length) {
+    engine.removeSystem('moss-stagger')
+    mossStaggerOn = false
+  }
+}
+
+function ensureMossStagger(): void {
+  if (mossQueue.length && !mossStaggerOn) {
+    mossStaggerOn = true
+    engine.addSystem(pumpMossStagger, 1, 'moss-stagger')
+  }
+}
+
+export function buildMoss(tiles: Placed[], cityTiles: CityTile[], seed: number, around: MossSurroundings = {}, minY = -Infinity, focus?: { x: number; z: number }): number {
   clearMoss()
   const spots = planMoss(tiles, cityTiles, seed, around)
-  const theme = getTheme()
+  const fx = focus?.x ?? 0, fz = focus?.z ?? 0
+  const initial: MossSpot[] = []
   for (const s of spots) {
-    const e = engine.addEntity()
-    Transform.create(e, {
-      position: Vector3.create(s.x, s.y, s.z),
-      rotation: Quaternion.fromEulerDegrees(0, s.yaw, 0),
-      scale: Vector3.create(s.sx, s.sy, s.sz),
-    })
-    GltfContainer.create(e, { src: SRC[theme][s.model], visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
-    spawned.push({ e, model: s.model })
+    if (s.y >= minY) initial.push(s)
+    else deferredMoss.push(s)
   }
+  initial.sort((a, b) => ((a.x - fx) ** 2 + (a.z - fz) ** 2) - ((b.x - fx) ** 2 + (b.z - fz) ** 2))
+  for (const s of initial) mossQueue.push(s)
+  ensureMossStagger()
   const by = (k: Kind) => spots.filter(s => s.kind === k).length
   console.log('[Moss] ' + spots.length + ' drapes · joints=' + by('joint') + ' sides=' + by('side') + ' corners=' + by('corner'))
   return spots.length
 }
 
+/** Stream deferred moss drapes down to minY, nearest-first to (fx, fz). */
+export function revealMossDownTo(minY: number, fx: number, fz: number): number {
+  if (!deferredMoss.length) return 0
+  const ready: MossSpot[] = []
+  const keep: MossSpot[] = []
+  for (const s of deferredMoss) {
+    if (s.y >= minY) ready.push(s)
+    else keep.push(s)
+  }
+  if (!ready.length) return 0
+  deferredMoss = keep
+  ready.sort((a, b) => ((a.x - fx) ** 2 + (a.z - fz) ** 2) - ((b.x - fx) ** 2 + (b.z - fz) ** 2))
+  for (const s of ready) mossQueue.push(s)
+  ensureMossStagger()
+  return ready.length
+}
+
 export function clearMoss(): void {
+  deferredMoss = []
+  mossQueue = []
+  if (mossStaggerOn) {
+    engine.removeSystem('moss-stagger')
+    mossStaggerOn = false
+  }
   for (const s of spawned) if (Transform.getOrNull(s.e)) engine.removeEntity(s.e)
   spawned = []
 }
@@ -605,6 +720,6 @@ export function clearMoss(): void {
 onThemeChange((theme) => {
   for (const s of spawned) {
     const g = GltfContainer.getMutableOrNull(s.e)
-    if (g) g.src = SRC[theme][s.model]
+    if (g) deferThemePaint(s.e, () => { const gg = GltfContainer.getMutableOrNull(s.e); if (gg) gg.src = SRC[getTheme()][s.model] })
   }
 })

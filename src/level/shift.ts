@@ -29,7 +29,7 @@
  */
 import { CONFIG } from '../config'
 import { stampPeak } from './peakStamp'
-import { Placed, GRID_W, GRID_H, STEP, MIN_Y, baseTeamOfTile, CELL, MAZE_ORIGIN } from './generator'
+import { Placed, GRID_W, GRID_H, STEP, MIN_Y, STACK_DROP, baseTeamOfTile, CELL, MAZE_ORIGIN } from './generator'
 import { Dir, S, DX, DZ, OPP, ALL_DIRS, TileType, openingsAt, highDirAt, rotDir } from './tiles'
 
 export const SHIFT_MODELS = {
@@ -111,7 +111,7 @@ const inPeak = (l: Lat, a: number, b: number, slack = 0) => {
 /** Centre of the densest cluster of the higher tiles built so far (tiles within 1 level of the highest deck so far);
  *  falls back to the centre of mass of everything built so far. Deterministic. */
 function denseCentre(all: Placed[]): { x: number; z: number } {
-  const lvl = (p: Placed) => Math.round((p.y - MIN_Y) / STEP) + (p.type === 'ramp' && !p.kind ? 1 : 0)
+  const lvl = (p: Placed) => Math.round((p.y + STACK_DROP - MIN_Y) / STEP) + (p.type === 'ramp' && !p.kind ? 1 : 0)
   const hi = Math.max(...all.map(lvl))
   let pool = all.filter(p => lvl(p) >= hi - 1)
   if (!pool.length) pool = all
@@ -265,7 +265,7 @@ interface PeakConn { path: Placed[]; exit: Dir; target: Placed; targetOpen: Set<
  *  one more opening, through free main cells, never sharing a crossing-point height with another arm. */
 function connectPeak(plan: PeakPlan, all: Placed[], occ: Set<string>, arms: Map<string, Entry[]>): PeakConn | null {
   const PF = CONFIG.peakFirst
-  const lvOf = (y: number) => Math.round((y - MIN_Y) / STEP)
+  const lvOf = (y: number) => Math.round((y + STACK_DROP - MIN_Y) / STEP)
   const exMain = new Map<string, Placed>()
   for (const p of all) if (!p.lat && !p.kind) exMain.set(p.x + ',' + p.z, p)
   const L = plan.landing, land = lvOf(L.y)
@@ -332,7 +332,7 @@ function* buildStack(mainIn: Placed[], seed: number, k: number): Generator<void,
   const C = CONFIG.shift, LV = CONFIG.levels
   const stats: ShiftStats = { ok: false, reason: '', tiersBuilt: 1, tiers: [], shifted: 0, ramps: 0, under: 0, transA: 0, transAMirror: 0, transB: 0, loopsTried: 0, expansions: 0 }
   const main = mainIn.map(p => ({ ...p, tier: 0 }))
-  stats.tiers.push({ tier: 0, lattice: 'main', tiles: main.length, ramps: main.filter(p => p.type === 'ramp').length, loops: 0, transA: 0, transAMirror: 0, transB: 0, topLevel: Math.max(...main.map(p => Math.round((p.y - MIN_Y) / STEP) + (p.type === 'ramp' ? 1 : 0))) })
+  stats.tiers.push({ tier: 0, lattice: 'main', tiles: main.length, ramps: main.filter(p => p.type === 'ramp').length, loops: 0, transA: 0, transAMirror: 0, transB: 0, topLevel: Math.max(...main.map(p => Math.round((p.y + STACK_DROP - MIN_Y) / STEP) + (p.type === 'ramp' ? 1 : 0))) })
   const tierCount = C.enabled ? Math.max(1, LV.count) : 1
   if (tierCount < 2 || GRID_W + 2 * RING < 3) { stats.reason = C.enabled ? 'one tier' : 'off'; stats.ok = !C.enabled || tierCount < 2; return { tiles: main, main, stats } }
   const rnd = rng(seed * 7919 + 17 + k * 1013)
@@ -525,7 +525,7 @@ function* buildStack(mainIn: Placed[], seed: number, k: number): Generator<void,
         if (l === 's') p.lat = 1
         placedOf.set(c, p)
         if ((arms.get(edgeKey(l, c.a, c.b, c.dout)) ?? []).length) stats.under++
-        ts.topLevel = Math.max(ts.topLevel, Math.round((Math.max(c.ein, c.eout) - MIN_Y) / STEP))
+        ts.topLevel = Math.max(ts.topLevel, Math.round((Math.max(c.ein, c.eout) + STACK_DROP - MIN_Y) / STEP))
       }
       // main neighbours gain the opening toward their transition (existing tile or loop tile)
       for (const [v, set] of extraOpen) {

@@ -30,8 +30,10 @@ export async function main() {
     syncEntity(seedHolder, [SeedHolder.componentId], 3000)
     return
   }
+  console.log('[Boot] main() start')
   // UI first, so something shows even if level setup fails.
   setupUi()
+  console.log('[Boot] ui mounted')
   try {
     initAudio()
     setupTouchControls()
@@ -41,21 +43,24 @@ export async function main() {
     setupLilypads()
     setupSwim()
     preloadThemeAssets()
+    console.log('[Boot] world/water/audio setup ok')
     // Dash uses ~system/RestrictedActions (emote), so it loads dynamically like session.ts. Burst is UI only (client/abilityState.ts).
     const { initDash } = await import('./client/dash')
     initDash()
+    console.log('[Boot] dash loaded')
     // Roll (F) is abandoned and off (CONFIG.abilities.roll.enabled = false): its code is not loaded at all.
     if (CONFIG.abilities.roll.enabled) {
       const { initRoll } = await import('./client/roll')
       initRoll()
     }
   } catch (e) {
-    console.error('[Labyrinthia] abilities setup failed:', e)
+    console.error('[Boot] abilities setup failed:', e)
   }
   try {
     const { setupLevel } = await import('./level/session')
     setupLevel()
+    console.log('[Boot] session loaded')
   } catch (e) {
-    console.error('[Labyrinthia] level setup failed:', e)
+    console.error('[Boot] level setup failed:', e)
   }
 }

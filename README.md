@@ -7,15 +7,18 @@ It grew out of a level-generation test bed built on the Pixelwars maze generator
 ## How it plays
 
 - **Seeded, multi-layer maze.** Each level is generated from a seed, so the same seed always builds the same maze, orbs, bowls, finish bowl and lilypads on every client. Generation runs in slices across frames so big levels don't freeze the scene.
-- **Layers 1–4.** Players spawn on the top level, **Layer 1**. As the water drains, **Layer 2**, **Layer 3** and **Layer 4** are revealed below it.
-- **Colored orbs and bowls.** Walking over an orb picks it up, and the avatar carries it overhead. Tap **F** to drop it, or hold **F** to charge and throw it; starting a glide while carrying drops the orb. An orb only counts when it rests in the bowl of the same color.
-  - **Layer 1:** the magenta orb goes in the magenta bowl, and the water drains to Layer 2.
-  - **Layer 2:** the yellow orb and yellow bowl appear, and seating the orb drains the water to Layer 3.
-  - **Layer 3:** the green orb and green bowl appear, and seating the orb drains the water to Layer 4.
+- **Layers 1–7.** Players spawn on the top level, **Layer 1** (261.79 m, with elevated walkways to 283.32 m and city roofs to 304.86 m under the 330 m Worlds height cap). As the water drains stage by stage, **Layers 2–7** are revealed below it down to 3.38 m.
+- **Colored orbs and bowls.** Walking over an orb picks it up, and the avatar carries it overhead. Tap **F** to drop it, or hold **F** to charge and throw it; starting a glide while carrying drops the orb. Each seated orb lowers the water one stage (7 water stages, 0–6):
+  - **Layer 1:** magenta orb & bowl (drains to Layer 2).
+  - **Layer 2:** yellow orb & bowl + green bowl across the lilypad channel (drains to Layer 3).
+  - **Layer 3:** green orb (drains to Layer 4).
+  - **Layer 4:** cyan orb & bowl (drains to Layer 5).
+  - **Layer 5:** orange orb & bowl (drains to Layer 6; towers spawn on Layer 5 so their crowns peek just above spawn water).
+  - **Layer 6:** violet orb & bowl (drains to Layer 7, uncovering the white finish bowl).
   - Tall colored light beams mark the orbs and bowls.
 - **White finish bowl.** After the last drain, a white bowl with a white beacon is revealed at the bottom. It is only placed in a real empty low-layer hole below the Stage 2 water level, never on top of a walkway tile. If a seed has no such hole, generation deterministically moves on to the next seed, so every client ends up on the same maze. Walking into the bowl ends the run.
 - **Movement.** Walk, jump, double jump and glide, dash with **E**, and swim in the water. Swimming drains an air meter, and running out of air respawns you at the spawn tile. You can climb out at a deck edge by jumping. Double jump is disabled while swimming and stays disabled in mid-air after jumping out of the water until you land on a deck, stairs or lily pad. Running out of air plays a drown sound.
-- **City infill (branch `exp/city-infill`).** Blank-capped arched buildings fill pockets between paths, with arch-infill walls under bowls and pedestals; walls that would cut a lower undercrossing are shortened or skipped. Neighbouring cistern holes join into continuous cistern pools.
+- **City infill (branch `exp/city-infill`).** Blank-capped arched buildings fill pockets between paths, with arch-infill walls under bowls and pedestals; walls that would cut a lower undercrossing are shortened or skipped. Neighbouring cistern holes join into continuous cistern pools. The sunken courtyard typology is disabled for now (`CONFIG.infillTypologies.sunkenCourtShare: 0`), so framed courtyard holes keep their flush caps; `assets/models/infill/infill-sunken-court.glb` stays on disk.
 - **Water and ambient life.** The water is drawn as layered translucent planes (top surface 80% opacity) so fish below it are visible. Lily pads include broad drift clusters (`LilyCluster_*.glb`); sea pads and drifts that end up above a drained water level are hidden, and landing on a pad plays `lilypad-land.wav`. Hanging moss drapes grow on exposed exterior top deck rims and corners. Pooled koi (24) swim in the cisterns and the sea with upright tails, avoid solid walls and piers (sometimes diving to pass), and still swim under raised walkways. Five dragonflies visit now and then and play a spatial buzz when close.
 - **Colour schemes.** Jumping into a d20 on a chest pedestal cycles default, neon and sunset colour schemes.
 - **Overview camera.** **4** (or the eye button) switches to an angled overhead view. While it is open, **1** zooms in, **2** zooms out and **3** rotates it 90°.

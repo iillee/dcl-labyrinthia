@@ -9,7 +9,7 @@
  * and deeper flooded basins.
  */
 import { CONFIG } from '../config'
-import { CELL, MAZE_ORIGIN, MIN_Y, STEP, TILE_SCALE, Placed } from './generator'
+import { CELL, MAZE_ORIGIN, MIN_Y, STACK_DROP, STEP, TILE_SCALE, Placed } from './generator'
 import { tileWalkBoxes, cisternIsClear } from './walkBoxes'
 import { DX, DZ, Dir, E, N, OPP, S, W as WDIR, highDirAt, openingsAt } from './tiles'
 import { Void } from './voids'
@@ -227,7 +227,7 @@ function scanFramedBays(tiles: Placed[]): Array<Bay & { center: { x: number; z: 
   for (const t of tiles) {
     if (t.type === 'ramp' || t.kind === 'transition-b') continue
     const lat: 0 | 1 = t.lat ? 1 : 0
-    const lv = Math.round((t.y - MIN_Y) / STEP)
+    const lv = Math.round((t.y + STACK_DROP - MIN_Y) / STEP)
     if (lv !== 4 && lv !== 2) continue
     for (const [da, db] of [[0, 0], [1, 0], [0, 1], [1, 1]] as Array<[number, number]>) {
       const a = t.x + da, b = t.z + db
@@ -239,8 +239,8 @@ function scanFramedBays(tiles: Placed[]): Array<Bay & { center: { x: number; z: 
       const nw = byCell.get(`${lat}:${a - 1}:${b}`)
       const ne = byCell.get(`${lat}:${a}:${b}`)
       if (!sw || !se || !nw || !ne) continue
-      if (Math.round((sw.y - MIN_Y) / STEP) !== lv || Math.round((se.y - MIN_Y) / STEP) !== lv ||
-          Math.round((nw.y - MIN_Y) / STEP) !== lv || Math.round((ne.y - MIN_Y) / STEP) !== lv) continue
+      if (Math.round((sw.y + STACK_DROP - MIN_Y) / STEP) !== lv || Math.round((se.y + STACK_DROP - MIN_Y) / STEP) !== lv ||
+          Math.round((nw.y + STACK_DROP - MIN_Y) / STEP) !== lv || Math.round((ne.y + STACK_DROP - MIN_Y) / STEP) !== lv) continue
       const oSW = openingsAt(sw.type, sw.r), oSE = openingsAt(se.type, se.r)
       const oNW = openingsAt(nw.type, nw.r), oNE = openingsAt(ne.type, ne.r)
       // All 4 perimeter edges must be joined by reciprocal arms
@@ -425,7 +425,7 @@ function transitionPartnerOf(tb: Placed, sh: Placed): boolean {
   return pair.some(([x, z]) => sh.x === x && sh.z === z)
 }
 
-const lvlOf = (t: Placed) => Math.round((t.y - MIN_Y) / STEP)
+const lvlOf = (t: Placed) => Math.round((t.y + STACK_DROP - MIN_Y) / STEP)
 
 /** Number of connected components of the walkable tile graph (ramps, transition-b partners included). */
 function walkComponents(list: Placed[]): number {

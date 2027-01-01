@@ -19,7 +19,7 @@
  *  4. Pick greedily by quality with minSpacing: up to targetCount at minQuality, more (to maxCount) only at bonusQuality.
  */
 import { CONFIG } from '../config'
-import { Placed, CELL, TILE_SCALE, MAZE_ORIGIN, STEP, MIN_Y, BASE_Y } from './generator'
+import { Placed, CELL, TILE_SCALE, MAZE_ORIGIN, STEP, MIN_Y, STACK_DROP, BASE_Y } from './generator'
 import { Dir, S, OPP, DX, DZ, openingsAt, highDirAt, rotDir } from './tiles'
 
 export type VoidKind = 'enclosed' | 'three-sided'
@@ -144,7 +144,7 @@ function hash01(seed: number, a: number, b: number, c: number): number {
 }
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v))
 const r2 = (v: number) => Math.round(v * 100) / 100
-const lvlOf = (y: number) => Math.round((y - DECK - MIN_Y) / STEP)
+const lvlOf = (y: number) => Math.round((y - DECK + STACK_DROP - MIN_Y) / STEP)
 const planHit = (a: Rect, b: Rect) => a.x0 < b.x1 && b.x0 < a.x1 && a.z0 < b.z1 && b.z0 < a.z1
 /** Segment (a → b) crosses the box interior. */
 function segHits(b: Box, ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {

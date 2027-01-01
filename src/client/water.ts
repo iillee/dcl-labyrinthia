@@ -17,6 +17,7 @@ import { Color3, Color4, Quaternion, Vector2, Vector3 } from '@dcl/sdk/math'
 import { onThemeChange, themeWater } from './themeState'
 import { isMobile } from '@dcl/sdk/platform'
 import { CONFIG } from '../config'
+import { TEMP_DEBUG_DRAIN_BUTTON, isDebugDrainActive, setDebugDrainActive, clearDebugDrainRun, isDebugDrainRun, restoreDebugDrainFlags } from '../shared/debugDrain' // TEMP debug drain
 import { WATER_SURFACE } from './waterLook'
 import { STEP } from '../level/generator'
 
@@ -77,6 +78,9 @@ const isCircle = (): boolean => CONFIG.water.shape === 'circle'
 
 function waterSize(): number {
   const s = CONFIG.water.size > 0 ? CONFIG.water.size : sceneSize()
+  // Circle + Pixelwars sea: the disk ends where the Pixelwars rim ends (634 of the 1280 m build, scaled), so the swim
+  // zone, swim floor, sea bed and lily pad bounds all stop at the visible rim (1585 m across on the 1600 m scene).
+  if (isCircle() && CONFIG.water.pixelwarsSea && !(CONFIG.water.size > 0)) return 2 * 634 * (sceneSize() / 1280)
   return Math.min(s, sceneSize())
 }
 
@@ -152,11 +156,15 @@ function buildSeaLayers(): void {
   layersRoot = engine.addEntity()
   Transform.create(layersRoot, { position: Vector3.create(S / 2, surfaceY, S / 2) })
   const s = waterSize()
+  // Square: unchanged from before the edge work. With the Pixelwars sea the rim ends ~7.5 m inside the parcel edge, so the
+  // layers stop there too instead of leaving a strip past the rim. Circle: same 3 layers as cylinders of the disk diameter.
+  const rimOuter = 2 * 634 * (sceneSize() / 1280)
+  const layerSize = isCircle() ? s : CONFIG.water.pixelwarsSea ? Math.min(s - 1, rimOuter) : s - 1
   LAYERED_WATER.depths.forEach((d, i) => {
     const bottom = i === LAYERED_WATER.depths.length - 1
     const kind: WaterKind = bottom ? 'layerBottom' : 'layerMid'
     const e = engine.addEntity()
-    Transform.create(e, { parent: layersRoot, position: Vector3.create(0, -d, 0), scale: Vector3.create(s - 1, LAYERED_WATER.thickness, s - 1) })
+    Transform.create(e, { parent: layersRoot, position: Vector3.create(0, -d, 0), scale: Vector3.create(layerSize, LAYERED_WATER.thickness, layerSize) })
     if (isCircle()) MeshRenderer.setCylinder(e, 0.5, 0.5)
     else MeshRenderer.setBox(e)
     Material.setPbrMaterial(e, layerShade(bottom ? LAYERED_WATER.bottomAlpha : LAYERED_WATER.midAlpha))
@@ -221,6 +229,12 @@ const SEA = {
   liteCalm: 'assets/models/water-swell-48-lite-calm.glb',
   flat: 'assets/models/water-flat.glb',
   flatLite: 'assets/models/water-flat-lite.glb',
+  /** Circle versions (config.water.shape 'circle'): the far swell clipped to a 576 m disk and circular rim rings whose
+   *  horizon fade follows the radius. Near / mid / lite swells are already disks. Same scale and materials. */
+  farCircle: 'assets/models/water-swell-48-far-circle.glb',
+  farCalmCircle: 'assets/models/water-swell-48-far-calm-circle.glb',
+  flatCircle: 'assets/models/water-flat-circle.glb',
+  flatLiteCircle: 'assets/models/water-flat-lite-circle.glb',
   haze: 'assets/models/water-haze.glb',
   horizon: 'assets/textures/water-horizon.png',
   horizonGlow: 'assets/textures/water-horizon-glow.png',
@@ -230,7 +244,7 @@ const SEA = {
   hazeColor: { r: 0.73, g: 0.83, b: 0.91, a: 0.92 },
   /** Pixelwars haze band: metres under / above the water, and the second ring's gap and edge inset. */
   hazeBelowM: 24,
-  hazeAboveM: 130,
+  hazeAboveM: 54,
   hazeOuterGapM: 4,
   hazeOuterInsetM: 2,
   /** Pixelwars WATER.edgeInsetM: the rim stops this far inside the parcel edge. */
@@ -356,29 +370,40 @@ function buildPixelwarsSea(): void {
   Transform.create(seaRoot, { position: Vector3.create(S / 2, surfaceY, S / 2), scale: Vector3.create(k, 1, k) })
   surfaceEnts.push(seaRoot)
   const swell = seaSwellShade()
+  const circle = isCircle()
+  const waves = CONFIG.water.seaMotion === 'waves'
+  const liteSwell = waves ? SEA.lite : SEA.liteCalm
+  const liteRim = circle ? SEA.flatLiteCircle : SEA.flatLite
+  const farSwell = circle ? (waves ? SEA.farCircle : SEA.farCalmCircle) : (waves ? SEA.far : SEA.farCalm)
+  const rimSrc = circle ? SEA.flatCircle : SEA.flat
   const desktop: Entity[] = []
   if (isMobile()) {
-    seaMesh((CONFIG.water.seaMotion === 'waves' ? SEA.lite : SEA.liteCalm), swell, true, Vector3.Zero(), Vector3.One(), true, 'swell')
-    seaMesh(SEA.flatLite, seaRimShade(), false, Vector3.Zero(), Vector3.One(), false, 'rim')
+    seaMesh(liteSwell, swell, true, Vector3.Zero(), Vector3.One(), true, 'swell')
+    seaMesh(liteRim, seaRimShade(), false, Vector3.Zero(), Vector3.One(), false, 'rim')
   } else {
-    desktop.push(seaMesh((CONFIG.water.seaMotion === 'waves' ? SEA.near : SEA.nearCalm), swell, true, Vector3.Zero(), Vector3.One(), true, 'swell'))
-    desktop.push(seaMesh((CONFIG.water.seaMotion === 'waves' ? SEA.mid : SEA.midCalm), swell, true, Vector3.Zero(), Vector3.One(), true, 'swell'))
-    desktop.push(seaMesh((CONFIG.water.seaMotion === 'waves' ? SEA.far : SEA.farCalm), swell, true, Vector3.Zero(), Vector3.One(), true, 'swell'))
-    desktop.push(seaMesh(SEA.flat, seaRimShade(), false, Vector3.Zero(), Vector3.One(), false, 'rim'))
+    desktop.push(seaMesh((waves ? SEA.near : SEA.nearCalm), swell, true, Vector3.Zero(), Vector3.One(), true, 'swell'))
+    desktop.push(seaMesh((waves ? SEA.mid : SEA.midCalm), swell, true, Vector3.Zero(), Vector3.One(), true, 'swell'))
+    desktop.push(seaMesh(farSwell, swell, true, Vector3.Zero(), Vector3.One(), true, 'swell'))
+    desktop.push(seaMesh(rimSrc, seaRimShade(), false, Vector3.Zero(), Vector3.One(), false, 'rim'))
     // Swap to the mobile pair if the client turns out to be mobile a moment later (as the old wave mesh did).
     let age = 0
     const tick = (dt: number): void => {
       age += dt
       if (isMobile()) {
         for (const d of desktop) { engine.removeEntity(d); const i = surfaceEnts.indexOf(d); if (i >= 0) surfaceEnts.splice(i, 1) }
-        seaMesh((CONFIG.water.seaMotion === 'waves' ? SEA.lite : SEA.liteCalm), swell, true, Vector3.Zero(), Vector3.One(), true, 'swell')
-        seaMesh(SEA.flatLite, seaRimShade(), false, Vector3.Zero(), Vector3.One(), false, 'rim')
+        seaMesh(liteSwell, swell, true, Vector3.Zero(), Vector3.One(), true, 'swell')
+        seaMesh(liteRim, seaRimShade(), false, Vector3.Zero(), Vector3.One(), false, 'rim')
         engine.removeSystem(tick)
       } else if (age > 5) engine.removeSystem(tick)
     }
     engine.addSystem(tick)
   }
   // Haze rings (unit cylinder in the GLB; scale = radius, height). Local to the root, so they sit on the water.
+  // Circle: no haze rings; the circular rim fades to the horizon colour by itself and the corners are open sky.
+  if (circle) {
+    console.log('[Water] Pixelwars sea, circle, motion ' + CONFIG.water.seaMotion + ', scene ' + S + ' m, scale ' + k.toFixed(3) + ', disk ' + waterSize().toFixed(1) + ' m')
+    return
+  }
   const half = SEA.builtForM / 2
   const innerR = Math.max(16, half - 8)
   const outerR = Math.max(innerR + 1, Math.min(innerR + SEA.hazeOuterGapM, half - SEA.hazeOuterInsetM))
@@ -414,6 +439,7 @@ export function setWaterLevel(y: number): void {
   havePrev = false
   wakeDistance = idleTime = spawnTimer = 0
   for (const r of rings) { r.life = 0; hideRing(r) }
+  clearDebugDrainRun() // TEMP debug drain: every new level starts unforced.
   // New level / seed: cancel any drain and snap back to the normal height.
   const wasDrained = drainOffset !== 0 || drainTo !== 0 || drainActive
   drainOffset = 0; drainFrom = 0; drainTo = 0; drainT = 0; drainDur = 0; drainActive = false; drainWanted = false; drainStage = 0
@@ -452,6 +478,14 @@ let drainWanted = false
 export function drainDistance(): number { return Math.max(0, CONFIG.water.drainLevels) * STEP }
 
 let drainStage = 0
+const drainStageListeners: Array<(stage: number) => void> = []
+export function onWaterDrainStage(cb: (stage: number) => void): () => void {
+  drainStageListeners.push(cb)
+  return () => { const i = drainStageListeners.indexOf(cb); if (i >= 0) drainStageListeners.splice(i, 1) }
+}
+function notifyDrainStage(stage: number): void {
+  for (const cb of [...drainStageListeners]) cb(stage)
+}
 /** Optional explicit water height per drain stage (used by vertical 4-stage prototype); null = normal 0..3 formula. */
 let stageTargets: number[] | null = null
 export function setWaterStageTargets(targets: number[] | null): void {
@@ -460,9 +494,18 @@ export function setWaterStageTargets(targets: number[] | null): void {
 /** Ask for drain stage = number of orbs seated in their bowls (per-orb volume, Luke Dec 18): 0 (Layer 1 water), 1 (one orb
  *  seated: down drainLevels), 2 (two orbs seated: down 2 x drainLevels) or 3 (all three orbs seated: Layer 4 water). The water never goes below
  *  CONFIG.water.y (1.58 m) so swimmers still sink shoulder-deep above the y = 0 world ground. Safe to call every frame. */
+let restoringWaterState = false
+
+/** Orb cleanup/rebuild during a generation swap must not start a refill or drain animation. */
+export function setRestoringWaterState(on: boolean): void {
+  restoringWaterState = on
+}
+
 export function setWaterDrainStage(stage: number): void {
+  if (restoringWaterState) return
   if (!CONFIG.water.enabled || !built) return
   const maxSt = stageTargets ? stageTargets.length - 1 : 3
+  if (isDebugDrainActive()) return // TEMP debug drain: stay at the bottom; restore recomputes from the seated orbs.
   const st = Math.max(0, Math.min(maxSt, Math.round(stage)))
   // LAB-71: stage 3 (all three orbs seated) always drains all the way to CONFIG.water.y (1.58 m) to uncover the white finish bowl.
   const target = stageTargets ? Math.max(0, baseY - stageTargets[st]) : (st >= 3 ? Math.max(0, baseY - CONFIG.water.y) : Math.min(st * drainDistance(), Math.max(0, baseY - CONFIG.water.y)))
@@ -490,8 +533,69 @@ export function setWaterDrainStage(stage: number): void {
     setDrainSound(drainActive) // loop while the water moves; off if it snapped straight to the target
   }
   applyDrain()
+  notifyDrainStage(st)
   console.log('[Drain] stage ' + st + ': water from y ' + (baseY - drainFrom).toFixed(2) + ' to y ' + (baseY - drainTo).toFixed(2) + ' over ' + drainDur.toFixed(1) + ' s')
 }
+// TEMP debug drain begin ---------------------------------------------------------------------------
+function debugSnapWater(stage: number): void {
+  const maxSt = stageTargets ? stageTargets.length - 1 : 3
+  const st = Math.max(0, Math.min(maxSt, Math.round(stage)))
+  const target = stageTargets ? Math.max(0, baseY - stageTargets[st]) : (st >= 3 ? Math.max(0, baseY - CONFIG.water.y) : Math.min(st * drainDistance(), Math.max(0, baseY - CONFIG.water.y)))
+  drainStage = st
+  drainWanted = st > 0
+  drainFrom = drainTo = drainOffset = target
+  drainT = 0
+  drainDur = 0
+  drainActive = false
+  loopDelayLeft = -1
+  setDrainSound(false)
+  stopGrindSound()
+  for (const r of rings) { if (r.life) { r.life = 0; hideRing(r) } }
+  applyDrain()
+  notifyDrainStage(st)
+  console.log('[Debug drain] stage ' + st + ': water y ' + (baseY - drainOffset).toFixed(2))
+}
+
+export function startDebugDrain(): boolean {
+  if (!TEMP_DEBUG_DRAIN_BUTTON || !CONFIG.water.enabled || !built) return false
+  setDebugDrainActive(true)
+  debugSnapWater(stageTargets ? stageTargets.length - 1 : 3)
+  return true
+}
+
+/** Restores instantly to the stage computed from the orbs currently seated. */
+export function restoreFromDebugDrain(stage: number): void {
+  if (!isDebugDrainActive()) return
+  setDebugDrainActive(false)
+  if (CONFIG.water.enabled && built) debugSnapWater(stage)
+}
+
+/** Reset / reseed: cancel the debug run and put the water back to full immediately. */
+export function resetDebugDrain(): void {
+  if (!isDebugDrainRun()) return
+  const wasActive = isDebugDrainActive()
+  clearDebugDrainRun()
+  if (CONFIG.water.enabled && built && (wasActive || drainStage !== 0)) debugSnapWater(0)
+}
+// TEMP debug drain end -----------------------------------------------------------------------------
+
+/** ToggleState swap: snap water targets, stage, surface height and debug-drain flags for the incoming generation. */
+export function restoreWaterForState(
+  targets: number[],
+  stage: number,
+  debugActive: boolean,
+  debugRun: boolean,
+): void {
+  stageTargets = targets.length ? [...targets] : null
+  baseY = targets[0] ?? CONFIG.water.y
+  restoreDebugDrainFlags(debugActive, debugRun)
+  if (!CONFIG.water.enabled || !built) return
+  debugSnapWater(stage)
+  // Force the surface and its layers to the restored height even if a previous write was skipped.
+  moveSurface(surfaceY)
+  levelVersion++
+}
+
 export function getWaterDrainStage(): number { return drainStage }
 /** True while the surface is easing to a new drain or refill height. */
 export function isWaterSurfaceMoving(): boolean { return drainActive }

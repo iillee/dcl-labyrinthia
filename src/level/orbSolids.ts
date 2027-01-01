@@ -8,8 +8,9 @@
  * collider triangles (orbTileColliders.ts, extracted from the tiles32_shortcol GLBs, placed exactly like render.ts)
  * plus the pink-zone bowl surfaces, and resolves a sphere against them.
  */
-import { CELL, MAZE_ORIGIN, ROT_OFFSET, TILE_SCALE, Placed } from './generator'
+import { CELL, MAZE_ORIGIN, TILE_SCALE, Placed } from './generator'
 import { TILE_COLLIDER_TRIS } from './orbTileColliders'
+import { INFILL_COLLIDER_TRIS } from './orbInfillColliders'
 
 export interface SolidTri {
   v: number[] // 9 numbers
@@ -47,8 +48,12 @@ export function buildTileMesh(p: Placed): SolidMesh | null {
   const [dx, dz] = [0, 0] // GLB node origins already sit on the cell corner (verified against prototypeGen tileWalkBoxes)
   const ex = p.x * CELL + dx + MAZE_ORIGIN + (p.lat ? CELL / 2 : 0)
   const ez = p.z * CELL + dz + MAZE_ORIGIN + (p.lat ? CELL / 2 : 0)
-  const s = TILE_SCALE
-  const r = ((p.r % 4) + 4) % 4
+  return placeTris(flat, ex, p.y, ez, p.r, TILE_SCALE, p)
+}
+
+/** Places local collider triangles (DCL native units, r = 0) at entity origin (ex, ey, ez), quarter turns r, scale s. */
+function placeTris(flat: number[], ex: number, ey: number, ez: number, rot: number, s: number, tile: Placed): SolidMesh {
+  const r = ((rot % 4) + 4) % 4
   const toWorld = (u: number, y: number, v: number): [number, number, number] => {
     const U = u * s, V = v * s
     let wx: number, wz: number
@@ -56,10 +61,10 @@ export function buildTileMesh(p: Placed): SolidMesh | null {
     else if (r === 1) { wx = ex + V; wz = ez + CELL - U }
     else if (r === 2) { wx = ex + CELL - U; wz = ez + CELL - V }
     else { wx = ex + CELL - V; wz = ez + U }
-    return [wx, p.y + y * s, wz]
+    return [wx, ey + y * s, wz]
   }
   const tris: SolidTri[] = []
-  const m: SolidMesh = { tris, minx: Infinity, maxx: -Infinity, miny: Infinity, maxy: -Infinity, minz: Infinity, maxz: -Infinity, tile: p }
+  const m: SolidMesh = { tris, minx: Infinity, maxx: -Infinity, miny: Infinity, maxy: -Infinity, minz: Infinity, maxz: -Infinity, tile }
   for (let i = 0; i < flat.length; i += 9) {
     const a = toWorld(flat[i], flat[i + 1], flat[i + 2])
     const b = toWorld(flat[i + 3], flat[i + 4], flat[i + 5])
@@ -82,6 +87,60 @@ export function buildTileMesh(p: Placed): SolidMesh | null {
     m.minz = Math.min(m.minz, t.minz); m.maxz = Math.max(m.maxz, t.maxz)
   }
   return m
+}
+
+
+/** City-infill pieces the orb can land on (blank caps, sunken courts, pavilion caps, city tiles incl. tower05 alt tiles). */
+export interface OrbInfillPieces {
+  roofs: Array<{ x: number; z: number; top: number; src: string }>
+  tiles: Array<{ type: Placed['type']; r: number; x: number; z: number; y: number; lat?: 1; model?: string }>
+}
+
+const PINK_TOP_NATIVE = 0.25
+
+function roofKey(src: string): string | null {
+  if (src.includes('infill-sunken-court')) return 'sunkenCourt'
+  if (src.includes('tower04-cap')) return 'tower04Cap'
+  if (src.includes('pinkzone-tile-flat')) return 'flat'
+  return null
+}
+
+/**
+ * Solid meshes for the city-infill pieces. Roofs / caps are placed like cityBuildings.spawnRoof (entity at the cap centre,
+ * y = top - 0.25 * scale, yaw 0); city tiles like render.ts spawnTile (same rule as buildTileMesh), with the tower05 alt
+ * collider when the tile uses a tower05 model. Unknown roof models fall back to the flat cap.
+ */
+export function buildInfillMeshes(pieces: OrbInfillPieces, roofScale = TILE_SCALE, roofQuarterTurns = 0): SolidMesh[] {
+  const out: SolidMesh[] = []
+  for (const r of pieces.roofs) {
+    const flat = INFILL_COLLIDER_TRIS[roofKey(r.src) ?? 'flat']
+    if (!flat) continue
+    const tile = { type: 'cross', r: 0, x: 0, z: 0, y: r.top - PINK_TOP_NATIVE * roofScale, order: 0 } as Placed
+    if (roofQuarterTurns % 4 === 0) out.push(placeTris(flat, r.x, tile.y, r.z, 0, roofScale, tile))
+    else out.push(placeTrisCentred(flat, r.x, tile.y, r.z, roofQuarterTurns, roofScale, tile))
+  }
+  for (const t of pieces.tiles) {
+    const tower = t.model ? Object.keys(INFILL_COLLIDER_TRIS).filter(k => k.startsWith('tower05') && t.model!.includes(k)).sort((a, b) => b.length - a.length)[0] : undefined
+    const p: Placed = { type: t.type, r: t.r, x: t.x, z: t.z, y: t.y, order: 0, ...(t.lat ? { lat: 1 as const } : {}) }
+    if (!tower) { const m = buildTileMesh(p); if (m) out.push(m); continue }
+    const ex = t.x * CELL + MAZE_ORIGIN + (t.lat ? CELL / 2 : 0)
+    const ez = t.z * CELL + MAZE_ORIGIN + (t.lat ? CELL / 2 : 0)
+    out.push(placeTris(INFILL_COLLIDER_TRIS[tower], ex, t.y, ez, t.r, TILE_SCALE, p))
+  }
+  return out
+}
+
+/** Quarter-turn rotation about the piece centre (roof models span -11..11 native around their origin). */
+function placeTrisCentred(flat: number[], ex: number, ey: number, ez: number, rot: number, s: number, tile: Placed): SolidMesh {
+  const r = ((rot % 4) + 4) % 4
+  const rotated: number[] = []
+  for (let i = 0; i < flat.length; i += 3) {
+    const u = flat[i], y = flat[i + 1], v = flat[i + 2]
+    if (r === 1) rotated.push(v, y, -u)
+    else if (r === 2) rotated.push(-u, y, -v)
+    else rotated.push(-v, y, u)
+  }
+  return placeTris(rotated, ex, ey, ez, 0, s, tile)
 }
 
 export function buildSolidMeshes(tiles: Placed[]): SolidMesh[] {

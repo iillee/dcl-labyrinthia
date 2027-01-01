@@ -25,7 +25,15 @@ const mod = { exports: {} }
 const req = (n) => { if (n.startsWith('~system/')) return mkStub(n); throw new Error('unexpected require ' + n) }
 const con = { log: (...a) => logs.push('LOG ' + a.join(' ')), error: (...a) => logs.push('ERR ' + a.map(x => x && x.stack ? x.stack : String(x)).join(' ')), warn: (...a) => logs.push('WARN ' + a.join(' ')), info: (...a) => logs.push('INFO ' + a.join(' ')), debug() {} }
 new Function('module', 'exports', 'require', 'console', code)(mod, mod.exports, req, con)
+if (!mode) {
+  try { require('./bowl-portal-smoke.cjs')() }
+  catch (e) { console.error('[BowlPortalSmoke] failed:', e); process.exit(1) }
+}
 ;(async () => {
+  if (!mode) {
+    try { await require('./arrival-collider-smoke.cjs')() }
+    catch (e) { console.error('[ArrivalColliderSmoke] failed:', e); process.exit(1) }
+  }
   try {
     console.log('exports:', Object.keys(mod.exports).join(','))
     await mod.exports.onStart()

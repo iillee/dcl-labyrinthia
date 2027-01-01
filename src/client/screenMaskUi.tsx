@@ -37,7 +37,7 @@ import { isMobile } from '@dcl/sdk/platform'
 import { restartCurrentSeed, rerollSeed, returnToDaily } from '../level/daily'
 import { info } from '../level/state'
 import { confirmWinReset } from '../level/winGate'
-import { getSpawnTeleportSerial } from '../level/session'
+import { getSpawnTeleportSerial, ensureSpawnForMaskFailsafe } from '../level/session'
 import { closeResetConfirm } from './resetConfirmUi'
 
 export const MASK_DOWN_S = 0.45
@@ -57,6 +57,9 @@ export const INTRO_MIN_S = 1.0
 export const INTRO_CAP_S = 10
 /** Initial load: fade of the mask from opaque to clear. */
 export const INTRO_FADE_S = 0.7
+/** Hard cap, in accumulated system dt, after which the initial-load mask is hidden no matter what.
+ *  Independent of Date.now(), the spawn teleport serial and the player's height. */
+export const MASK_FAILSAFE_S = 9
 /** Initial-load fade: pointer blocking is released once the mask is this transparent. */
 const INTRO_UNBLOCK_ALPHA = 0.1
 
@@ -101,6 +104,13 @@ let systemAdded = false
 let firstFrameAt = 0
 /** Hourglass spin clock start. */
 let hgStartAt = 0
+/** Accumulated engine dt since the mask system was installed (failsafe clock). */
+let maskDtClock = 0
+let failsafeDone = false
+let shownLogged = false
+/** Once the initial-load mask has been hidden, it stays hidden (display none) instead of being unmounted,
+ *  so hiding does not depend on the renderer dropping a removed UI entity. */
+let introDismissed = false
 
 function ease(lin: number): number {
   const x = Math.max(0, Math.min(1, lin))
@@ -179,6 +189,19 @@ function runReset(): void {
   console.log('[ScreenMask] mask down: reset started')
 }
 
+/** Which intro ready checks are still unmet, for the console. */
+function introMissingFlags(now: number): string {
+  const missing: string[] = []
+  if (getSpawnTeleportSerial() === spawnSerialAtReset) missing.push('spawnTeleportSerial unchanged (Layer 1 spawn teleport has not fired)')
+  if (info.status !== 'built') missing.push('level status=' + info.status + ' (not built)')
+  const t = Transform.getOrNull(engine.PlayerEntity)
+  if (!t) missing.push('player Transform missing')
+  else if (settleAnchorY === null) missing.push('player height not settled yet')
+  else if (Math.abs(t.position.y - settleAnchorY) > 0.15) missing.push('player height still changing')
+  else if ((now - settleSince) / 1000 < MASK_SETTLE_S) missing.push('player height steady for under ' + MASK_SETTLE_S + ' s')
+  return missing.length ? missing.join('; ') : 'none'
+}
+
 function playerSettled(now: number): boolean {
   if (getSpawnTeleportSerial() === spawnSerialAtReset) return false
   if (info.status !== 'built') return false
@@ -206,7 +229,7 @@ function introSystem(now: number): void {
   const elapsed = (now - firstFrameAt) / 1000
   const ready = playerSettled(now)
   if ((ready && elapsed >= INTRO_MIN_S) || elapsed >= INTRO_CAP_S) {
-    if (!ready) console.log('[ScreenMask] initial-load cap reached before the spawn settled; fading in anyway')
+    if (!ready) console.log('[ScreenMask] initial-load cap reached before the spawn settled; fading in anyway; missing: ' + introMissingFlags(now))
     phase = 'introFade'
     phaseAt = now
     console.log('[ScreenMask] initial load settled: fading in after ' + elapsed.toFixed(2) + ' s covered')
@@ -247,6 +270,40 @@ export function initScreenMask(): void {
   systemAdded = true
   engine.addSystem(maskSystem, 6, 'screen-mask')
   engine.addSystem(introFadeSystem, 6, 'screen-mask-intro-fade')
+  engine.addSystem(maskFailsafeSystem, 7, 'screen-mask-failsafe')
+}
+
+/**
+ * Failsafe for the initial-load mask. Counts engine dt (not Date.now, not promises).
+ * If the intro cover or its fade is still up after MASK_FAILSAFE_S, hide it and, when safe,
+ * put the player on the Layer 1 spawn. Does nothing once the intro has ended normally,
+ * and does not touch reset masks.
+ */
+function maskFailsafeSystem(dt: number): void {
+  maskDtClock += Math.max(0, Math.min(dt, 1))
+  if (!shownLogged) {
+    shownLogged = true
+    console.log('[ScreenMask] shown reason=initial-load phase=' + phase)
+  }
+  if (failsafeDone) return
+  if (phase !== 'intro' && phase !== 'introFade') {
+    // Intro already finished (normal fade, or a reset took over the mask).
+    failsafeDone = true
+    return
+  }
+  if (maskDtClock < MASK_FAILSAFE_S) return
+  failsafeDone = true
+  const missing = introMissingFlags(Date.now())
+  let spawnNote = 'spawn check skipped'
+  try {
+    spawnNote = ensureSpawnForMaskFailsafe()
+  } catch (e) {
+    spawnNote = 'spawn check failed: ' + String(e)
+  }
+  phase = 'idle'
+  phaseAt = 0
+  introDismissed = true
+  console.log('[ScreenMask] hidden reason=failsafe after ' + maskDtClock.toFixed(2) + ' s of scene dt; missing: ' + missing + '; ' + spawnNote)
 }
 
 /** Ends the initial-load fade (separate so the reset phases above are untouched). */
@@ -255,7 +312,8 @@ function introFadeSystem(): void {
   if ((Date.now() - phaseAt) / 1000 >= INTRO_FADE_S) {
     phase = 'idle'
     phaseAt = 0
-    console.log('[ScreenMask] initial-load fade done')
+    introDismissed = true
+    console.log('[ScreenMask] hidden reason=initial-load fade done')
   }
 }
 
@@ -263,7 +321,10 @@ export function ScreenMask() {
   const now = Date.now()
   if (firstFrameAt === 0 && isIntro()) { firstFrameAt = now; hgStartAt = now; if (phase === 'intro') phaseAt = now }
   const drop = maskDrop(now)
-  if (drop <= 0) return null
+  if (drop <= 0) {
+    // Unmount completely so no full-screen UiEntity sits above TopBar / AbilityHotbar in Bevy's scene_ui tree.
+    return null
+  }
   const alpha = maskAlpha(now)
   const cv = canvasSize()
   const top = (drop - 1) * (cv.h + MASK_BLEED) - MASK_BLEED

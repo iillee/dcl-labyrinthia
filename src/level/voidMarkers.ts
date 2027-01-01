@@ -10,11 +10,13 @@ import { Color3, Color4, Quaternion, Vector3 } from '@dcl/sdk/math'
 import { tileMaterial } from './render'
 import { CONFIG } from '../config'
 import type { Void } from './voids'
-import { MIN_Y, STEP, TILE_SCALE } from './generator'
+import { onThemeChange } from '../client/themeState'
+import { deferThemePaint } from '../client/themeRipple'
+import { MIN_Y, STACK_DROP, STEP, TILE_SCALE } from './generator'
 
 const DECK_TOP = 0.25 * TILE_SCALE
 /** Deck top surface (walking surface) of deck level l. */
-export const deckTopY = (l: number) => MIN_Y + l * STEP + DECK_TOP
+export const deckTopY = (l: number) => MIN_Y + l * STEP + DECK_TOP - STACK_DROP
 
 type Marked = Void & { level?: number; band?: string; relaxed?: string }
 const pool: Array<{ box: Entity; label: Entity; tile: Entity }> = []
@@ -29,6 +31,8 @@ let l3GreenOn = false
 const sameXZ = (v: { center: { x: number; z: number } }, z: { x: number; z: number } | null) => !!z && Math.abs(v.center.x - z.x) < 0.01 && Math.abs(v.center.z - z.z) < 0.01
 /** Body material key: the yellow / green bowls get exactly the same orange masonry material as the magenta bowl. */
 const bodyMatSrc = (src: string) => (src === CONFIG.key.layer2.yellowTileSrc || src === CONFIG.key.layer3.greenTileSrc) ? pinkTileSrc() : src
+// All pink-zone tile bodies (flat fill and the plates around bowls) follow the height gradient.
+// The separate 'bowl' node keeps the bowl's own fixed colour.
 const TILE_MASK = ColliderLayer.CL_PHYSICS | ColliderLayer.CL_POINTER
 /** Tiles whose collider is still to be written once the GLB has loaded (same reason as render.ts: not on the spawn frame). */
 let pendingTiles: Entity[] = []
@@ -50,7 +54,9 @@ function pumpTileColliders(): void {
       // showVoidMarkers, so this is a no-op when the first write already applied.
       const src = m.src
       const matSrc = bodyMatSrc(src)
-      GltfNodeModifiers.createOrReplace(e, { modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, matSrc) }] })
+      deferThemePaint(e, () => {
+        if (GltfContainer.getOrNull(e)) GltfNodeModifiers.createOrReplace(e, { modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, matSrc, false, Transform.getOrNull(e)?.position.y) }] })
+      })
       return false
     }
     return st !== LoadingState.NOT_FOUND && st !== LoadingState.FINISHED_WITH_ERROR
@@ -115,7 +121,7 @@ function spawnTileLike(old: Entity, src: string): Entity {
   Transform.create(e, t ? { position: { ...t.position }, rotation: { ...t.rotation }, scale: { ...t.scale } } : { scale: Vector3.Zero() })
   GltfContainer.create(e, { src, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
   const matSrc = bodyMatSrc(src)
-  GltfNodeModifiers.create(e, { modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, matSrc) }] })
+  GltfNodeModifiers.create(e, { modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, matSrc, false, t?.position.y) }] })
   pendingTiles.push(e)
   if (!tilePump) { tilePump = true; engine.addSystem(pumpTileColliders, 1, 'pink-tile-colliders') }
   return e
@@ -243,7 +249,7 @@ export function showVoidMarkers(voids: Marked[]): void {
       // Only one pink-zone tile (CONFIG.pinkzone.onlyFirst): the other pink zones get the flat orange copy.
       const src = tileSrcFor(voids, v)
       GltfContainer.createOrReplace(m.tile, { src, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
-      GltfNodeModifiers.createOrReplace(m.tile, { modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, bodyMatSrc(src)) }] })
+      GltfNodeModifiers.createOrReplace(m.tile, { modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, bodyMatSrc(src), false, tt.position.y) }] })
       pendingTiles.push(m.tile)
       if (!tilePump) { tilePump = true; engine.addSystem(pumpTileColliders, 1, 'pink-tile-colliders') }
     } else {
@@ -265,3 +271,17 @@ export function showVoidMarkers(voids: Marked[]): void {
     ts.textColor = Color4.create(c[0], c[1], c[2], 1)
   })
 }
+
+// d20 theme swap: repaint the plates; tiles still loading are repainted by pumpTileColliders.
+onThemeChange(() => {
+  for (const e of [...pool.map(m => m.tile), ...retiredTiles]) {
+    const g = GltfContainer.getOrNull(e)
+    // Paint now; pumpTileColliders repaints loading plates with the current theme once they load.
+    if (!g) continue
+    deferThemePaint(e, () => {
+      const gg = GltfContainer.getOrNull(e)
+      if (!gg) return
+      GltfNodeModifiers.createOrReplace(e, { modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, bodyMatSrc(gg.src), false, Transform.getOrNull(e)?.position.y) }] })
+    })
+  }
+})

@@ -8,6 +8,15 @@
  * Changing only `seed` (or anything under `gen`) needs no scene.json change.
  * In-scene you can also press E (or click "New seed") to re-roll without a rebuild.
  */
+/**
+ * TEMPORARY Bevy height test (Dec 30 2026). Vertical offset (m) added to every absolute world Y in the scene, so the
+ * whole level drops rigidly below Bevy's render height clip (20 x log2(10000 + 1) = 265.76 m for this 100 x 100 World).
+ * -61 puts the beacon tops (325 m) at 264 m. Generation is unchanged: level indices are computed relative to MIN_Y, and
+ * the moss hashes use y - offset. Set to 0 and restore scene.json spawn / cameraTarget y to 284.5 to revert.
+ * scene.json spawn y and cameraTarget y must be 284.5 + this value (223.5 while it is -61).
+ */
+export const BEVY_TEST_Y_OFFSET = 0
+
 export const CONFIG = {
   // ─── What gets generated ──────────────────────────────────────────
   /** First seed tried. The generator walks seed, seed+1, ... until one validates. Shared with joiners. */
@@ -38,6 +47,18 @@ export const CONFIG = {
   tileColor: 'terracotta' as 'terracotta' | 'pink' | 'grey' | 'orange' | [number, number, number],
   /** Optional colour per tier (index = tier); falls back to tileColor. e.g. ['pink', 'orange', 'grey']. */
   tierColors: [] as Array<'terracotta' | 'pink' | 'grey' | 'orange' | [number, number, number]>,
+  /** Height-based vertical colour gradient on structural tiles, walls, roofs, and towers.
+   *  Uses world-Y vertical UVs on the GLB 'body' node + Texture.offset/tiling over a 16x256 per-theme strip.
+   *  Default off so the deployed look stays unchanged until Luke opts in. */
+  heightGradient: {
+    enabled: true,
+    /** World Y (m) mapped to the bottom (v = 0) of the gradient strip. */
+    minY: 0 + BEVY_TEST_Y_OFFSET,
+    /** World Y (m) mapped to the top (v = 1) of the gradient strip. */
+    maxY: 280 + BEVY_TEST_Y_OFFSET,
+    /** Reference span (m) baked into the GLB 'body' UVs (v_unity = local_world_y / uvSpan). */
+    uvSpan: 320,
+  },
   /** Masonry baked per tile (greyscale albedo x the colour above; massive coursed blocks at fixed world heights,
    *  voussoirs + keystone on every arch, pier quoins). Textures: assets/textures/masonry/<tile>-<mode>.png, 1024 px.
    *  'painted' = everything; 'accent' = arch rings, arch soffits and pier quoins only, plain stone elsewhere;
@@ -209,7 +230,7 @@ export const CONFIG = {
   /** Lowers the whole level assembly (tiles, colliders, ramps, spawn, hold floor, fall rescue, overview focus) by this many metres.
    *  Measured before: lowest walkable deck top (collider top, tile origin + 0.5) at y 8.97, water at 1.58, i.e. 7.39 m above the water.
    *  5.586 puts it at y 3.38, 1.8 m above the 1.58 m water (clears the L0 white bowl floor at 1.78 m above 1.68 m wave crests). levels.maxHeight is lowered by the same amount so the generated stack is unchanged. */
-  levelYOffset: 5.586,
+  levelYOffset: 5.586 - BEVY_TEST_Y_OFFSET,
 
   // ─── Generator tuning (same defaults Pixelwars shipped with) ──────
   gen: {
@@ -242,7 +263,7 @@ export const CONFIG = {
       enabled: true,
       cooldownS: 2, activeS: 0.2, recoveryS: 0.2,
       /** Horizontal impulse (avatar scale, not tile scale). Pixelwars: 56. */
-      impulse: 56, brake: 0.7,
+      impulse: 112, brake: 0.7, // Dec 30 2026 (Luke): dash distance doubled (was 56)
       /** Downward force held while a grounded dash is active so it follows ramps instead of launching off them. */
       stickForce: 120,
       /** Dash sound volume (0..1). Was 0.9. */
@@ -291,7 +312,7 @@ export const CONFIG = {
     enabled: true,
     /** Mean surface height (world Y). Piers are carried down to y = 0, so 1.58 (Flagtag's depth over its floor) leaves the bottom
      *  1.6 m of every pier in the water and everything from the lowest deck (y 30) up well clear of it. */
-    y: 1.58,
+    y: 1.58 + BEVY_TEST_Y_OFFSET,
     /** true = after each level build (and every seed change) the water is raised to sit under the deck set by underDeck below
      *  the top, with the same gap it has now under the lowest deck top (src/level/waterLevel.ts). false = always the fixed y above. */
     followLayer3: true,
@@ -306,7 +327,7 @@ export const CONFIG = {
      *  not a hole); 2.2 puts the water 3.7 m under the deck top, 0.5 m below the hollow bottom. 0 = old height. */
     extraDrop: 0.6,
     /** 'square' = water covers the parcel bounds edge to edge (inset 0.5 m). 'circle' = the Pixelwars / Flagtag disk inscribed in the scene. */
-    shape: 'square' as 'square' | 'circle',
+    shape: 'circle' as 'square' | 'circle',
     /** Side of the square / diameter of the circle in metres. 0 = fit the scene (parcels × 16 = 768 m, minus 0.5 m inset baked in).
      *  Smaller values shrink the baked mesh (texture stretches). */
     size: 0,
@@ -362,7 +383,7 @@ export const CONFIG = {
      *  water never blocks anything and the normal fall rescue (fallRescue / respawnDrop) still pulls you back.
      *  ON: you land in the shallows and can wade, and wadeRescueS seconds standing in it puts you back on the last deck. */
     floorCollider: false,
-    floorY: 0,
+    floorY: 0 + BEVY_TEST_Y_OFFSET,
     wadeRescueS: 8,
     /** Pixelwars ocean ambience (assets/sounds/ocean.mp3): always playing, global, looping. Separate from the wade sound above. */
     ambience: true,
@@ -577,7 +598,7 @@ export const CONFIG = {
     idleSpeedThreshold: 0.3,
     /** Bob while swimming: the invisible swim floor rises and falls between its base height and +2 x this (m).
      *  0.05 gives a 0.10 m bob. 0 = no bob. */
-    bobAmplitude: 0.05,
+    bobAmplitude: 0,
     /** Seconds per bob cycle (matches the ~1.3 s breaststroke loop). */
     bobPeriodS: 1.3,
   },
@@ -834,7 +855,7 @@ export const CONFIG = {
       color: [1.0, 0.0, 0.565] as number[], // neon magenta #FF0090 (Luke, Dec 17; was gold [1.0, 0.75, 0.2])
       /** World Y the beacon top reaches, whatever the orb's deck height (tall enough to show above the highest walkways, ~155 m;
        *  below the haze top ~239 and the 330 m scene limit). Pixelwars star beacon height was a fixed 6.75 m. */
-      topY: 230,
+      topY: 325 + BEVY_TEST_Y_OFFSET,
       innerWidth: 0.3,
       outerWidth: 1.0,
       /** Beacon bottom above the deck top, metres. */
@@ -908,8 +929,55 @@ export const CONFIG = {
     roofReachMin: 0.75,
     ruinSrcs: ['assets/models/tiles32_shortcol/tile32-ruin-a.glb', 'assets/models/tiles32_shortcol/tile32-ruin-b.glb'],
   },
+  // ─── Walkable infill typologies (blockouts, branch exp/city-infill) ─────────
+  /** Swaps some flush city-infill caps for walkable blockout typologies (src/level/cityPlan.ts).
+   *  sunkenCourt: flush courtyard caps get infill-sunken-court.glb (rim flush with the decks, stairs down 1.6 m).
+   *  raisedPavilion: caps whose hole is closed on all 4 sides below (true enclosed building) may get Luke's
+   *  tower_05: the 4 ring tiles around the hole are swapped for matching tower_05 alt tiles (turn, fork-a,
+   *  fork-b, cross), each fusing one tower quarter onto the tile column with an arched corner doorway into the
+   *  chamber. A flush cap with a circular hole matching the dome oculus is the chamber floor; the crown is 179.081665 m above the deck.
+   *  The GLBs use the cap origin and TILE_SCALE, with 'body' / 'outline' / 'tile_collider' nodes. */
+  infillTypologies: {
+    enabled: true,
+    /** Share of flush courtyard caps swapped to the sunken courtyard (deterministic per seed and hole).
+     *  0 = sunken courtyards disabled for now (Luke, Dec 29): their underside read as a flat, hollow ceiling.
+     *  Those courtyard caps stay flush (pinkzone-tile-flat.glb). The GLB is kept on disk. */
+    sunkenCourtShare: 0,
+    /** Share of fully enclosed caps swapped to the raised walk-in pavilion (deterministic per seed and hole). */
+    raisedPavilionShare: 1,
+    sunkenCourtSrc: 'assets/models/infill/infill-sunken-court.glb',
+    /** Tower tile sets picked evenly and deterministically per tower spawn; all 4 quarters of a tower share one set. Add entries here to mix in more sets. */
+    raisedPavilionTileSets: [
+      {
+        id: 'tower05',
+        turn: 'assets/models/infill/tower05-turn.glb',
+        forkA: 'assets/models/infill/tower05-fork-a.glb',
+        forkB: 'assets/models/infill/tower05-fork-b.glb',
+        cross: 'assets/models/infill/tower05-cross.glb',
+      },
+    ],
+    /** Tower chamber floor: 12 m radius circular hole directly below the dome oculus. Other buildings keep the flat cap. */
+    raisedPavilionCapSrc: 'assets/models/infill/tower04-cap.glb',
+    /** Integrated orb-hut arch-tile variants (bottom white-bowl d20 hut, full height 29.791 native). */
+    orbHutBowlTileSet: {
+      id: 'orb-hut-bowl',
+      turn: 'assets/models/infill/orb-hut-bowl-turn.glb',
+      forkA: 'assets/models/infill/orb-hut-bowl-fork-a.glb',
+      forkB: 'assets/models/infill/orb-hut-bowl-fork-b.glb',
+      cross: 'assets/models/infill/orb-hut-bowl-cross.glb',
+    },
+    /** Integrated orb-hut arch-tile variants (peak d20 hut, short height 12.572 native under 329.5 m cap). */
+    orbHutPeakTileSet: {
+      id: 'orb-hut-peak',
+      turn: 'assets/models/infill/orb-hut-peak-turn.glb',
+      forkA: 'assets/models/infill/orb-hut-peak-fork-a.glb',
+      forkB: 'assets/models/infill/orb-hut-peak-fork-b.glb',
+      cross: 'assets/models/infill/orb-hut-peak-cross.glb',
+    },
+  },
   cisterns: {
     enabled: true,
+
     /** How many cisterns to wall in the current layout. A cistern may cover several joined holes. */
     count: 5,
     /** Most holes one cistern may join. Larger clusters stay split so a whole deck does not become one pool. */
@@ -923,6 +991,78 @@ export const CONFIG = {
     /** Pool side, metres. 44 fills the hole pier face to pier face. */
     waterSize: 44,
     src: 'assets/models/archinfill/arch-infill.glb',
+  },
+  wind: {
+    enabled: true,
+    /** Base horizontal wind speed in m/s near water level. */
+    baseSpeed: 4.5,
+    /** Slow direction drift in degrees per minute. */
+    driftSpeedDegPerMin: 18,
+    /** Mean seconds between periodic wind gusts. */
+    gustIntervalSec: 26,
+    /** Duration of each gust bell curve in seconds. */
+    gustDurationSec: 6.5,
+    /** Extra wind speed (m/s) added at peak gust. */
+    gustStrength: 3.8,
+    /** Wind speed increase per 100 m of altitude (0.45 = +45% per 100 m). */
+    heightScalePer100m: 0.45,
+    /** Cap on altitude multiplier so upper towers stay lively without being chaotic. */
+    maxHeightMultiplier: 2.2,
+    /** Gentle wind sway on nearby hanging moss drapes (drape-a / drape-b). */
+    mossSwayEnabled: false, // Luke, Dec 31: no wind sway on plants
+    mossSwayRadius: 42,
+    mossSwayHz: 8,
+    mossSwayMaxPerTick: 16,
+    mossSwayMaxDeg: 5.5,
+    /** Global wind loop, kept below the existing water and portal chimes. */
+    sound: {
+      enabled: true,
+      src: 'assets/sounds/wind-ambient.mp3',
+      baseVolume: 0.10,
+      maxVolume: 0.22,
+      gustBoost: 0.07,
+      heightBoost: 0.05,
+    },
+  },
+  seagulls: {
+    enabled: true,
+    src: 'assets/models/props/seagull.glb',
+    /** Modest flock spread across exposed layers: 16 gulls = ~10k tris worst-case, 3-6 visible nearby. */
+    flockSize: 32, // more gulls (Luke, Dec 31)
+    scaleMin: 1.84,
+    scaleMax: 2.28, // 2x size (Luke, Dec 31)
+    /** Grounded birds flush immediately when a player comes within this radius (m). */
+    fleeRadius: 5.5,
+    /** Airborne birds steer smoothly away when a player is within this radius (m). */
+    airAvoidRadius: 7.5,
+    flapSpeed: 8.5,
+    glideSpeed: 10.5,
+    fleeSpeed: 13.0,
+    walkSpeed: 1.6,
+    /** Two-tier LOD update rates (Hz) and distance thresholds (m). */
+    nearUpdateHz: 20,
+    farUpdateHz: 6,
+    nearDistance: 75,
+    cullDistance: 260,
+    /** Scale gulls down over this distance (m) before the cull boundary. */
+    cullFadeDistance: 30,
+    /** Cap Animator clip switches per tick (flee flushes bypass cap for instant reaction). */
+    maxAnimChangesPerTick: 4,
+    /** Minimum safe walk radius on a landing spot (m). */
+    landingRadiusMin: 0.9,
+    /** Horizontal clearance margin (m) around walls, towers, and decks. */
+    obstacleMargin: 2.2,
+    /** Proximity-triggered gull calls; repeats while nearby (hard limit: 4 emitters). */
+    sound: {
+      enabled: true,
+      src: 'assets/sounds/seagull-ambient.mp3',
+      volume: 0.70,
+      maxEmitters: 3,
+      /** Start a call within this distance (m) of a gull; fade out beyond this distance + 5 m. */
+      triggerRadius: 28,
+      /** Set to true to play proximity-triggered calls globally if spatial audio is inaudible. */
+      global: false,
+    },
   },
 }
 

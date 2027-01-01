@@ -9,7 +9,7 @@
  * Tuning lives here so config.ts stays untouched.
  */
 import { engine, Entity, Transform, GltfContainer, Animator, AudioSource } from '@dcl/sdk/ecs'
-import { CONFIG } from '../config'
+import { CONFIG, BEVY_TEST_Y_OFFSET } from '../config'
 import { getWaterLevel, getWaterLevelVersion, landingRipples, LAYERED_WATER } from './water'
 import { tileWalkBoxes, cellCenter } from '../level/walkBoxes'
 import { cityWallBox, CityPlan } from '../level/cityPlan'
@@ -576,7 +576,24 @@ function placeSeaKoi(k: Koi, px: number, pz: number): void {
   k.active = trySeaLoop(k, px, pz)
 }
 
+let prebuiltFlyPts: number[] | null = null
+export function setPrebuiltFlyPoints(flatXZ: number[] | null): void {
+  prebuiltFlyPts = flatXZ
+}
+
 function buildFlyPoints(plan: VerticalPrototypePlan): void {
+  if (prebuiltFlyPts && prebuiltFlyPts.length >= 2) {
+    const n = Math.min(480, Math.floor(prebuiltFlyPts.length / 2))
+    const xs = new Float64Array(n)
+    const zs = new Float64Array(n)
+    for (let i = 0; i < n; i++) {
+      xs[i] = prebuiltFlyPts[i * 2]
+      zs[i] = prebuiltFlyPts[i * 2 + 1]
+    }
+    flyPtsX = xs; flyPtsZ = zs; flyPtsN = n
+    prebuiltFlyPts = null
+    return
+  }
   const cap = 480
   const xs = new Float64Array(cap)
   const zs = new Float64Array(cap)
@@ -673,7 +690,12 @@ function hide(e: Entity): void {
 }
 
 const _pl = { x: 0, y: 0, z: 0 }
+let teleportPlayer: { x: number; y: number; z: number } | null = null
 function playerPos(): { x: number; y: number; z: number } {
+  if (teleportPlayer) {
+    _pl.x = teleportPlayer.x; _pl.y = teleportPlayer.y; _pl.z = teleportPlayer.z
+    return _pl
+  }
   const t = Transform.getOrNull(engine.PlayerEntity)
   if (t) { _pl.x = t.position.x; _pl.y = t.position.y; _pl.z = t.position.z }
   else { _pl.x = sceneSize / 2; _pl.y = 20; _pl.z = sceneSize / 2 }
@@ -749,7 +771,7 @@ function poolIndexAt(x: number, z: number): number {
 
 function fleePointOk(k: Koi, x: number, z: number): boolean {
   const pad = AMBIENT.koiClearance
-  const y = k.y > -40 ? k.y : koiCruiseY(k)
+  const y = k.y > -40 + BEVY_TEST_Y_OFFSET ? k.y : koiCruiseY(k)
   if (k.cistern) {
     const pool = pools[k.pool]
     if (!safeInPool(x, z, pool, pad)) return false
@@ -884,7 +906,7 @@ function maybeStartDive(k: Koi): void {
 /** Push a koi out of any padded solid it overlaps, and off a crossed segment. */
 function clampKoi(k: Koi, prevX: number, prevZ: number): boolean {
   let pushed = false
-  const y = k.y > -40 ? k.y : koiCruiseY(k)
+  const y = k.y > -40 + BEVY_TEST_Y_OFFSET ? k.y : koiCruiseY(k)
   const boxes = solidsFor(k)
   const pad = AMBIENT.koiClearance
   // If the step crossed a solid, pull back to the previous point first.
@@ -1266,6 +1288,22 @@ function updateFlies(dt: number, px: number, pz: number, py: number): void {
   }
 }
 
+/** Generation swap: spawn and place the incoming state's koi at the restored water height in the same frame. */
+export function syncAmbientLifeForTeleport(x: number, y: number, z: number): void {
+  if (!built) return
+  teleportPlayer = { x, y, z }
+  try {
+    ambientWaitFrames = 0
+    const queue = ambientSpawnQueue
+    ambientSpawnQueue = []
+    for (const spawn of queue) spawn()
+    havePrevPlayer = false
+    ambientSystem(0)
+  } finally {
+    teleportPlayer = null
+  }
+}
+
 function ambientSystem(dt: number): void {
   if (!built) return
   if (dt > 0.1) dt = 0.1
@@ -1307,12 +1345,34 @@ function ambientSystem(dt: number): void {
       }
     }
   }
+  if (ambientWaitFrames > 0) {
+    ambientWaitFrames--
+  } else if (ambientSpawnQueue.length) {
+    const n = Math.min(3, ambientSpawnQueue.length)
+    for (let i = 0; i < n; i++) ambientSpawnQueue.shift()!()
+  }
   followFlyWater(seaY)
   updateKoi(dt, p.x, p.z, p.y, seaY)
   updateFlies(dt, p.x, p.z, p.y)
 }
 
-export function buildAmbientLife(plan: VerticalPrototypePlan, city: CityPlan, seed: number): void {
+let ambientSpawnQueue: Array<() => void> = []
+let deferredCisternKoi: Array<{ poolY: number; spawn: () => void }> = []
+let ambientWaitFrames = 0
+
+export function revealAmbientLifeDownTo(minY: number): number {
+  if (!deferredCisternKoi.length) return 0
+  const keep: Array<{ poolY: number; spawn: () => void }> = []
+  let n = 0
+  for (const item of deferredCisternKoi) {
+    if (item.poolY >= minY) { ambientSpawnQueue.push(item.spawn); n++ }
+    else keep.push(item)
+  }
+  deferredCisternKoi = keep
+  return n
+}
+
+export function buildAmbientLife(plan: VerticalPrototypePlan, city: CityPlan, seed: number, minY = -Infinity): void {
   clearAmbientLife()
   rngState = (seed ^ 0x51f15e) >>> 0
   sceneSize = CONFIG.parcels * 16
@@ -1324,73 +1384,93 @@ export function buildAmbientLife(plan: VerticalPrototypePlan, city: CityPlan, se
   buildFlyPoints(plan)
   waterVersion = getWaterLevelVersion()
 
-  const p = playerPos()
   const cisternSlots = pools.length ? Math.round(AMBIENT.koiCount * AMBIENT.koiCisternShare) : 0
   koi = []
+  let cisPlanned = 0, seaPlanned = 0
   for (let i = 0; i < AMBIENT.koiCount; i++) {
     const scale = AMBIENT.koiScaleMin + rnd() * (AMBIENT.koiScaleMax - AMBIENT.koiScaleMin)
-    const e = spawnEntity(KOI_SRC[i % 2], scale)
-    const k: Koi = {
-      e, cistern: false, pool: -1,
-      cx: 0, cz: 0, ax: 4, az: 3, rot: 0, figure8: false,
-      phase: 0, omega: 0.3, depth: 0.5, sway: rnd() * Math.PI * 2, scale,
-      x: 0, y: -50, z: 0, yaw: 0, active: false,
-      rise: 0, riseT: 0, riseDur: 1.6, downDur: 1.8, riseCool: 0, risePitch: 0, kissed: false,
-      cruiseSpeed: 0.5, flee: 0, fleeDur: 2, fleeYaw: 0, fleeAnim: 2, spookCool: 0, dip: 0, dipFrom: 0,
-      avoid: 0, avoidT: 0, avoidDur: 3, avoidDrop: 1.6,
+    const sway = rnd() * Math.PI * 2
+    const riseCool = 3 + rnd() * (AMBIENT.koiRiseGapMax - 3) + i * 0.7
+    const cruiseSpeed = AMBIENT.koiSwimSpeedMin + rnd() * (AMBIENT.koiSwimSpeedMax - AMBIENT.koiSwimSpeedMin)
+    const isCisSlot = i < cisternSlots && pools.length > 0
+    const pi = isCisSlot ? (i % pools.length) : -1
+    const cisDepth = isCisSlot ? cruiseDepth(scale, AMBIENT.cisternDepthMin, AMBIENT.cisternDepthMax) : 0.5
+    const cisOmega = isCisSlot ? (Math.PI * 2) / (AMBIENT.cisternLoopSecondsMin + rnd() * (AMBIENT.cisternLoopSecondsMax - AMBIENT.cisternLoopSecondsMin)) : 0.3
+    const cisPhase = isCisSlot ? rnd() * Math.PI * 2 : 0
+    const src = KOI_SRC[i % 2]
+    const doSpawn = () => {
+      const e = spawnEntity(src, scale)
+      const k: Koi = {
+        e, cistern: false, pool: -1,
+        cx: 0, cz: 0, ax: 4, az: 3, rot: 0, figure8: false,
+        phase: 0, omega: 0.3, depth: 0.5, sway, scale,
+        x: 0, y: -50, z: 0, yaw: 0, active: false,
+        rise: 0, riseT: 0, riseDur: 1.6, downDur: 1.8, riseCool, risePitch: 0, kissed: false,
+        cruiseSpeed, flee: 0, fleeDur: 2, fleeYaw: 0, fleeAnim: 2, spookCool: 0, dip: 0, dipFrom: 0,
+        avoid: 0, avoidT: 0, avoidDur: 3, avoidDrop: 1.6,
+      }
+      Animator.create(e, { states: [{ clip: 'Swim', playing: true, loop: true, speed: k.cruiseSpeed, weight: 1 }] })
+      const curP = playerPos()
+      if (isCisSlot && pools[pi]) {
+        k.cistern = true
+        k.pool = pi
+        k.depth = cisDepth
+        k.omega = cisOmega
+        k.phase = cisPhase
+        k.active = tryCisternLoop(k, pools[pi], cisternBoxes[pi])
+        if (!k.active) placeSeaKoi(k, curP.x, curP.z)
+      } else {
+        placeSeaKoi(k, curP.x, curP.z)
+      }
+      koi.push(k)
     }
-    k.riseCool = 3 + rnd() * (AMBIENT.koiRiseGapMax - 3) + i * 0.7
-    k.cruiseSpeed = AMBIENT.koiSwimSpeedMin + rnd() * (AMBIENT.koiSwimSpeedMax - AMBIENT.koiSwimSpeedMin)
-    Animator.create(e, { states: [{ clip: 'Swim', playing: true, loop: true, speed: k.cruiseSpeed, weight: 1 }] })
-    if (i < cisternSlots && pools.length) {
-      const pi = i % pools.length
-      k.cistern = true
-      k.pool = pi
-      const pool = pools[pi]
-      k.depth = cruiseDepth(k.scale, AMBIENT.cisternDepthMin, AMBIENT.cisternDepthMax)
-      k.omega = (Math.PI * 2) / (AMBIENT.cisternLoopSecondsMin + rnd() * (AMBIENT.cisternLoopSecondsMax - AMBIENT.cisternLoopSecondsMin))
-      k.phase = rnd() * Math.PI * 2
-      k.active = tryCisternLoop(k, pool, cisternBoxes[pi])
-      if (!k.active) placeSeaKoi(k, p.x, p.z)
+    if (isCisSlot && pools[pi] && pools[pi].waterY < minY) {
+      cisPlanned++
+      deferredCisternKoi.push({ poolY: pools[pi].waterY, spawn: doSpawn })
     } else {
-      placeSeaKoi(k, p.x, p.z)
+      if (isCisSlot) cisPlanned++; else seaPlanned++
+      ambientSpawnQueue.push(doSpawn)
     }
-    koi.push(k)
   }
 
   flies = []
   for (let i = 0; i < AMBIENT.dragonflyCount; i++) {
     const scale = AMBIENT.dragonflyScaleMin + rnd() * (AMBIENT.dragonflyScaleMax - AMBIENT.dragonflyScaleMin)
-    const e = spawnEntity(FLY_SRC, scale)
-    Animator.create(e, { states: [{ clip: 'Flutter', playing: true, loop: true, speed: AMBIENT.flyFlutterSpeed, weight: 1 }] })
-    AudioSource.create(e, { audioClipUrl: FLY_SOUND, playing: false, loop: true, volume: 0, pitch: 1, global: false })
-    const f: Fly = {
-      e, state: 0, t: 0, dur: 2,
-      x: 0, y: -50, z: 0,
-      x0: 0, y0: 0, z0: 0, x1: 0, y1: 0, z1: 0, cx: 0, cz: 0,
-      baseY: 0, phase: rnd() * 6, yaw: 0, scale, active: false,
-      visiting: false, visitT: 0,
-      audioOn: false, audioVol: 0, audioPitch: 1,
-    }
-    // Stagger the first visits so the two dragonflies rarely show up together.
-    f.visitT = AMBIENT.flyGapSecondsMin * (0.3 + i) + rnd() * (AMBIENT.flyGapSecondsMax - AMBIENT.flyGapSecondsMin)
-    respawnFly(f, p.x, p.z)
-    hide(f.e)
-    flies.push(f)
+    const phase = rnd() * 6
+    const visitT = AMBIENT.flyGapSecondsMin * (0.3 + i) + rnd() * (AMBIENT.flyGapSecondsMax - AMBIENT.flyGapSecondsMin)
+    ambientSpawnQueue.push(() => {
+      const e = spawnEntity(FLY_SRC, scale)
+      Animator.create(e, { states: [{ clip: 'Flutter', playing: true, loop: true, speed: AMBIENT.flyFlutterSpeed, weight: 1 }] })
+      AudioSource.create(e, { audioClipUrl: FLY_SOUND, playing: false, loop: true, volume: 0, pitch: 1, global: false })
+      const f: Fly = {
+        e, state: 0, t: 0, dur: 2,
+        x: 0, y: -50, z: 0,
+        x0: 0, y0: 0, z0: 0, x1: 0, y1: 0, z1: 0, cx: 0, cz: 0,
+        baseY: 0, phase, yaw: 0, scale, active: false,
+        visiting: false, visitT,
+        audioOn: false, audioVol: 0, audioPitch: 1,
+      }
+      const curP = playerPos()
+      respawnFly(f, curP.x, curP.z)
+      hide(f.e)
+      flies.push(f)
+    })
   }
 
+  ambientWaitFrames = 3
   built = true
   if (!systemOn) {
     engine.addSystem(ambientSystem, undefined, 'ambient-life')
     systemOn = true
   }
-  const cis = koi.filter(k => k.cistern && k.active).length
-  const sea = koi.filter(k => !k.cistern && k.active).length
-  console.log('[AmbientLife] koi ' + koi.length + ' (cistern ' + cis + ', sea ' + sea + ') · dragonflies ' + flies.length + ' · pools ' + pools.length + ' · fly points ' + flyPtsN)
+  console.log('[AmbientLife] koi ' + AMBIENT.koiCount + ' (cistern ' + cisPlanned + ', sea ' + seaPlanned + ', deferred ' + deferredCisternKoi.length + ') · dragonflies ' + AMBIENT.dragonflyCount + ' · pools ' + pools.length + ' · fly points ' + flyPtsN)
 }
 
 export function clearAmbientLife(): void {
   built = false
+  ambientSpawnQueue = []
+  deferredCisternKoi = []
+  ambientWaitFrames = 0
   for (const k of koi) if (Transform.getOrNull(k.e)) engine.removeEntity(k.e)
   for (const f of flies) if (Transform.getOrNull(f.e)) engine.removeEntity(f.e)
   koi = []

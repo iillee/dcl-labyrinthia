@@ -22,7 +22,7 @@
  * Pure and deterministic: same tiles + seed → same result.
  */
 import { CONFIG } from '../config'
-import { Placed, STEP, MIN_Y } from './generator'
+import { Placed, STEP, MIN_Y, STACK_DROP } from './generator'
 import { findVoidCandidates, Void, VoidsCfg } from './voids'
 import { drainStageWaters, BOWL_DRY_CLEARANCE } from './waterLevel'
 
@@ -46,7 +46,7 @@ export interface LevelVoidResult {
   lines: string[]
 }
 
-const lvlOfY = (y: number) => Math.round((y - MIN_Y) / STEP)
+const lvlOfY = (y: number) => Math.round((y + STACK_DROP - MIN_Y) / STEP)
 const key = (v: Void) => `${v.corner.lat},${v.corner.a},${v.corner.b}`
 const bandName = (lo: number, hi: number) => lo === hi ? `L${lo}` : `L${lo}–L${hi}`
 

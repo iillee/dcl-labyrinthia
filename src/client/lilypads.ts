@@ -19,8 +19,9 @@
  */
 import { engine, Entity, Transform, GltfContainer, GltfContainerLoadingState, GltfNodeModifiers, LoadingState, Tween, TweenSequence, EasingFunction, TweenLoop, ColliderLayer, AudioSource } from '@dcl/sdk/ecs'
 import { getTheme, onThemeChange } from './themeState'
+import { deferThemePaint } from './themeRipple'
 import { Quaternion, Vector3 } from '@dcl/sdk/math'
-import { CONFIG } from '../config'
+import { CONFIG, BEVY_TEST_Y_OFFSET } from '../config'
 import { landingRipples, getWaterLevel, getWaterLevelVersion, getBaseWaterLevel } from './water'
 import { CELL, MAZE_ORIGIN, Placed, ROT_OFFSET, TILE_SCALE } from '../level/generator'
 import { planCityBuildings, cityWallBox } from '../level/cityPlan'
@@ -134,10 +135,10 @@ let levelTiles: Placed[] = []
 let levelPlan: VerticalPrototypePlan | undefined
 let cachedCity: ReturnType<typeof planCityBuildings> | null = null
 
-export function setLilypadLevel(tiles: Placed[], seed: number, plan?: VerticalPrototypePlan): void {
+export function setLilypadLevel(tiles: Placed[], seed: number, plan?: VerticalPrototypePlan, prebuiltCity?: ReturnType<typeof planCityBuildings>): void {
   levelTiles = tiles
   levelPlan = plan
-  cachedCity = null
+  cachedCity = prebuiltCity ?? null
   fixedPads = null
   keepAmbient = false
   solids = []
@@ -167,6 +168,8 @@ function rng(seed: number): () => number {
 function sceneSize(): number { return CONFIG.parcels * 16 }
 function waterSize(): number {
   const s = CONFIG.water.size > 0 ? CONFIG.water.size : sceneSize()
+  // Circle + Pixelwars sea: match the circular rim (see waterSize in src/client/water.ts).
+  if (CONFIG.water.shape === 'circle' && CONFIG.water.pixelwarsSea && !(CONFIG.water.size > 0)) return 2 * 634 * (sceneSize() / 1280)
   return Math.min(s, sceneSize())
 }
 
@@ -329,8 +332,14 @@ onThemeChange(() => {
     if (!GltfContainer.getOrNull(e)) continue
     const g = GltfContainer.getMutable(e)
     if (g.src === src) continue
-    g.src = src
-    padReloads.push(e)
+    deferThemePaint(e, () => {
+      const gg = GltfContainer.getMutableOrNull(e)
+      const want = padSrc()
+      if (!gg || gg.src === want) return
+      gg.src = want
+      padReloads.push(e)
+      if (!padReloadPump) { padReloadPump = true; engine.addSystem(pumpPadReloads, 1, 'lilypad-theme-colliders') }
+    })
   }
   if (padReloads.length && !padReloadPump) { padReloadPump = true; engine.addSystem(pumpPadReloads, 1, 'lilypad-theme-colliders') }
 })
@@ -762,35 +771,52 @@ const clusterSrc = (kind: ClusterKind) => {
   return `${CLUSTER_DIR}LilyCluster_${kind}${t === 'neon' ? '-gold' : t === 'sunset' ? '-mint' : ''}.glb`
 }
 let spawnedClusters: Array<{ e: Entity; kind: ClusterKind }> = []
+let lilyStreamMinY = -Infinity
+let lilyFocus = { x: 0, z: 0 }
+type LilyStaggerItem =
+  | { kind: 'pad'; p: LilyPad; x: number; z: number }
+  | { kind: 'cluster'; c: LilyCluster; x: number; z: number }
+let lilyQueue: LilyStaggerItem[] = []
+let deferredCisternPads: LilyPad[] = []
+let deferredCisternClusters: LilyCluster[] = []
+let lilyStaggerOn = false
+const LILY_PER_FRAME = 24
+
+export function setLilypadStreamContext(minY: number, focus: { x: number; z: number }): void {
+  lilyStreamMinY = minY
+  lilyFocus = { x: focus.x, z: focus.z }
+}
+
+function spawnOneCluster(c: LilyCluster): void {
+  const e = engine.addEntity()
+  Transform.create(e, {
+    parent: padParent(c.poolY),
+    position: Vector3.create(c.x, getBaseWaterLevel() + PAD_ABOVE * 0.6, c.z),
+    rotation: Quaternion.fromEulerDegrees(0, c.yaw, 0),
+    scale: Vector3.create(c.s, Math.min(c.s, 1), c.s),
+  })
+  // Walkable: the GLB's invisible LilyCluster_collider node covers every pad in the drift (no extra entities).
+  GltfContainer.create(e, { src: clusterSrc(c.kind), visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: clusterMask() })
+  GltfNodeModifiers.create(e, { modifiers: [{ path: '', castShadows: false }] })
+  spawnedClusters.push({ e, kind: c.kind })
+  registerDriftContacts(c)
+  if (c.pool < 0 && c.poolY === undefined) {
+    seaDriftVis.push({ e, kind: c.kind, x: c.x, z: c.z, yaw: c.yaw, s: c.s, hidden: false, circles: clusterWorldCircles(c) })
+  }
+}
 
 function clearClusters(): void {
   driftContacts.length = 0
   clusterReloads = []
+  lilyQueue = []
+  deferredCisternPads = []
+  deferredCisternClusters = []
+  if (lilyStaggerOn) {
+    engine.removeSystem('lilypad-stagger')
+    lilyStaggerOn = false
+  }
   for (const c of spawnedClusters) engine.removeEntity(c.e)
   spawnedClusters = []
-}
-
-function spawnClusters(seed: number, singles: LilyPad[]): void {
-  if (!CONFIG.lilypads.clusters.enabled) return
-  const { clusters, stats } = planLilyClusters(seed, singles)
-  for (const c of clusters) {
-    const e = engine.addEntity()
-    Transform.create(e, {
-      parent: padParent(c.poolY),
-      position: Vector3.create(c.x, getBaseWaterLevel() + PAD_ABOVE * 0.6, c.z),
-      rotation: Quaternion.fromEulerDegrees(0, c.yaw, 0),
-      scale: Vector3.create(c.s, Math.min(c.s, 1), c.s),
-    })
-    // Walkable: the GLB's invisible LilyCluster_collider node covers every pad in the drift (no extra entities).
-    GltfContainer.create(e, { src: clusterSrc(c.kind), visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: clusterMask() })
-    GltfNodeModifiers.create(e, { modifiers: [{ path: '', castShadows: false }] })
-    spawnedClusters.push({ e, kind: c.kind })
-    registerDriftContacts(c)
-    if (c.pool < 0 && c.poolY === undefined) {
-      seaDriftVis.push({ e, kind: c.kind, x: c.x, z: c.z, yaw: c.yaw, s: c.s, hidden: false, circles: clusterWorldCircles(c) })
-    }
-  }
-  console.log(`[LilyClusters] seed ${seed}: ${clusters.length} clusters (${stats.padsInClusters} pads) — cistern ${stats.cistern} in ${stats.poolsCovered}/${stats.pools} pools, shore ${stats.shore}, around big pads ${stats.pads}, open ${stats.open}`)
 }
 
 /** Cluster GLBs swapped by a theme change: re-apply the collider mask once the new file has loaded. */
@@ -817,7 +843,14 @@ onThemeChange(() => {
     const g = GltfContainer.getOrNull(c.e)
     if (!g) continue
     const src = clusterSrc(c.kind)
-    if (g.src !== src) { GltfContainer.getMutable(c.e).src = src; clusterReloads.push(c.e) }
+    if (g.src !== src) deferThemePaint(c.e, () => {
+      const gg = GltfContainer.getMutableOrNull(c.e)
+      const want = clusterSrc(c.kind)
+      if (!gg || gg.src === want) return
+      gg.src = want
+      clusterReloads.push(c.e)
+      if (!clusterReloadPump) { clusterReloadPump = true; engine.addSystem(pumpClusterReloads, 1, 'lilycluster-theme-colliders') }
+    })
   }
   if (clusterReloads.length && !clusterReloadPump) { clusterReloadPump = true; engine.addSystem(pumpClusterReloads, 1, 'lilycluster-theme-colliders') }
 })
@@ -885,53 +918,136 @@ export function planLilyHalo(seed: number, singles: LilyPad[], clusters: LilyClu
   return out
 }
 
+function addSinglePad(p: LilyPad, offset = 0, crossing = false): void {
+  const cap = Math.max(.1, CONFIG.lilypads.thicknessCapDiameter) / (2*PAD_RADIUS)
+  const k = spawned.length
+  const e = engine.addEntity()
+  const y = getBaseWaterLevel() + PAD_ABOVE + offset
+  const root = padParent(p.poolY)
+  const sy = p.sy ?? Math.min(p.s,cap)
+  const angle = p.yaw*Math.PI/180
+  contacts.push({e,root,x:p.x,z:p.z,scale:p.s,cos:Math.cos(angle),sin:Math.sin(angle),
+    height:PAD_ABOVE+offset+.0214265*sy,poolY:p.poolY})
+  Transform.create(e, {
+    parent: root,
+    position: Vector3.create(p.x, y, p.z),
+    rotation: Quaternion.fromEulerDegrees(0, p.yaw, 0),
+    scale: Vector3.create(p.s, sy, p.s),
+  })
+  GltfContainer.create(e, { src: padSrc(), visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: padMask() })
+  GltfNodeModifiers.create(e, { modifiers: [{ path: '', castShadows: false }] })
+  if (CONFIG.lilypads.bob) {
+    const up = (k % 2) === 0
+    const start = Vector3.create(p.x, up ? y - BOB_AMOUNT : y + BOB_AMOUNT, p.z)
+    const end = Vector3.create(p.x, up ? y + BOB_AMOUNT : y - BOB_AMOUNT, p.z)
+    Tween.create(e, { mode: Tween.Mode.Move({ start, end }), duration: BOB_MS, easingFunction: EasingFunction.EF_EASESINE })
+    TweenSequence.create(e, { sequence: [{ mode: Tween.Mode.Move({ start: end, end: start }), duration: BOB_MS, easingFunction: EasingFunction.EF_EASESINE }], loop: TweenLoop.TL_YOYO })
+  }
+  spawned.push(e)
+  if (!crossing && p.poolY === undefined) {
+    seaPadVis.push({ e, x: p.x, z: p.z, r: p.s * PAD_RADIUS, s: p.s, sy, y, yaw: p.yaw, hidden: false, bob: CONFIG.lilypads.bob, bobUp: (k % 2) === 0 })
+    contacts[contacts.length - 1].vis = seaPadVis[seaPadVis.length - 1]
+  }
+}
+
+function pumpLilyStagger(): void {
+  if (!lilyQueue.length) {
+    engine.removeSystem('lilypad-stagger')
+    lilyStaggerOn = false
+    updateLilypadVisibilityForWater(getWaterLevel())
+    return
+  }
+  const n = Math.min(LILY_PER_FRAME, lilyQueue.length)
+  for (let i = 0; i < n; i++) {
+    const item = lilyQueue.shift()!
+    if (item.kind === 'pad') addSinglePad(item.p)
+    else spawnOneCluster(item.c)
+  }
+  if (!lilyQueue.length) {
+    engine.removeSystem('lilypad-stagger')
+    lilyStaggerOn = false
+    updateLilypadVisibilityForWater(getWaterLevel())
+  }
+}
+
+function ensureLilyStagger(): void {
+  if (lilyQueue.length && !lilyStaggerOn) {
+    lilyStaggerOn = true
+    engine.addSystem(pumpLilyStagger, 1, 'lilypad-stagger')
+  }
+}
+
+export function revealLilypadsDownTo(minY: number, fx: number, fz: number): number {
+  let n = 0
+  const ready: LilyStaggerItem[] = []
+  if (deferredCisternPads.length) {
+    const keep: LilyPad[] = []
+    for (const p of deferredCisternPads) {
+      if ((p.poolY ?? Infinity) >= minY) { ready.push({ kind: 'pad', p, x: p.x, z: p.z }); n++ }
+      else keep.push(p)
+    }
+    deferredCisternPads = keep
+  }
+  if (deferredCisternClusters.length) {
+    const keep: LilyCluster[] = []
+    for (const c of deferredCisternClusters) {
+      if ((c.poolY ?? Infinity) >= minY) { ready.push({ kind: 'cluster', c, x: c.x, z: c.z }); n++ }
+      else keep.push(c)
+    }
+    deferredCisternClusters = keep
+  }
+  if (ready.length) {
+    ready.sort((a, b) => ((a.x - fx) ** 2 + (a.z - fz) ** 2) - ((b.x - fx) ** 2 + (b.z - fz) ** 2))
+    for (const item of ready) lilyQueue.push(item)
+    ensureLilyStagger()
+  }
+  return n
+}
+
 function spawn(seed: number): void {
   clear()
   if (!CONFIG.lilypads.enabled || !CONFIG.water.enabled) return
   const openPads = fixedPads && !keepAmbient ? [] : planLilypads(seed).flatMap(c => c.pads)
   let pads = openPads
+  let plannedClusters: LilyCluster[] = []
+  let clusterStats: Record<string, number> | null = null
   if (!(fixedPads && !keepAmbient)) {
-    const planned = planLilyClusters(seed, openPads).clusters
-    pads = openPads.concat(planLilyHalo(seed, openPads, planned))
+    const res = CONFIG.lilypads.clusters.enabled ? planLilyClusters(seed, openPads) : { clusters: [], stats: {} }
+    plannedClusters = res.clusters
+    clusterStats = res.stats
+    pads = openPads.concat(planLilyHalo(seed, openPads, plannedClusters))
+  } else if (CONFIG.lilypads.clusters.enabled) {
+    const res = planLilyClusters(seed, openPads)
+    plannedClusters = res.clusters
+    clusterStats = res.stats
   }
-  const cap = Math.max(.1, CONFIG.lilypads.thicknessCapDiameter) / (2*PAD_RADIUS)
-  function add(p: LilyPad, offset = 0, crossing = false): void {
-    const k = spawned.length
-    const e = engine.addEntity()
-    const y = getBaseWaterLevel() + PAD_ABOVE + offset
-    const root = padParent(p.poolY)
-    const sy = p.sy ?? Math.min(p.s,cap)
-    const angle = p.yaw*Math.PI/180
-    contacts.push({e,root,x:p.x,z:p.z,scale:p.s,cos:Math.cos(angle),sin:Math.sin(angle),
-      height:PAD_ABOVE+offset+.0214265*sy,poolY:p.poolY})
-    Transform.create(e, {
-      parent: root,
-      position: Vector3.create(p.x, y, p.z),
-      rotation: Quaternion.fromEulerDegrees(0, p.yaw, 0),
-      scale: Vector3.create(p.s, sy, p.s),
-    })
-    GltfContainer.create(e, { src: padSrc(), visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: padMask() })
-    GltfNodeModifiers.create(e, { modifiers: [{ path: '', castShadows: false }] })
-    if (CONFIG.lilypads.bob) {
-      const up = (k % 2) === 0
-      const start = Vector3.create(p.x, up ? y - BOB_AMOUNT : y + BOB_AMOUNT, p.z)
-      const end = Vector3.create(p.x, up ? y + BOB_AMOUNT : y - BOB_AMOUNT, p.z)
-      Tween.create(e, { mode: Tween.Mode.Move({ start, end }), duration: BOB_MS, easingFunction: EasingFunction.EF_EASESINE })
-      TweenSequence.create(e, { sequence: [{ mode: Tween.Mode.Move({ start: end, end: start }), duration: BOB_MS, easingFunction: EasingFunction.EF_EASESINE }], loop: TweenLoop.TL_YOYO })
-    }
-    spawned.push(e)
-    if (!crossing && p.poolY === undefined) {
-      seaPadVis.push({ e, x: p.x, z: p.z, r: p.s * PAD_RADIUS, s: p.s, sy, y, yaw: p.yaw, hidden: false, bob: CONFIG.lilypads.bob, bobUp: (k % 2) === 0 })
-      contacts[contacts.length - 1].vis = seaPadVis[seaPadVis.length - 1]
-    }
-  }
-  for (const p of pads) add(p)
-  fixedPads?.forEach((p,k) => add({
+  fixedPads?.forEach((p,k) => addSinglePad({
     x:p.x, z:p.z, s:p.diameter/(2*PAD_RADIUS), yaw:p.yaw ?? (k*113)%360,
   },p.yOffset, true))
-  spawnClusters(seed, openPads)
+  const fx = lilyFocus.x, fz = lilyFocus.z
+  const seaQueue: LilyStaggerItem[] = []
+  for (const p of pads) {
+    if (p.poolY !== undefined && p.poolY < lilyStreamMinY) deferredCisternPads.push(p)
+    else seaQueue.push({ kind: 'pad', p, x: p.x, z: p.z })
+  }
+  for (const c of plannedClusters) {
+    if (c.poolY !== undefined && c.poolY < lilyStreamMinY) deferredCisternClusters.push(c)
+    else seaQueue.push({ kind: 'cluster', c, x: c.x, z: c.z })
+  }
+  seaQueue.sort((a, b) => ((a.x - fx) ** 2 + (a.z - fz) ** 2) - ((b.x - fx) ** 2 + (b.z - fz) ** 2))
+  const immCount = Math.min(24, seaQueue.length)
+  for (let i = 0; i < immCount; i++) {
+    const item = seaQueue[i]
+    if (item.kind === 'pad') addSinglePad(item.p)
+    else spawnOneCluster(item.c)
+  }
+  for (let i = immCount; i < seaQueue.length; i++) lilyQueue.push(seaQueue[i])
+  ensureLilyStagger()
   updateLilypadVisibilityForWater(getWaterLevel())
-  console.log(`[Lilypads] seed ${seed}: ${spawned.length} pads including ${fixedPads?.length ?? 0} crossing pads`)
+  if (clusterStats && CONFIG.lilypads.clusters.enabled) {
+    console.log(`[LilyClusters] seed ${seed}: ${plannedClusters.length} clusters (${clusterStats.padsInClusters} pads) — cistern ${clusterStats.cistern} in ${clusterStats.poolsCovered}/${clusterStats.pools} pools, shore ${clusterStats.shore}, around big pads ${clusterStats.pads}, open ${clusterStats.open}`)
+  }
+  console.log(`[Lilypads] seed ${seed}: ${pads.length + (fixedPads?.length ?? 0)} pads including ${fixedPads?.length ?? 0} crossing pads (immediate ${spawned.length}, queued ${lilyQueue.length}, deferred ${deferredCisternPads.length + deferredCisternClusters.length})`)
 }
 
 
@@ -976,7 +1092,7 @@ function tileFootprintAt(p: { type: Placed['type']; r: number; x: number; z: num
   if (!table) return null
   const deckTop = p.y + DECK_TOP
   if (waterY > deckTop + 0.35) return null
-  if (waterY < -0.35) return null
+  if (waterY < -0.35 + BEVY_TEST_Y_OFFSET) return null
   const depth = p.y - waterY
   const i = Math.max(0, Math.min(table.length - 1, Math.floor(depth)))
   const [lx0, lx1, lz0, lz1] = table[i]
@@ -1018,7 +1134,7 @@ function activeSolids(waterY: number): Rect[] {
     }
     for (const pool of city.pools) {
       const top = pool.walkTopY
-      if (waterY > top + 0.35 || waterY < -0.35) continue
+      if (waterY > top + 0.35 || waterY < -0.35 + BEVY_TEST_Y_OFFSET) continue
       for (const w of pool.walls) out.push(cisternWallBox(w, TILE_SCALE))
     }
     const filled = [...Object.values(levelPlan!.bowls), ...(levelPlan!.courts ?? [])] as Array<{ x: number; z: number; top?: number }>
@@ -1153,6 +1269,28 @@ let builtWaterVersion = -1
 /** Core-loop drain: ambient pads hang under this root, which follows the live water height (pads keep their own bob tweens). */
 let padRoot: Entity | null = null
 let built = false
+function followLilypadWater(): void {
+  if (!padRoot) return
+  const sea = getWaterLevel(), base = getBaseWaterLevel()
+  const move = (root: Entity, dy: number) => {
+    if (Math.abs(Transform.get(root).position.y - dy) > 1e-4) Transform.getMutable(root).position.y = dy
+  }
+  move(padRoot, sea - base)
+  for (const [poolY, root] of poolRoots) move(root, Math.max(sea, poolY) - base)
+}
+
+/** Generation swap: replace the outgoing pads and place the incoming ones at the restored water height now. */
+export function syncLilypadsForTeleport(x: number, z: number): void {
+  lilyFocus = { x, z }
+  followLilypadWater()
+  if (!built) return
+  builtVersion = levelVersion
+  builtWaterVersion = getWaterLevelVersion()
+  spawn(CONFIG.lilypads.seed > 0 ? CONFIG.lilypads.seed : levelSeed)
+  followLilypadWater()
+  updateLilypadVisibilityForWater(getWaterLevel())
+}
+
 export function setupLilypads(): void {
   if (built || !CONFIG.lilypads.enabled) return
   built = true
@@ -1167,14 +1305,7 @@ export function setupLilypads(): void {
   GltfContainer.create(warmMint, { src: PAD_MINT_SRC, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
   padRoot = engine.addEntity()
   Transform.create(padRoot, { position: Vector3.Zero() })
-  engine.addSystem(() => {
-    const sea = getWaterLevel(), base = getBaseWaterLevel()
-    const move = (root: Entity, dy: number) => {
-      if (Math.abs(Transform.get(root).position.y - dy) > 1e-4) Transform.getMutable(root).position.y = dy
-    }
-    move(padRoot!, sea - base)
-    for (const [poolY, root] of poolRoots) move(root, Math.max(sea,poolY) - base)
-  }, 6, 'lilypads-follow-water')
+  engine.addSystem(followLilypadWater, 6, 'lilypads-follow-water')
   engine.addSystem(() => {
     if ((levelVersion === builtVersion && getWaterLevelVersion() === builtWaterVersion) || levelVersion === 0) return
     builtVersion = levelVersion

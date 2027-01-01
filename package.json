@@ -15,7 +15,9 @@
     "smoke": "node scripts/run-bundle.cjs client",
     "upgrade-sdk": "npm install --save-dev @dcl/sdk@auth-server",
     "upgrade-sdk:next": "npm install --save-dev @dcl/sdk@next",
-    "server-logs": "sdk-commands scene-insights tail"
+    "server-logs": "sdk-commands scene-insights tail",
+    "prebuild-levels": "node scripts/run-prebuild.cjs",
+    "check-prebuilt": "node scripts/run-prebuild.cjs --check"
   },
   "devDependencies": {
     "@dcl/js-runtime": "7.35.3-48341367691.commit-e30c709",

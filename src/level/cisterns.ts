@@ -19,6 +19,7 @@ import { CisternPick } from './cisternPick'
 import { spawnStillWater, spawnPoolLayers, SWIM_DEPTH, setPoolSurfaces } from '../client/water'
 import { cisternWallBox, setLapBarriers, setLapPools } from '../client/waterLapPlan'
 import { onThemeChange } from '../client/themeState'
+import { deferThemePaint } from '../client/themeRipple'
 
 const MASK = ColliderLayer.CL_PHYSICS | ColliderLayer.CL_POINTER
 /** Deck top above a tile origin (native 0.25 at TILE_SCALE), as in waterLevel.ts. */
@@ -50,7 +51,9 @@ function pumpWalls(): void {
       const m = GltfContainer.getMutable(e)
       m.visibleMeshesCollisionMask = 0
       m.invisibleMeshesCollisionMask = MASK
-      GltfNodeModifiers.createOrReplace(e, { modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, CONFIG.cisterns.src) }] })
+      deferThemePaint(e, () => {
+        if (GltfContainer.getOrNull(e)) GltfNodeModifiers.createOrReplace(e, { modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, CONFIG.cisterns.src, false, Transform.getOrNull(e)?.position.y) }] })
+      })
       return false
     }
     return st !== LoadingState.NOT_FOUND && st !== LoadingState.FINISHED_WITH_ERROR
@@ -69,7 +72,7 @@ function spawnWall(w: CisternPick['walls'][number]): void {
     scale: Vector3.create(TILE_SCALE, TILE_SCALE, TILE_SCALE),
   })
   GltfContainer.create(e, { src: CONFIG.cisterns.src, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
-  GltfNodeModifiers.createOrReplace(e, { modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, CONFIG.cisterns.src) }] })
+  GltfNodeModifiers.createOrReplace(e, { modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, CONFIG.cisterns.src, false, w.y) }] })
   ents.push(e)
   walls.push(e)
   pending.push(e)
@@ -100,11 +103,18 @@ function spawnPool(pick: CisternPick): void {
 onThemeChange(() => {
   walls = walls.filter(e => Transform.getOrNull(e))
   for (const e of walls) {
-    if (pending.includes(e) || !GltfContainer.getOrNull(e)) continue
-    GltfNodeModifiers.createOrReplace(e, { modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, CONFIG.cisterns.src) }] })
+    // Paint now; pumpWalls() repaints loading walls with the current theme when they finish.
+    if (!GltfContainer.getOrNull(e)) continue
+    deferThemePaint(e, () => {
+      if (!GltfContainer.getOrNull(e)) return
+      GltfNodeModifiers.createOrReplace(e, { modifiers: [{ path: CONFIG.tileNodePath, material: tileMaterial(0, CONFIG.cisterns.src, false, Transform.getOrNull(e)?.position.y) }] })
+    })
   }
 })
+let deferredCisterns: CisternPick[] = []
+
 export function clearCisterns(): void {
+  deferredCisterns = []
   setLapBarriers([])
   setLapPools([])
   for (const e of ents) if (Transform.getOrNull(e)) engine.removeEntity(e)
@@ -119,15 +129,37 @@ export function clearCisterns(): void {
 }
 
 /** Wall framed multi-hole cisterns and give each its own layered water (same setup for every pool). */
-export function placeCisterns(picks: CisternPick[]): void {
+export function placeCisterns(picks: CisternPick[], minY = -Infinity): void {
   clearCisterns()
   setPoolSurfaces(picks.flatMap(c => c.pools.map(p => ({ ...p, y: poolWaterY(c) }))))
   setLapPools(picks.flatMap(c => c.pools.map(p => ({ ...p, y: poolWaterY(c) }))))
   setLapBarriers(picks.flatMap(c => c.walls.map(w => cisternWallBox(w, TILE_SCALE))))
   for (const pick of picks) {
-    for (const w of pick.walls) spawnWall(w)
-    spawnPool(pick)
+    if (poolWaterY(pick) >= minY) {
+      for (const w of pick.walls) spawnWall(w)
+      spawnPool(pick)
+    } else {
+      deferredCisterns.push(pick)
+    }
   }
   const bits = picks.map(p => `(${p.center.x.toFixed(0)},${p.center.z.toFixed(0)} L${p.deckLevel} x${p.holes.length} ${p.kind ?? 'deep'} pil=${p.pillars ?? 0} y${poolWaterY(p).toFixed(1)})`)
   console.log(`[Cisterns] ${picks.length} pools, own water (ignores level drain): ${bits.join(' ') || 'none'}`)
+}
+
+/** Stream deferred cistern pools/walls whose water sits at or above minY. */
+export function revealCisternsDownTo(minY: number): number {
+  if (!deferredCisterns.length) return 0
+  const keep: CisternPick[] = []
+  let n = 0
+  for (const c of deferredCisterns) {
+    if (poolWaterY(c) >= minY) {
+      for (const w of c.walls) spawnWall(w)
+      spawnPool(c)
+      n++
+    } else {
+      keep.push(c)
+    }
+  }
+  deferredCisterns = keep
+  return n
 }

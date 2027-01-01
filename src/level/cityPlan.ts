@@ -20,8 +20,9 @@
  *    full-height arched doorway when the lower walkway crosses perpendicularly through the wall centre (50/50
  *    deterministic mix of concentric arch-infill-door.glb and constant-26 m arch-infill-door-sK.glb).
  */
-import { CONFIG } from '../config'
-import { CELL, MAZE_ORIGIN, MIN_Y, STEP, TILE_SCALE, Placed } from './generator'
+import { CONFIG, BEVY_TEST_Y_OFFSET } from '../config'
+import { TOWER_HEIGHT_VARIANTS } from './towerHeights'
+import { CELL, MAZE_ORIGIN, MIN_Y, STACK_DROP, STEP, TILE_SCALE, Placed } from './generator'
 import { tileWalkBoxes, cellCenter, WalkBox } from './walkBoxes'
 import { CisternPick, carveContinuousCisterns, countCisternPillars, holeXZ } from './cisternPick'
 import { VerticalPrototypePlan, protoDeckTopY, protoTileY, crossLatticeConflicts, transitionPartner } from './prototypeGen'
@@ -33,7 +34,7 @@ const WALL_BACK = 22 + 10 * TILE_SCALE
 const WALL_INSET = 1.5
 /** Native depths below the wall entity origin: top of the mesh, bottom of the full mesh. */
 const TOP_NATIVE = 4.25
-const FULL_NATIVE = 101.25
+const FULL_NATIVE = 160.25
 /** Shortest shortened copy keeps the whole arch (arch ends ~15.5 native down). */
 const MIN_NATIVE = 20
 const SHORT_STEP = 4
@@ -55,12 +56,25 @@ export interface CityWall {
   owner: 'building' | 'bowl' | 'pedestal'
 }
 
-export interface CityRoof { x: number; z: number; top: number; raise: number; lat: 0 | 1; a: number; b: number; src: string; bottomY: number; kind: 'courtyard' | 'assembled' }
+export type InfillTypology = 'flat' | 'sunkenCourt' | 'raisedPavilion'
+
+export interface CityRoof { x: number; z: number; top: number; raise: number; lat: 0 | 1; a: number; b: number; src: string; bottomY: number; kind: 'courtyard' | 'assembled'
+  /** Walkable infill typology swapped in for the flat cap (see assignInfillTypologies). */
+  typology: InfillTypology
+  /** Sides of the hole closed below the cap by a building wall, or shared with the neighbouring hole of the same building. */
+  enclosedSides: number
+  /** This cap belongs to an assembled building with more than one hole. */
+  multiHole?: boolean
+  /** Tower alt-tile set id chosen for raisedPavilion (from raisedPavilionTileSets). */
+  towerSet?: string
+}
 
 /** Regular tile that belongs to a newly assembled building or its connecting bridge/ramp. Same placement rule as render.ts. */
 export interface CityTile {
   type: TileType; r: number; x: number; z: number; y: number; lat?: 1; level: number
   role?: 'building' | 'bridge' | 'ramp'
+  /** Optional custom GLB override (e.g. tower_05 alt tiles under raised pavilions). */
+  model?: string
 }
 
 /** Existing maze tile in plan.tiles whose openings were expanded to connect a skybridge or ramp. */
@@ -105,6 +119,11 @@ export interface CityStats {
   ruinSwapBridge: number
   ruinA: number
   ruinB: number
+  sunkenCourts: number
+  raisedPavilions: number
+  /** Roofs whose hole is closed on all 4 sides below the cap (eligible for the raised pavilion). */
+  enclosedRoofs: number
+  pavilionsSkippedClearance: number
 }
 
 export interface CityPlan {
@@ -164,7 +183,7 @@ function latticeOf(x: number, z: number): 0 | 1 {
   return Math.abs(fx - 0.5) < 0.1 ? 1 : 0
 }
 
-const levelOf = (t: Placed) => Math.round((t.y - MIN_Y) / STEP)
+const levelOf = (t: Placed) => Math.round((t.y + STACK_DROP - MIN_Y) / STEP)
 const deckTopOf = (t: Placed) => t.y + DECK_TOP + (t.type === 'ramp' ? STEP : 0)
 const holeX = (lat: number, a: number) => a * CELL + MAZE_ORIGIN + (lat ? HALF : 0)
 
@@ -286,16 +305,9 @@ function fitWall(base: { x: number; z: number; r: number }, roofTop: number, rim
   const wallTop = entityY - TOP_NATIVE * TILE_SCALE
   if (requiredBottom >= wallTop - 1) return null
   const allowedNative = requiredBottom === -Infinity ? FULL_NATIVE : (entityY - requiredBottom) / TILE_SCALE
-  let native = FULL_NATIVE
-  if (allowedNative < FULL_NATIVE) {
-    native = Math.floor(allowedNative / SHORT_STEP) * SHORT_STEP
-    if (native < MIN_NATIVE) return null
-    native = Math.min(native, 100)
-  }
-  const shortened = native < FULL_NATIVE
-  // Perpendicular, centred undercrossing: keep the full-height wall and cut a tall arched doorway
-  // the exact pathway width (10 native = 20 m), instead of chopping the wall flat above the path.
-  if (shortened && lowerCrossings > 0) {
+  // Perpendicular, centred undercrossing: check doorway BEFORE shortened-wall rejection so k = 2 (1 layer down,
+  // where allowedNative ~ 19.5 < MIN_NATIVE) still gets a full-height arched doorway instead of being skipped.
+  if (allowedNative < FULL_NATIVE && lowerCrossings > 0) {
     const halfPath = 5 * TILE_SCALE
     const centred = lowerAlong0 >= wallCentre - halfPath - 0.6 && lowerAlong1 <= wallCentre + halfPath + 0.6
       && lowerAlong1 - lowerAlong0 >= halfPath * 2 - 0.6
@@ -305,10 +317,10 @@ function fitWall(base: { x: number; z: number; r: number }, roofTop: number, rim
     if (centred && highestLowerTop + headroom <= doorCrownY) {
       // Mix both doorway styles deterministically from the wall placement (x, z, r):
       //  ~50% concentric tall portal (arch-infill-door.glb), ~50% lower punched door whose crown sits a constant
-      //  26 m (13 native) above the lower walkway (arch-infill-door-sK.glb, K = STEP depth 3..8).
+      //  26 m (13 native) above the lower walkway (arch-infill-door-sK.glb, K = STEP depth 3..14).
       const steps = (roofTop - highestLowerTop) / STEP
       const k = Math.round(steps)
-      const lowerOk = Math.abs(steps - k) < 0.05 && k >= 3 && k <= 8
+      const lowerOk = Math.abs(steps - k) < 0.05 && k >= 3 && k <= 14
       const useLower = lowerOk && doorStyle01(base.x, base.z, base.r) < 0.5
       return {
         ...base, y: entityY,
@@ -317,6 +329,13 @@ function fitWall(base: { x: number; z: number; r: number }, roofTop: number, rim
       }
     }
   }
+  let native = FULL_NATIVE
+  if (allowedNative < FULL_NATIVE) {
+    native = Math.floor(allowedNative / SHORT_STEP) * SHORT_STEP
+    if (native < MIN_NATIVE) return null
+    native = Math.min(native, 156)
+  }
+  const shortened = native < FULL_NATIVE
   if (shortened) stats.wallsShortened++
   return {
     ...base, y: entityY, src: shortSrc(native),
@@ -502,7 +521,7 @@ function buildConnectorPaths(lat: 0 | 1, ax: number, az: number, lvA: number, bx
 export function planCityBuildings(plan: VerticalPrototypePlan): CityPlan {
   // Idempotent: open multi-hole cisterns into continuous pools before any city tile, cap or wall is planned.
   if (plan.pools?.length) carveContinuousCisterns(plan.tiles, plan.pools, [
-    plan.spawn, ...Object.values(plan.bowls), ...Object.values(plan.orbs), ...(plan.courts ?? []),
+    plan.spawn, ...Object.values(plan.bowls), ...(plan.extraLayers?.map(e => e.bowl) ?? []), ...Object.values(plan.orbs), ...(plan.extraLayers?.map(e => e.orb) ?? []), ...(plan.courts ?? []),
   ])
   const cfg = CONFIG.cityBuildings
   const stats: CityStats = {
@@ -513,6 +532,7 @@ export function planCityBuildings(plan: VerticalPrototypePlan): CityPlan {
     bowlsWalled: 0, pedestalsWalled: 0, landmarkWalls: 0, buildingWalls: 0, wallsShortened: 0,
     wallsSkippedUndercrossing: 0, roofRaises: {}, roofTops: {}, roofsLoweredByUpperPath: 0, cisternsReplaced: 0,
     ruins: 0, ruinSwaps: 0, ruinSpurs: 0, ruinSwapMaze: 0, ruinSwapBridge: 0, ruinA: 0, ruinB: 0,
+    sunkenCourts: 0, raisedPavilions: 0, enclosedRoofs: 0, pavilionsSkippedClearance: 0,
   }
   const pools = plan.pools ?? []
   if (!cfg.enabled) return { walls: [], roofs: [], tiles: [], upgrades: [], pools, stats, ruins: [] }
@@ -538,11 +558,13 @@ export function planCityBuildings(plan: VerticalPrototypePlan): CityPlan {
   }
   const noteTop = (top: number) => { const k = top.toFixed(2); stats.roofTops[k] = (stats.roofTops[k] ?? 0) + 1 }
 
-  const bowls = Object.values(plan.bowls)
+  const bowls = [...Object.values(plan.bowls), ...(plan.extraLayers?.map(e => e.bowl) ?? [])]
   const courts = plan.courts ?? []
   const reserved = [
     ...bowls, ...courts,
     ...Object.values(plan.orbs).map(o => ({ x: o.x, z: o.z })),
+    ...(plan.extraLayers?.map(e => e.orb) ?? []).map(o => ({ x: o.x, z: o.z })),
+    ...(plan.extraLayers?.map(e => e.orb) ?? []).map(o => ({ x: o.x, z: o.z })),
     { x: plan.spawn.x, z: plan.spawn.z },
   ]
   const landmarks: Array<{ x: number; z: number; top: number; kind: 'bowl' | 'pedestal' }> = [
@@ -620,7 +642,7 @@ export function planCityBuildings(plan: VerticalPrototypePlan): CityPlan {
     if (cisternPoolBoxes.some(cb => overlaps({ x0: c.x - 22, x1: c.x + 22, z0: c.z - 22, z1: c.z + 22 }, cb, 0))) continue
     if (!insideFogRing({ x0: c.x - 42, x1: c.x + 42, z0: c.z - 42, z1: c.z + 42 })) continue
     courtyardSpecs.push({ x: c.x, z: c.z, rimTop: c.rimTop, lat: c.lat, sides: c.sides })
-    roofs.push({ x: c.x, z: c.z, top: c.rimTop, raise: 0, lat: c.lat, a: c.a, b: c.b, src: FLAT_SRC, bottomY: c.rimTop - DECK_TOP - CAP_DEPTH, kind: 'courtyard' })
+    roofs.push({ x: c.x, z: c.z, top: c.rimTop, raise: 0, lat: c.lat, a: c.a, b: c.b, src: FLAT_SRC, bottomY: c.rimTop - DECK_TOP - CAP_DEPTH, kind: 'courtyard', typology: 'flat', enclosedSides: 0 })
     stats.roofRaises[0] = (stats.roofRaises[0] ?? 0) + 1
     noteTop(c.rimTop)
     stats.courtyardBuildings++
@@ -871,7 +893,7 @@ export function planCityBuildings(plan: VerticalPrototypePlan): CityPlan {
   }
 
   // ── 3. Candidate assembled building slots ──
-  const levelChoices = [2, 4, 6, 7, 8]
+  const levelChoices = [2, 4, 6, 8, 10, 12, 13, 14]
   type Slot = { lat: 0 | 1; a: number; b: number; shape: number; order: number; cx: number; cz: number }
   const slots: Slot[] = []
   for (const lat of [0, 1] as const) {
@@ -950,7 +972,7 @@ export function planCityBuildings(plan: VerticalPrototypePlan): CityPlan {
 
     // Record caps and exterior walls (walls fitted in final pass against complete tile set)
     for (const c of caps) {
-      roofs.push({ x: c.x, z: c.z, top: roofTop, raise: level - 6, lat, a: c.a, b: c.b, src: FLAT_SRC, bottomY: roofTop - DECK_TOP - CAP_DEPTH, kind: 'assembled' })
+      roofs.push({ x: c.x, z: c.z, top: roofTop, raise: level - 6, lat, a: c.a, b: c.b, src: FLAT_SRC, bottomY: roofTop - DECK_TOP - CAP_DEPTH, kind: 'assembled', typology: 'flat', enclosedSides: 0, ...(shape.holes.length > 1 ? { multiHole: true } : {}) })
       allCaps.push({ x: c.x, z: c.z, top: roofTop })
       stats.caps++
     }
@@ -1186,6 +1208,9 @@ export function planCityBuildings(plan: VerticalPrototypePlan): CityPlan {
     return !hit
   }).map(p => ({ ...p, pillars: countCisternPillars(p.pools, p.walkTopY, allTiles) }))
     const ruins = planRuins(plan, built, roofs, walls, stats)
+  assignInfillTypologies(plan, roofs, walls, allTiles, ruins, stats)
+  applyTowerAltTiles(plan, roofs, built)
+  applyOrbHutAltTiles(plan, roofs, built)
   return { walls, roofs, tiles: built, upgrades, pools: keptPools, ruins, stats }
 }
 
@@ -1262,13 +1287,15 @@ function planRuins(
   const maze = plan.tiles
 
   const lmPts = [
-    ...Object.values(plan.bowls).map(b => ({ x: b.x, z: b.z })),
+    ...[...Object.values(plan.bowls), ...(plan.extraLayers?.map(e => e.bowl) ?? [])].map(b => ({ x: b.x, z: b.z })),
     ...(plan.courts ?? []).map(c => ({ x: c.x, z: c.z })),
     ...Object.values(plan.orbs).map(o => ({ x: o.x, z: o.z })),
+    ...(plan.extraLayers?.map(e => e.orb) ?? []).map(o => ({ x: o.x, z: o.z })),
+    ...(plan.extraLayers?.map(e => e.orb) ?? []).map(o => ({ x: o.x, z: o.z })),
     { x: plan.spawn.x, z: plan.spawn.z },
   ]
   const exBoxes: WalkBox[] = [
-    ...Object.values(plan.bowls).map(b => ({ x0: b.x - 28, x1: b.x + 28, z0: b.z - 28, z1: b.z + 28 })),
+    ...[...Object.values(plan.bowls), ...(plan.extraLayers?.map(e => e.bowl) ?? [])].map(b => ({ x0: b.x - 28, x1: b.x + 28, z0: b.z - 28, z1: b.z + 28 })),
     ...(plan.courts ?? []).map(c => ({ x0: c.x - 28, x1: c.x + 28, z0: c.z - 28, z1: c.z + 28 })),
     { x0: plan.spawn.x - 16, x1: plan.spawn.x + 16, z0: plan.spawn.z - 16, z1: plan.spawn.z + 16 },
   ]
@@ -1459,9 +1486,317 @@ function planRuins(
 /** Footprints of city walls, roofs and assembled/connector tiles, for keeping ambient lily pads out of the buildings. */
 export function cityObstacleBoxes(city: CityPlan): WalkBox[] {
   return [
-    ...city.walls.filter(w => w.bottomY < 140).map(w => cityWallBox(w)),
+    ...city.walls.filter(w => w.bottomY < 140 + BEVY_TEST_Y_OFFSET).map(w => cityWallBox(w)),
     ...city.roofs.map(r => ({ x0: r.x - 22, x1: r.x + 22, z0: r.z - 22, z1: r.z + 22 })),
     ...city.tiles.map(t => { const c = cellCenter(t.lat ? 1 : 0, t.x, t.z); return { x0: c.x - 22, x1: c.x + 22, z0: c.z - 22, z1: c.z + 22 } }),
     ...city.ruins.map(t => { const c = cellCenter(t.lat ? 1 : 0, t.x, t.z); return { x0: c.x - 22, x1: c.x + 22, z0: c.z - 22, z1: c.z + 22 } }),
   ]
+}
+
+// ── Walkable infill typologies (blockouts) ─────────────────────────────────────────────────────────────
+// Sunken courtyard (infill-sunken-court.glb): replaces a flush courtyard cap; rim flush with the decks, stairs down
+//   1.6 m into a recessed court. Only on 'courtyard' caps (the flush squares framed by the maze).
+// Raised pavilion (Luke's tower_05): only where the hole below is a true
+//   enclosed building mass, i.e. all 4 sides are closed below the cap by a building wall (or shared with the
+//   neighbouring hole of the same 2x3 building). The tower is built from 4 rotated copies (0/90/180/270 deg) of the
+//   quarter-slice unit, each standing on the deck of one of the 4 cross tiles of the 2x2 ring around the hole and
+//   meeting the others over the hole centre. The quarter GLB's origin is the hole centre (same as the cap origin),
+//   its feet rest at native z = 0.25 (the deck top), and it reaches 21 native = 42 m out from the hole centre.
+//   The flush cap stays in place under the open arcade. Its crown rises PAVILION_HEIGHT above the deck, so it is
+//   skipped when any tile, ruin or other roof intrudes into that space above the cap.
+//   Towers only spawn on standalone square single-hole buildings, separated from other towers.
+//   Layer 2 gets only a few towers; Layer 3 keeps its original placement. Layer 1 has none.
+const PAVILION_HEIGHT = 179.081665
+// Layer 1: floor 6 and above; Layer 2: floor 4; Layer 3: floor 2; Layer 4: floor 0.
+// The previous 200 m towers on Layer 2 were verified visually in Explorer and are not clipped; tower_03 is lower.
+// Layer 1 clips the crowns, so Layer 1 is excluded. Clearance checks below only consider real geometry.
+// 7-layer scene (L1=floor 12 .. L7=floor 0): spawn water is at floor 12 (259.988 m).
+// Layer 5 (floor 4, deck 89.516 m) + PAVILION_HEIGHT (179.082 m) = 268.598 m (+8.61 m above spawn water),
+// so tower crowns just peek above the water at spawn while staying well under the 330 m Worlds cap.
+// Layer 4 (floor 6, deck 132.584 m) also spawns towers (Luke, Dec 29): top 311.666 m, under the 330 m cap.
+// Only the main decks of Layers 4 and 5; the half-step between them is excluded.
+const PAVILION_MIN_TOP = (protoDeckTopY(2) + protoDeckTopY(4)) / 2
+const PAVILION_MAX_TOP = (protoDeckTopY(4) + protoDeckTopY(6)) / 2
+/** Half-width of the assembled tower footprint around the hole centre (21 native x TILE_SCALE), plus margin. */
+const PAVILION_HALF = 21 * TILE_SCALE + 0.5
+
+/** Building wall closing one side of a roof hole (walls sit just outside the hole edge, 22 m from the centre). */
+function sideClosedByWall(r: CityRoof, side: SideName, walls: CityWall[]): boolean {
+  for (const w of walls) {
+    if (w.owner !== 'building') continue
+    const b = cityWallBox(w, 0)
+    const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2
+    const dx = cx - r.x, dz = cz - r.z
+    const alongX = Math.abs(dx) > Math.abs(dz)
+    const s: SideName = alongX ? (dx < 0 ? 'W' : 'E') : (dz < 0 ? 'S' : 'N')
+    if (s !== side) continue
+    const gap = alongX ? Math.abs(dx) : Math.abs(dz)
+    if (gap < 20 || gap > 36) continue
+    // Wall top must sit right under this cap, and the wall must reach below the cap underside.
+    if (Math.abs(w.y - (r.top - DECK_TOP)) > 1.0) continue
+    if (w.bottomY > r.bottomY - 1.0) continue
+    return true
+  }
+  return false
+}
+
+function sideSharedWithSibling(r: CityRoof, side: SideName, roofs: CityRoof[]): boolean {
+  if (r.kind !== 'assembled') return false
+  const tx = r.x + (side === 'W' ? -CELL : side === 'E' ? CELL : 0)
+  const tz = r.z + (side === 'S' ? -CELL : side === 'N' ? CELL : 0)
+  return roofs.some(o => o !== r && o.kind === 'assembled' && Math.abs(o.top - r.top) < 0.5 && Math.hypot(o.x - tx, o.z - tz) < 2)
+}
+
+function pavilionClearAbove(r: CityRoof, tiles: Placed[], ruins: CityRuin[], roofs: CityRoof[]): boolean {
+  const foot: WalkBox = { x0: r.x - PAVILION_HALF, x1: r.x + PAVILION_HALF, z0: r.z - PAVILION_HALF, z1: r.z + PAVILION_HALF }
+  const lo = r.top + 0.3
+  const hi = r.top + PAVILION_HEIGHT + 0.5
+  for (const t of tiles) {
+    if (!tileWalkBoxes(t).some(bx => overlaps(bx, foot, 0))) continue
+    const top = deckTopOf(t)
+    // Solid extent of a tile: from its pier bottom up to its deck (ramp top). Conservative.
+    const bottom = t.y - PIER_DEPTH
+    if (top > lo && bottom < hi) return false
+  }
+  for (const t of ruins) {
+    const c = cellCenter(t.lat ? 1 : 0, t.x, t.z)
+    if (!overlaps({ x0: c.x - 22, x1: c.x + 22, z0: c.z - 22, z1: c.z + 22 }, foot, 0)) continue
+    if (t.y + DECK_TOP > lo && t.y - PIER_DEPTH < hi) return false
+  }
+  for (const o of roofs) {
+    if (o === r) continue
+    if (!overlaps({ x0: o.x - 22, x1: o.x + 22, z0: o.z - 22, z1: o.z + 22 }, foot, 0)) continue
+    if (o.top > lo && o.bottomY < hi) return false
+  }
+  return true
+}
+
+/** A standalone square hole, with its own four walls and no coplanar adjoining cap. */
+function pavilionSingleHole(r: CityRoof, walls: CityWall[], roofs: CityRoof[]): boolean {
+  if (r.multiHole || !SIDES.every(s => sideClosedByWall(r, s, walls))) return false
+  return !roofs.some(o => {
+    if (o === r || Math.abs(o.top - r.top) >= 0.5) return false
+    const dx = Math.abs(o.x - r.x), dz = Math.abs(o.z - r.z)
+    // Neighbouring caps on the same row/column (including those separated only by their shared rim),
+    // or caps whose physical edges meet.
+    return (dx <= CELL + 0.01 && dz < 1) || (dz <= CELL + 0.01 && dx < 1) || (dx <= 44.01 && dz <= 44.01)
+  })
+}
+
+/** Adjacent orthogonally or diagonally, including neighbouring holes on the offset lattice, on any layer. */
+function pavilionsAdjacent(a: CityRoof, b: CityRoof): boolean {
+  // Tower quarters sit up to 64 m from the hole centre, so centres within 128 m on both axes can share a quarter tile.
+  // Quarters stand on their own deck, so towers on different decks do not share a quarter tile.
+  if (Math.abs(a.top - b.top) > 1) return false
+  return Math.abs(a.x - b.x) <= 2 * CELL + 0.01 && Math.abs(a.z - b.z) <= 2 * CELL + 0.01
+}
+
+function assignInfillTypologies(
+  plan: VerticalPrototypePlan, roofs: CityRoof[], walls: CityWall[], tiles: Placed[], ruins: CityRuin[], stats: CityStats,
+): void {
+  const tc = CONFIG.infillTypologies
+  for (const r of roofs) {
+    r.enclosedSides = SIDES.filter(s => sideClosedByWall(r, s, walls) || sideSharedWithSibling(r, s, roofs)).length
+    if (r.enclosedSides === 4) stats.enclosedRoofs++
+  }
+  if (!tc || !tc.enabled) return
+  const pavilions: CityRoof[] = []
+  for (const r of roofs) {
+    const h = hash01(plan.seed ^ 0x7a11c, r.lat, r.a, r.b)
+    if (r.enclosedSides === 4 && h < tc.raisedPavilionShare) {
+      const onLayer3 = (r.top >= PAVILION_MIN_TOP && r.top < PAVILION_MAX_TOP)
+        || (r.top >= (protoDeckTopY(5) + protoDeckTopY(6)) / 2 && r.top < (protoDeckTopY(6) + protoDeckTopY(7)) / 2) // tower layers
+        || (r.top >= (protoDeckTopY(7) + protoDeckTopY(8)) / 2 && r.top < (protoDeckTopY(8) + protoDeckTopY(9)) / 2) // next lower layer
+        || (r.top >= (protoDeckTopY(9) + protoDeckTopY(10)) / 2 && r.top < (protoDeckTopY(10) + protoDeckTopY(11)) / 2) // upper deck 183.72, short towers only
+        || (r.top >= (protoDeckTopY(11) + protoDeckTopY(12)) / 2 && r.top < (protoDeckTopY(12) + protoDeckTopY(13)) / 2) // upper deck 226.788, shortest towers only
+      const clear = pavilionClearAbove(r, tiles, ruins, roofs)
+      const allowed = onLayer3 && pavilionSingleHole(r, walls, roofs)
+        && !pavilions.some(o => pavilionsAdjacent(r, o))
+      if (clear && !allowed) {
+        // Keep previously towered caps flush; do not turn removing a tower into a new sunken courtyard.
+        continue
+      }
+      if (clear) {
+        r.typology = 'raisedPavilion'
+        pavilions.push(r)
+        // Keep the flush cap: the 4 tower quarters stand on the surrounding decks and arch over the hole.
+        stats.raisedPavilions++
+        continue
+      }
+      stats.pavilionsSkippedClearance++
+    }
+    if (r.kind === 'courtyard' && hash01(plan.seed ^ 0x5c0a7, r.lat, r.a, r.b) < tc.sunkenCourtShare) {
+      r.typology = 'sunkenCourt'
+      r.src = tc.sunkenCourtSrc
+      stats.sunkenCourts++
+    }
+  }
+
+}
+
+/**
+ * Swaps the 4 ring tiles around each spawned tower for the matching tower alt tile
+ * (turn, fork-a, fork-b, or cross). Each alt tile fuses one tower quarter directly onto
+ * the regular tile column, so no separate tower quarters are spawned.
+ */
+function applyTowerAltTiles(
+  plan: VerticalPrototypePlan, roofs: CityRoof[], cityTiles: CityTile[],
+): void {
+  const tc = CONFIG.infillTypologies
+  const sets = tc?.raisedPavilionTileSets ?? []
+  if (!sets.length) return
+  const pavs = roofs.filter(r => r.typology === 'raisedPavilion')
+  if (!pavs.length) return
+  const capSrc = tc?.raisedPavilionCapSrc
+  if (capSrc) for (const r of pavs) r.src = capSrc
+
+  // Pick one tower height variant per tower so all 4 quarters match, biased toward variety:
+  // prefer variants not yet used in this level, then the variant whose nearest already-picked
+  // tower with the same variant is farthest away, so neighbouring towers rarely share a height.
+  const setFor = new Map<CityRoof, (typeof sets)[number]>()
+  const variants = TOWER_HEIGHT_VARIANTS
+  const order = pavs.map((r, i) => ({ r, i, h: hash01(plan.seed ^ 0x7a11f, r.lat, r.a, r.b) }))
+    .sort((a, b) => a.h - b.h || a.i - b.i)
+  const picked: Array<{ r: CityRoof; v: number }> = []
+  const used = new Map<number, number>()
+  for (const { r } of order) {
+    let best = -1, bestScore = -Infinity
+    for (let v = 0; v < variants.length; v++) {
+      // Keep roof and updraft apex under the 329.5 m ceiling. Upper decks only take shorter towers.
+      const rise = r.top >= 76 ? 6.05 : 14.45
+      if (r.top + variants[v].height + rise > 329.5) continue
+      const count = used.get(v) ?? 0
+      let nearest = Infinity
+      for (const p of picked) if (p.v === v) nearest = Math.min(nearest, Math.hypot(p.r.x - r.x, p.r.z - r.z))
+      const jitter = hash01(plan.seed ^ 0x5bd1e995, r.lat + v * 131, r.a, r.b)
+      // Taller towers prefer lower decks: penalise height in proportion to deck height.
+      const deckBias = -(r.top / 240) * (variants[v].height / 179) * 40
+      const score = -count * 1e6 + Math.min(nearest, 1e5) + jitter + deckBias
+      if (score > bestScore) { bestScore = score; best = v }
+    }
+    used.set(best, (used.get(best) ?? 0) + 1)
+    picked.push({ r, v: best })
+    const variant = variants[best]
+    const base = sets[0]
+    const suffix = variant.id === 'tower05' ? '' : '-' + variant.id
+    const pick = { ...base, id: variant.id,
+      turn: base.turn.replace(/\.glb$/, suffix + '.glb'),
+      forkA: base.forkA.replace(/\.glb$/, suffix + '.glb'),
+      forkB: base.forkB.replace(/\.glb$/, suffix + '.glb'),
+      cross: base.cross.replace(/\.glb$/, suffix + '.glb') }
+    r.towerSet = variant.id
+    setFor.set(r, pick)
+  }
+
+  const swapRing = (list: Array<{ type: TileType; r: number; x: number; z: number; y: number; lat?: 1; model?: string }>) => {
+    for (const r of pavs) {
+      const srcs = setFor.get(r)!
+      for (const t of list) {
+        if (Math.abs(t.y - (r.top - DECK_TOP)) >= 1.0) continue
+        const c = cellCenter(t.lat ? 1 : 0, t.x, t.z)
+        const dx = c.x - r.x, dz = c.z - r.z
+        if (Math.abs(Math.abs(dx) - CELL / 2) > 2 || Math.abs(Math.abs(dz) - CELL / 2) > 2) continue
+        // Quadrant rotation matching canonical SW tile (r=0: SW, 1: NW, 2: NE, 3: SE).
+        const qr = dx < 0 ? (dz < 0 ? 0 : 1) : (dz > 0 ? 2 : 3)
+        if (t.type === 'turn') {
+          t.model = srcs.turn
+        } else if (t.type === 'fork') {
+          if (t.r === (qr + 1) % 4) t.model = srcs.forkA
+          else if (t.r === (qr + 2) % 4) t.model = srcs.forkB
+        } else if (t.type === 'cross') {
+          t.r = qr
+          t.model = srcs.cross
+        }
+      }
+    }
+  }
+  swapRing(plan.tiles)
+  swapRing(cityTiles)
+}
+
+/**
+ * Swaps the 4 surrounding arch tiles around the bottom white-bowl orb hut and the peak orb hut
+ * for their integrated orb-hut arch-tile variants (turn, fork-a, fork-b, cross), matching how
+ * full-height tower05 alt tiles fuse the superstructure onto the arch tiles below.
+ * Kept pure (no engine imports) so prebuild-levels.ts can run planCity under Node.
+ */
+function applyOrbHutAltTiles(
+  plan: VerticalPrototypePlan, roofs: CityRoof[], cityTiles: CityTile[],
+): void {
+  const tc = CONFIG.infillTypologies
+  if (!tc?.orbHutBowlTileSet || !tc?.orbHutPeakTileSet) return
+
+  type HutSet = { turn: string; forkA: string; forkB: string; cross: string }
+  const swapCenter = (cx: number, topY: number, cz: number, srcs: HutSet): number => {
+    let swapped = 0
+    const swapList = (list: Array<{ type: TileType; r: number; x: number; z: number; y: number; lat?: 1; model?: string }>) => {
+      for (const t of list) {
+        if (Math.abs(t.y - (topY - DECK_TOP)) >= 1.0) continue
+        const c = cellCenter(t.lat ? 1 : 0, t.x, t.z)
+        const dx = c.x - cx, dz = c.z - cz
+        if (Math.abs(Math.abs(dx) - CELL / 2) > 2 || Math.abs(Math.abs(dz) - CELL / 2) > 2) continue
+        const qr = dx < 0 ? (dz < 0 ? 0 : 1) : (dz > 0 ? 2 : 3)
+        if (t.type === 'turn') {
+          t.model = srcs.turn; swapped++
+        } else if (t.type === 'fork') {
+          if (t.r === (qr + 1) % 4) { t.model = srcs.forkA; swapped++ }
+          else if (t.r === (qr + 2) % 4) { t.model = srcs.forkB; swapped++ }
+        } else if (t.type === 'cross') {
+          t.r = qr
+          t.model = srcs.cross; swapped++
+        }
+      }
+    }
+    swapList(plan.tiles)
+    swapList(cityTiles)
+    return swapped
+  }
+
+  // 1) Bottom d20 orb hut centered on the white finish bowl
+  swapCenter(plan.bowls.white.x, plan.bowls.white.top, plan.bowls.white.z, tc.orbHutBowlTileSet)
+
+  // 2) Peak d20 orb hut centered on the highest clear flat surface (same selection as peakTower.findPeakTower)
+  const HEIGHT_LIMIT = 329.5 + BEVY_TEST_Y_OFFSET
+  const FULL_TOP_NATIVE = 29.791
+  const BASE_NATIVE = 0.25
+  const HALF_WIDTH = 21.002 * TILE_SCALE
+  const surfaces: Array<{ x: number; z: number; top: number; roof: boolean; flat: boolean }> = []
+  for (const r of roofs) {
+    if (r.src.includes('pinkzone-tile-flat')) {
+      surfaces.push({ x: r.x, z: r.z, top: r.top, roof: true, flat: true })
+    }
+  }
+  for (const t of [...plan.tiles, ...cityTiles]) {
+    const c = cellCenter(t.lat ? 1 : 0, t.x, t.z)
+    const ramp = t.type === 'ramp' && !(t as Placed).kind
+    surfaces.push({ x: c.x, z: c.z, top: t.y + DECK_TOP + (ramp ? STEP : 0), roof: false, flat: !ramp })
+  }
+  if (!surfaces.length) return
+  const highest = Math.max(...surfaces.map(s => s.top))
+  if (highest >= HEIGHT_LIMIT) return
+  const landmarks = [
+    ...Object.values(plan.bowls).map(b => ({ x: b.x, y: b.top, z: b.z })),
+    ...Object.values(plan.orbs).map(o => ({ x: o.x, y: o.deck, z: o.z })),
+    ...(plan.extraLayers ?? []).flatMap(e => [
+      { x: e.bowl.x, y: e.bowl.top, z: e.bowl.z },
+      { x: e.orb.x, y: e.orb.deck, z: e.orb.z },
+    ]),
+  ]
+  const blocked = (s: { x: number; z: number }, p: { x: number; z: number }, m: number) =>
+    Math.abs(s.x - p.x) < HALF_WIDTH + m && Math.abs(s.z - p.z) < HALF_WIDTH + m
+  const cands = surfaces.filter(s =>
+    s.flat && Math.abs(s.top - highest) < 0.01 &&
+    !blocked(s, plan.spawn, 12) &&
+    !landmarks.some(p => Math.abs(p.y - highest) < 8 && blocked(s, p, 8))
+  )
+  cands.sort((a, b) =>
+    Number(b.roof) - Number(a.roof) ||
+    ((a.x - plan.spawn.x) ** 2 + (a.z - plan.spawn.z) ** 2) - ((b.x - plan.spawn.x) ** 2 + (b.z - plan.spawn.z) ** 2) ||
+    a.x - b.x || a.z - b.z
+  )
+  const peak = cands[0]
+  if (peak) {
+    const fitsFull = (FULL_TOP_NATIVE - BASE_NATIVE) * TILE_SCALE <= HEIGHT_LIMIT - (peak.top + STACK_DROP)
+    swapCenter(peak.x, peak.top, peak.z, fitsFull ? tc.orbHutBowlTileSet : tc.orbHutPeakTileSet)
+  }
 }

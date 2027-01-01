@@ -19,9 +19,10 @@ import { DailyLeaderboardPanel } from './client/leaderboardUi'
 import { toggleDailyLeaderboard, isDailyLeaderboardOpen, closeDailyLeaderboard } from './level/daily'
 import { ResetConfirmPanel, isResetConfirmOpen, toggleResetConfirm, closeResetConfirm } from './client/resetConfirmUi'
 import { ScreenMask, initScreenMask } from './client/screenMaskUi'
+import { DebugDrainButton } from './client/debugDrainUi' // TEMP debug drain
 
 const MENU_OPEN_FILL = Color4.create(1, 0.88, 0.15, 1) // same yellow plate as the eye while overview is on
-const CLUSTER_W = TOP_BTN * 4 + TOP_GAP * 3 // eye, restart, reroll, leaderboard
+const CLUSTER_W = TOP_BTN * 3 + TOP_GAP * 2 // eye, restart, leaderboard (reroll hidden for now)
 
 
 function seedHead(): string {
@@ -103,11 +104,10 @@ function TopBar() {
       <UiEntity uiTransform={{ width: TOP_BTN, height: TOP_BTN, margin: { left: TOP_GAP } }}>
         <SeedButton action="reset" />
       </UiEntity>
-      <UiEntity uiTransform={{ width: TOP_BTN, height: TOP_BTN, margin: { left: TOP_GAP } }}>
-        <SeedButton action="reroll" />
-      </UiEntity>
+      {/* Reroll button hidden for deploy (Luke, Dec 29). Restore: <SeedButton action="reroll" /> slot here and CLUSTER_W x4. */}
       <UiEntity uiTransform={{ width: TOP_BTN, height: TOP_BTN, margin: { left: TOP_GAP } }}>
         <LeaderboardStarButton />
+        <DebugDrainButton /> {/* TEMP debug drain: right of the star */}
       </UiEntity>
     </UiEntity>
   )
@@ -134,6 +134,13 @@ function Root() {
       <DailyTimerHud />
       <DailyLeaderboardPanel />
       <AbilityHotbar />
+      {info.fallbackWarning !== '' && (
+        <UiEntity uiTransform={{ positionType: 'absolute', position: { top: 68, left: 0 }, width: '100%', justifyContent: 'center', pointerFilter: 'none' }}>
+          <UiEntity uiTransform={{ padding: { top: 5, bottom: 5, left: 12, right: 12 }, borderRadius: 8 }} uiBackground={{ color: Color4.create(0.55, 0.25, 0.05, 0.85) }}>
+            <Label value={info.fallbackWarning} fontSize={13} color={Color4.White()} {...UI_FONT_BOLD} textAlign="middle-center" />
+          </UiEntity>
+        </UiEntity>
+      )}
       {getHoldDebugText() !== '' && (
         <UiEntity uiTransform={{ positionType: 'absolute', position: { top: 70, left: 0 }, width: '100%', justifyContent: 'center', pointerFilter: 'none' }}>
           <UiEntity uiTransform={{ padding: { top: 6, bottom: 6, left: 14, right: 14 }, borderRadius: 10 }} uiBackground={{ color: Color4.create(0, 0, 0, 0.6) }}>

@@ -14,6 +14,7 @@ import { engine, Transform, inputSystem, InputAction } from '@dcl/sdk/ecs'
 import { CONFIG } from '../config'
 import { info } from './state'
 import { getPlayer } from '@dcl/sdk/players'
+import { isDebugDrainRun } from '../shared/debugDrain' // TEMP debug drain
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
@@ -30,14 +31,8 @@ export function getDailyDate(now: Date = new Date()): DailyDate {
   return { key: y + '-' + pad(mo) + '-' + pad(d), ymd: y * 10000 + mo * 100 + d, label: MONTHS[mo - 1] + ' ' + d }
 }
 
-/** Fixed 32-bit hash (murmur3 finalizer) of the YYYYMMDD number -> start seed in 1..999999. */
-export function dailySeedFor(ymd: number): number {
-  let h = (ymd ^ 0x4d92b7a1) >>> 0
-  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0
-  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0
-  h = (h ^ (h >>> 16)) >>> 0
-  return (h % 999999) + 1
-}
+import { dailySeedFor } from './dailySeed'
+export { dailySeedFor }
 
 // Practice is a client-only override. Never change the shared SeedHolder.
 let practiceSeed = 0
@@ -49,7 +44,12 @@ let currentDate: DailyDate = getDailyDate()
 /** The daily start seed for the current daily date (overrideSeed wins when > 0). */
 export function getDailySeed(): number {
   currentDate = getDailyDate()
-  return CONFIG.daily.overrideSeed > 0 ? Math.floor(CONFIG.daily.overrideSeed) : dailySeedFor(currentDate.ymd)
+  if (CONFIG.daily.overrideSeed > 0) return Math.floor(CONFIG.daily.overrideSeed)
+  if (!Number.isFinite(currentDate.ymd) || currentDate.ymd <= 0) {
+    console.error('[Boot] invalid UTC date for daily seed, falling back to CONFIG.seed=' + CONFIG.seed)
+    return CONFIG.seed
+  }
+  return dailySeedFor(currentDate.ymd)
 }
 export function getDailyDateInfo(): DailyDate { return currentDate }
 
@@ -144,8 +144,19 @@ export function getRunElapsedMs(): number {
 }
 export function getTimerState(): TimerState { return tState }
 
-/** winGate.ts: the player entered the win gate. Stops the timer and records the finish. */
+/** Intermediate acts keep the original run timer going; start it here only if it has not started yet. */
+export function startRunTimerForAct(): void {
+  if (isDebugDrainRun()) return
+  if (tState === 'idle' || tState === 'armed') {
+    tState = 'running'
+    startMs = Date.now()
+    pendingArm = false
+  }
+}
+
+/** winGate.ts: the player completed the final win gate. Stops the timer and records the finish. */
 export function onWinGateEntered(): void {
+  if (isDebugDrainRun()) return // TEMP debug drain: never record a finish or leaderboard time.
   if (tState === 'finished') return
   // If the player somehow reached the gate without the timer starting, count from 0 rather than leaving it open.
   finalMs = tState === 'running' ? Date.now() - startMs : 0
