@@ -26,12 +26,12 @@ import { EXPIRE_MS, HEARTBEAT_S, room } from './net'
 import { mazeState } from './state'
 
 const PARKED_Y = -5000
-/** From Luke's renders: coral (S1), sage (S2), gold (S3), violet (S9's palette, so S4 is easy to tell from S1 and S3). */
+/** The middle of each seed's colour strip (scripts/make-seed-gradients.cjs), so a d20 has the colour of the walls behind it. */
 const COLORS: Record<SeedId, readonly [number, number, number]> = {
-  1: [0.84, 0.38, 0.38],
-  2: [0.55, 0.72, 0.64],
-  3: [0.9, 0.7, 0.32],
-  4: [0.5, 0.42, 0.78],
+  1: [0.82, 0.41, 0.39], // coral
+  2: [0.48, 0.67, 0.58], // sage
+  3: [0.84, 0.62, 0.25], // gold
+  4: [0.47, 0.41, 0.73], // violet
 }
 /** World heights at the bottom and top of the colour strips. */
 const GRADIENT_BOTTOM = WATER_Y - 10
@@ -168,9 +168,9 @@ function showGates(): void {
     if (g.destination === to) continue
     g.destination = to
     const [r, gr, b] = COLORS[to]
-    for (const [e, glow] of [[g.orb, 2], [g.wire, 5]] as const) {
+    for (const [e, glow] of [[g.orb, CONFIG.seedMaze.d20Glow], [g.wire, CONFIG.seedMaze.d20EdgeGlow]] as const) {
       GltfNodeModifiers.createOrReplace(e, { modifiers: [{ path: '', material: { material: { $case: 'pbr', pbr: {
-        albedoColor: Color4.create(r, gr, b, 1), emissiveColor: Color3.create(r, gr, b), emissiveIntensity: glow, roughness: 0.4, metallic: 0,
+        albedoColor: Color4.create(r, gr, b, 1), emissiveColor: Color3.create(r, gr, b), emissiveIntensity: glow, roughness: 0.6, metallic: 0, specularIntensity: 0.3, castShadows: false,
       } } } }] })
     }
   }
@@ -273,9 +273,9 @@ function runSystem(): void {
   const p = Transform.getOrNull(engine.PlayerEntity)?.position
   if (active === 1 && p && touchesLight(p.x, p.y, p.z)) finishOtherRun()
 }
-/** Jump stays on for the gates. Double jump and glide would skip the height differences. */
+/** Jump stays on for the gates; the rest as set in the config. */
 function limitJumps(): void {
-  InputModifier.createOrReplace(engine.PlayerEntity, { mode: InputModifier.Mode.Standard({ disableDoubleJump: true, disableGliding: true }) })
+  InputModifier.createOrReplace(engine.PlayerEntity, { mode: InputModifier.Mode.Standard({ disableDoubleJump: !CONFIG.seedMaze.doubleJump, disableGliding: !CONFIG.seedMaze.gliding }) })
 }
 
 // ─── Players in other seeds are hidden ───────────────────────────────────────

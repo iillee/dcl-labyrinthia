@@ -125,7 +125,11 @@ async function main() {
   await jump(a, '1-2'); assert.equal(a.mazeState.seed, 1)
   // Dash, swimming and drowning drop the movement limits; they come back.
   a.ecs.InputModifier.deleteFrom(a.ecs.engine.PlayerEntity); await step(a, 2)
-  assert(a.ecs.InputModifier.get(a.ecs.engine.PlayerEntity).mode.standard.disableDoubleJump)
+  const limits = a.ecs.InputModifier.get(a.ecs.engine.PlayerEntity).mode.standard
+  assert(limits.disableGliding && !limits.disableDoubleJump, 'double jump on, gliding off')
+  // Every d20 in use has one colour per destination and a glow low enough to keep it.
+  const glows = [...a.ecs.engine.getEntitiesWith(a.ecs.GltfNodeModifiers, a.ecs.GltfContainer)].filter(([, , g]) => g.src.includes('/d20-')).map(([, m]) => m.modifiers[0].material.material.pbr)
+  assert(glows.length >= 6); assert(glows.every(m => m.emissiveIntensity <= 1 && m.emissiveColor.r === m.albedoColor.r))
   // Drowned: back on the last deck, same seed.
   a.moves.length = 0; await step(a, 30); a.session.teleportPlayerToSpawn(); assert.equal(a.moves.length, 1); assert(a.moves[0].y > L.fallY(1))
   // The white light ends the run; the time goes to this maze's board.

@@ -878,6 +878,12 @@ export const CONFIG = {
     enabled: true,
     /** Which maze of src/data/seedMazes.json, 1 to 12. Each is made of pieces of four finished daily levels. */
     maze: 1,
+    /** Glow of a gate's d20 and of its edges. Above about 1 the colour washes out to white and no longer shows which seed it is. */
+    d20Glow: 0.25,
+    d20EdgeGlow: 0.8,
+    /** Double jump and gliding. Gliding can skip parts of the maze. */
+    doubleJump: true,
+    gliding: false,
   },
 
   // ─── Hand-placed puzzle prototype (LAB-74, Luke Dec 18) ──────────────────────
