@@ -43,27 +43,33 @@ async function main() {
   const step = async (c, n = 1, dt = 0.05) => { for (let i = 0; i < n; i++) await c.ecs.engine.update(dt) }
   const put = (c, x, y, z) => c.ecs.Transform.createOrReplace(c.ecs.engine.PlayerEntity, { position: { x, y, z } })
   const gate = id => L.GATES.find(g => g.id === id)
-  const at = id => { const g = gate(id); return [L.cellX(g.col), L.tierY(L.tierAt(g.seeds[0], g.col, g.row)) + L.PAD_TOP, L.cellZ(g.row)] }
+  const at = id => { const g = gate(id); return [g.x, g.y + L.PAD_TOP, g.z] }
+  const start = c => put(c, L.SPAWN.x, L.SPAWN.y, L.SPAWN.z)
   const stand = async (c, id) => { const [x, y, z] = at(id); put(c, x, y, z); await step(c, 2) }
   const jump = async (c, id) => { await stand(c, id); const [x, y, z] = at(id); put(c, x, y + 0.9, z); await step(c, 4) }
   const visible = c => [...c.ecs.engine.getEntitiesWith(c.ecs.AvatarModifierArea)].map(([, v]) => v.excludeIds)[0]
-  const TILE = /tiles32_shortcol/
-  const tiles = c => [...c.ecs.engine.getEntitiesWith(c.ecs.GltfContainer, c.ecs.Transform)].filter(([, g]) => TILE.test(g.src))
+  const tiles = c => [...c.ecs.engine.getEntitiesWith(c.ecs.GltfContainer, c.ecs.Transform)].filter(([, g]) => !g.src.includes('/d20-'))
   const worldY = (c, e) => { let y = 0; for (let t = c.ecs.Transform.getOrNull(e); t; t = t.parent ? c.ecs.Transform.getOrNull(t.parent) : null) y += t.position.y; return y }
   const shown = c => tiles(c).filter(([e]) => worldY(c, e) > 0).length
   const loaded = (c, ok) => { for (const [e] of tiles(c)) if (ok(e)) c.ecs.GltfContainerLoadingState.createOrReplace(e, { currentState: c.ecs.LoadingState.FINISHED, nodePaths: [],meshNames: [],materialNames: [], skinNames: [], animationNames: [] }) }
 
-  for (const c of [a, b]) { c.setupSeedMaze(); put(c, 736, L.TIER1_Y, 736) }
+  for (const c of [a, b]) {
+    // From the scene's own spawn point the player is brought to the maze, once.
+    c.setupSeedMaze(); put(c, 736, 249.5, 736); await step(c, 3)
+    assert.equal(c.moves.length, 1); assert.equal(c.moves[0].x, L.SPAWN.x); c.moves.length = 0
+    start(c); await step(c, 30); assert.equal(c.moves.length, 0)
+  }
   // S1 loads first: a gate to a seed that is still loading stays shut.
   loaded(a, e => worldY(a, e) > 0); await step(a, 40)
   await jump(a, '1-2'); assert.equal(a.mazeState.seed, 1, 'S2 is not loaded yet')
-  put(a, 736, L.TIER1_Y, 736)
+  start(a)
   for (const c of [a, b]) loaded(c, () => true)
   await step(a, 120); await step(b, 120); await step(a, 2)
   assert.deepEqual(visible(a), ['0xaa', '0xbb'], 'same seed: both visible')
   assert.equal(a.mazeState.here, 1)
-  assert(tiles(a).every(([, g]) => g.invisibleMeshesCollisionMask === 3 && g.visibleMeshesCollisionMask === 0), 'every tile is solid')
-  const floors = s => L.tilesFor(s).length
+  assert(tiles(a).every(([, g]) => g.visibleMeshesCollisionMask === 0) && tiles(a).filter(([, g]) => g.invisibleMeshesCollisionMask === 3).length === L.SEED_IDS.flatMap(s => L.partsFor(s)).filter(p => p.solid).length, 'every solid part has its collider')
+  assert(tiles(a).every(([, g]) => g.visibleMeshesCollisionMask === 0), 'every tile is solid')
+  const floors = s => L.partsFor(s).length
   assert.equal(shown(a), floors(1), 'only S1 and its gates are in the world')
 
   await jump(a, '1-2')
@@ -87,7 +93,7 @@ async function main() {
 
   // Fall rescue: back onto the pad, low enough not to fire the gate.
   const [gx, gy, gz] = at('1-4')
-  put(a, gx + L.CELL_M / 2, L.FALL_Y - 1, gz); await step(a, 2)
+  put(a, gx + 32, L.fallY(1) - 1, gz); await step(a, 2)
   assert.equal(a.moves.length, 1)
   const m = a.moves[0]
   assert.equal(m.x, gx); assert(m.y >= gy && m.y < gy + 0.3)

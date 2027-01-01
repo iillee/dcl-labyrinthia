@@ -1,6 +1,6 @@
 # Seed maze (brainstorm, 2027-01-01)
 
-Status: the 4-seed swap test worked in plain blocks (Luke: "looks good"). Then hand-placed real tiles (Luke: "ramp connections are sometimes off"). Now generated around fixed gates (see "Built"), not yet tried in-world. Not part of `gdd.md` yet.
+Status: the 4-seed swap test worked in plain blocks (Luke: "looks good"). Now built from pieces of the real daily levels (see "Built"), not yet tried in-world.
 
 ## Luke's idea
 
@@ -31,19 +31,18 @@ Diagram gates: 1-2, 1-3, 1-4, 2-3, 2-4, 2-5, 3-6, 4-7, 4-8, 5-7, 5-8, 5-9, 6-9.
 
 ## Built: swap test (2027-01-01)
 
-Turn on with `seedMaze.enabled` in `src/config.ts`. Code in `src/seedMaze/`, checks: `npm run seed-maze-test`.
+Turn on with `seedMaze.enabled` in `src/config.ts`; `seedMaze.maze` picks one of 12. Code in `src/seedMaze/`, checks: `npm run seed-maze-test`.
 
-- S1 is the hub. S2, S3 and S4 are partial pieces on the same 384 x 384 m area. Six two-way gates, all open: every pair of seeds has one.
-- A generator (`src/seedMaze/generate.ts`) fixes the six gate tiles first, then builds each seed around them: height regions, ramps, links, prune dead ends, thin. `seedMaze.seed` picks the maze.
-- Every opening joins its neighbour at the same height. The earlier one-way ledges are gone: they looked like missing ramps.
-- Look at a maze without the game: `npx tsx scripts/seed-maze-render.ts out.png 7`.
-- Straight, turn, fork, cross and ramp tiles at the daily maze's scale (64 m tiles, 21.5 m levels). `seedMaze.cellSize: 32` gives a half-size version.
-- The high tile with the white light in S1 is visible from the start, but the shortest way up is S1 > S2 > S3 > S4 > S1.
-- S1, S2 and S3 each have a separate piece that is only joined to the rest through other seeds. Gates work both ways, so there is always a way back.
+- Luke: use the established level generation, do not rebuild it. Seeds are walkable pieces cut from the finished daily levels (`prebuiltLevels.json`), with their towers, buildings and roofs. `scripts/make-seed-mazes.ts` picks them.
+- All daily levels share one grid and one set of heights, so two levels often have a plain tile at the same spot. Gates go on those.
+- A piece is cut where a connector tile joined it to the rest of its level. The daily pipeline's own `capOpenEnds` closes the walkway there.
+- Six two-way gates, all open: every pair of seeds has one. S1, S2 and S3 have two pieces that are only joined through other seeds.
+- S1's second piece has the white light. The shortest way to it is S1 > S2 > S3 > S4 > S1.
 - Jump into a d20 to swap. Nobody is teleported. The d20 has the colour of the seed it leads to.
-- No orbs, bowls, draining or different water levels yet. Dash, double jump and glide are off. Falling off returns you to the last deck.
+- Left out for now: orbs, bowls (plain platforms instead), draining, cisterns, moss, lily pads, koi. Dash, double jump and glide are off. Falling off returns you to the last deck.
 - Colours [agent-decided]: S1 coral, S2 sage, S3 gold, S4 violet, as height gradients (`scripts/make-seed-gradients.cjs`).
-- Not yet: walkways crossing over each other, and gates that move per maze. Towers, buildings, moss and lily pads wait until this feels right.
+- Look at a maze without the game: `npx tsx scripts/seed-maze-render.ts out.png 1`.
+- Tried and dropped: plain blocks, hand-placed tiles with one-way ledges (looked like missing ramps), a separate small generator.
 
 ## Next step: water and orb puzzle plan [agent-decided]
 

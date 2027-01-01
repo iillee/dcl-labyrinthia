@@ -1,103 +1,80 @@
-/** Checks many generated seed mazes (src/seedMaze/generate.ts, layout.ts) against the real tile models: npm run seed-maze-test */
+/** Checks every maze in src/data/seedMazes.json: npm run seed-maze-test */
 import assert from 'node:assert'
-import { readFileSync } from 'node:fs'
-import { ALL_DIRS, DX, DZ, OPP } from '../src/level/tiles'
-import { Cell, cellKey, step } from '../src/seedMaze/generate'
-import { CELL_M, cellX, cellZ, COLS, GATES, MazeTile, otherSeed, planOf, ROWS, SEED_IDS, SeedId, SPAWN, TIER_M, tierAt, tierY, TILE_SCALE, tilesFor, useMazeSeed, ZONES } from '../src/seedMaze/layout'
+import { existsSync, readFileSync } from 'node:fs'
+import { DeckNetwork, DeckNode } from '../src/level/deckEnds'
+import { PrebuiltDay } from '../src/level/prebuiltTypes'
+import type { SeedMazeTable } from '../src/seedMaze/layout'
 
-const MAZES = 300
+const data = JSON.parse(readFileSync('src/data/seedMazes.json', 'utf8')) as SeedMazeTable
+for (const s of data.strings) assert(existsSync(s), s)
+let joins = 0, tiles = 0, props = 0
 
-/** World-space corner points of a model's collider (glTF x is mirrored in Decentraland). */
-const cache = new Map<string, number[][]>()
-function colliderPoints(src: string): number[][] {
-  let pts = cache.get(src)
-  if (!pts) {
-    const b = readFileSync(src), n = b.readUInt32LE(12), j = JSON.parse(b.subarray(20, 20 + n).toString()), bin = b.subarray(28 + n)
-    const node = j.nodes.find((d: any) => d.name === 'tile_collider')
-    assert(node && j.nodes.some((d: any) => d.name === 'body'), src + ' needs body and tile_collider nodes')
-    const [tx, ty, tz] = node.translation ?? [0, 0, 0], [qx, qy, qz, qw] = node.rotation ?? [0, 0, 0, 1]
-    pts = []
-    for (const p of j.meshes[node.mesh].primitives) {
-      const a = j.accessors[p.attributes.POSITION], v = j.bufferViews[a.bufferView], off = (v.byteOffset ?? 0) + (a.byteOffset ?? 0), st = v.byteStride ?? 12
-      for (let i = 0; i < a.count; i++) {
-        const [x, y, z] = [0, 4, 8].map(k => bin.readFloatLE(off + i * st + k))
-        const cx = 2 * (qy * z - qz * y), cy = 2 * (qz * x - qx * z), cz = 2 * (qx * y - qy * x)
-        pts.push([-(x + qw * cx + qy * cz - qz * cy + tx), y + qw * cy + qz * cx - qx * cz + ty, z + qw * cz + qx * cy - qy * cx + tz])
-      }
+data.mazes.forEach((maze, mi) => {
+  // Rebuild the walkway network from only the parts the scene will place.
+  const nets = maze.seeds.map(({ parts }) => {
+    const lt: number[] = [], bw: number[] = []
+    for (let i = 0; i < parts.length; i += 8) {
+      const row = parts.slice(i, i + 6)
+      if (data.strings[parts[i]].endsWith('/pinkzone-tile-flat.glb')) bw.push(...row, 1, -1, 0, 0)
+      else lt.push(...row, 0, 1, 0, parts[i + 7])
     }
-    cache.set(src, pts)
+    return new DeckNetwork({ lt, bw, cb: [], fb: [0, -999, 0, 0, 0] } as unknown as PrebuiltDay, data.strings, data.boxSets)
+  })
+  const DX = [0, 1, 0, -1], DZ = [1, 0, -1, 0]
+  nets.forEach((net, i) => {
+    // Connector tiles join a walkway with their side: that walkway must be there too.
+    for (const n of net.nodes) if (n.kind === 'transition') {
+      const d = n.transitionSide, x = n.cx + DX[d] * 32.6, z = n.cz + DZ[d] * 32.6
+      assert(net.nodes.some(m => m !== n && Math.abs(m.y - n.y) < 1.5 && Math.abs(m.cx - x) <= 33 && Math.abs(m.cz - z) <= 33), `maze ${mi + 1} S${i + 1}: connector ends in the air at ${[n.cx, n.y, n.cz].map(Math.round)}`)
+    }
+    // Walls hang between two tiles at their own height, roofs and platforms lie on at least two.
+    const p = maze.seeds[i].parts
+    for (let k = 0; k < p.length; k += 8) if (/arch-infill|pinkzone|-cap\.glb$/.test(data.strings[p[k]]) && !data.strings[p[k]].includes('tile32-')) {
+      const hosts = net.nodes.filter(n => Math.abs(n.y - p[k + 2]) < 1.5 && Math.abs(n.cx - p[k + 1]) <= 33 && Math.abs(n.cz - p[k + 3]) <= 33)
+      assert(hosts.length >= 2, `maze ${mi + 1} S${i + 1}: loose ${data.strings[p[k]]}`)
+      props++
+    }
+    const open = net.openEnds()
+    assert.equal(open.length, 0, `maze ${mi + 1} S${i + 1}: walkway ends in the air at ${open.map(e => [e.n.cx, e.n.y, e.n.cz].map(Math.round)).join(' / ')}`)
+    tiles += net.nodes.length
+    for (const n of net.nodes) for (const d of n.ports.keys()) if (net.links(n, d).length) joins++
+  })
+  const nodeAt = (s: number, [x, y, z]: number[]) => nets[s - 1].nodes.find(n => n.kind === 'flat' && Math.abs(n.cx - x) < 0.1 && Math.abs(n.cz - z) < 0.1 && Math.abs(n.y + 0.5 - y) < 0.1)
+  const gates = maze.gates.map(g => ({ id: g.id, ends: g.id.split('-').map(Number).map(s => ({ s, n: nodeAt(s, g.at) })) }))
+  for (const g of gates) for (const e of g.ends) {
+    assert(e.n, `maze ${mi + 1}: gate ${g.id} has no tile in S${e.s}`)
+    const blocked = nets[e.s - 1].nodes.some(m => m !== e.n && Math.abs(m.cx - e.n!.cx) < 42 && Math.abs(m.cz - e.n!.cz) < 42 && m.y > e.n!.y + 1 && m.y < e.n!.y + 43)
+    assert(!blocked, `maze ${mi + 1}: gate ${g.id} is under another walkway`)
   }
-  return pts
-}
-const placed = (t: MazeTile) => colliderPoints(t.src).map(([x, y, z]) => {
-  for (let i = 0; i < t.r; i++) [x, z] = [z, -x]
-  return [t.x + x * TILE_SCALE, t.y + y * TILE_SCALE, t.z + z * TILE_SCALE]
+  // Walk from the start. Links are followed both ways, and so are gates, so what can be reached can also be left.
+  const near = nets.map(net => {
+    const m = new Map<DeckNode, Set<DeckNode>>(net.nodes.map(n => [n, new Set()]))
+    for (const n of net.nodes) for (const d of n.ports.keys()) for (const q of net.links(n, d)) { m.get(n)!.add(q); m.get(q)!.add(n) }
+    for (const n of net.nodes) if (n.kind === 'transition') {
+      const d = n.transitionSide, x = n.cx + DX[d] * 32.6, z = n.cz + DZ[d] * 32.6
+      for (const q of net.nodes) if (q !== n && Math.abs(q.y - n.y) < 1.5 && Math.abs(q.cx - x) <= 33 && Math.abs(q.cz - z) <= 33) { m.get(n)!.add(q); m.get(q)!.add(n) }
+    }
+    return m
+  })
+  const explore = (useGates: boolean) => {
+    const first = nodeAt(1, maze.spawn)!
+    assert(first, `maze ${mi + 1}: start tile`)
+    const seen = new Map<DeckNode, string>([[first, 'S1']])
+    for (let layer = [{ s: 1, n: first }]; layer.length;) {
+      const next: typeof layer = []
+      for (let i = 0; i < layer.length; i++) for (const q of near[layer[i].s - 1].get(layer[i].n)!) if (!seen.has(q)) { seen.set(q, seen.get(layer[i].n)!); layer.push({ s: layer[i].s, n: q }) }
+      if (useGates) for (const { s, n } of layer) for (const g of gates) {
+        const here = g.ends.find(e => e.s === s && e.n === n), to = g.ends.find(e => e.s !== s)
+        if (here && to && !seen.has(to.n!)) { seen.set(to.n!, seen.get(n)! + '>S' + to.s); next.push({ s: to.s, n: to.n! }) }
+      }
+      layer = next
+    }
+    return seen
+  }
+  const all = explore(true), goal = nodeAt(1, maze.light)!
+  for (const g of gates) for (const e of g.ends) assert(all.has(e.n!), `maze ${mi + 1}: gate ${g.id} unreachable in S${e.s}`)
+  assert(!explore(false).has(goal), `maze ${mi + 1}: S1's second piece must need a swap`)
+  assert.equal(all.get(goal), 'S1>S2>S3>S4>S1', `maze ${mi + 1}`)
 })
-
-/** Deck height of a cell on one side, or null where it is closed. */
-const deckAt = (c: Cell, d: number) => c.arms.includes(d as any) ? tierY(c.tier) + (c.up === d ? TIER_M : 0) : null
-
-type Pos = { s: SeedId; c: Cell }
-/** Fewest gate trips to every reachable tile. */
-function explore(useGates: boolean): Map<Cell, { trips: number; path: string }> {
-  const first: Pos = { s: 1, c: planOf(1).get(cellKey(SPAWN.col, SPAWN.row))! }
-  const seen = new Map([[first.c, { trips: 0, path: 'S1' }]])
-  for (let layer = [first]; layer.length;) {
-    const next: Pos[] = []
-    for (let i = 0; i < layer.length; i++) for (const d of layer[i].c.arms) {
-      const { s, c } = layer[i], n = step(c.col, c.row, d), q = planOf(s).get(cellKey(n.col, n.row))!
-      if (!seen.has(q)) { seen.set(q, seen.get(c)!); layer.push({ s, c: q }) }
-    }
-    if (useGates) for (const { s, c } of layer) for (const g of GATES) if (g.col === c.col && g.row === c.row && g.seeds.includes(s)) {
-      const o = otherSeed(g, s), q = planOf(o).get(cellKey(g.col, g.row))!, at = seen.get(c)!
-      if (!seen.has(q)) { seen.set(q, { trips: at.trips + 1, path: at.path + '>S' + o }); next.push({ s: o, c: q }) }
-    }
-    layer = next
-  }
-  return seen
-}
-
-const shapes = new Set<string>(), ramps = { 1: 0, 2: 0, 3: 0, 4: 0 }, count = { 1: 0, 2: 0, 3: 0, 4: 0 }
-let slowest = 0, joins = 0
-for (let maze = 1; maze <= MAZES; maze++) {
-  const t0 = performance.now()
-  useMazeSeed(maze)
-  slowest = Math.max(slowest, performance.now() - t0)
-  let shape = ''
-  for (const s of SEED_IDS) {
-    const at = (c: { col: number; row: number }) => `maze ${maze} S${s} ${c.col},${c.row}`, plan = planOf(s), tiles = tilesFor(s)
-    assert.equal(tiles.length, plan.size)
-    for (const t of tiles) {
-      const c = plan.get(cellKey(t.col, t.row))!, pts = placed(t), cx = cellX(t.col), cz = cellZ(t.row)
-      assert(t.col >= 0 && t.col < COLS && t.row >= 0 && t.row < ROWS && c.tier >= 1 && c.tier <= 3)
-      count[s]++
-      if (c.up !== undefined) ramps[s]++
-      shape += cellKey(t.col, t.row) + t.type + t.r + t.tier + ';'
-      assert(c.arms.length >= 2, at(t) + ': dead end')
-      for (const d of ALL_DIRS) {
-        const want = deckAt(c, d), n = step(t.col, t.row, d), other = plan.get(cellKey(n.col, n.row))
-        // The real model has its deck exactly there, and nothing on the closed sides.
-        const edge = pts.filter(([x, , z]) => Math.abs((x - cx) * DX[d] + (z - cz) * DZ[d] - CELL_M / 2) < 0.05)
-        const top = edge.length ? Math.max(...edge.map(p => p[1])) : -Infinity
-        if (want === null) { assert(top < tierY(t.tier) - 0.5, at(t) + ': model has an arm on closed side ' + d); continue }
-        assert(Math.abs(top - want) < 0.05, `${at(t)}: ${t.type} deck at ${top}, want ${want}`)
-        // Every opening meets a neighbour's opening at the same height. Ramps included.
-        assert(other && deckAt(other, OPP[d]) !== null && Math.abs(deckAt(other, OPP[d])! - want) < 0.001, at(t) + ': side ' + d + ' does not join')
-        joins++
-      }
-    }
-    for (const g of GATES) if (g.seeds.includes(s)) assert.equal(tierAt(s, g.col, g.row), g.tier, at(g) + ': gate ' + g.id + ' needs its flat tile')
-  }
-  shapes.add(shape)
-  assert.equal(tierAt(1, SPAWN.col, SPAWN.row), 1, 'spawn')
-  // Links and gates all work both ways, so reaching everything also means there is always a way back.
-  const all = explore(true), island = planOf(1).get(cellKey(2, 3))!
-  for (const s of SEED_IDS) for (const c of planOf(s).values()) assert(all.has(c), `maze ${maze} S${s} ${c.col},${c.row} unreachable`)
-  assert(!explore(false).has(island), 'S1 high piece needs a swap')
-  assert.equal(all.get(island)!.path, 'S1>S2>S3>S4>S1')
-}
-assert(shapes.size > MAZES * 0.98, 'mazes differ: ' + shapes.size)
-assert.equal(Object.values(ZONES).flat().flatMap(z => z.gates).length, GATES.length * 2)
-console.log(`${MAZES} mazes, ${shapes.size} different. ${joins} openings checked against the models, all join. Slowest build ${slowest.toFixed(0)} ms`)
-console.log(SEED_IDS.map(s => `S${s} ${(count[s] / MAZES).toFixed(1)} tiles, ${(ramps[s] / MAZES).toFixed(1)} ramps`).join(' | '))
+console.log(`${data.mazes.length} mazes, ${tiles} tiles, ${joins} joins, ${props} walls and roofs attached, no walkway cut, every gate reachable both ways`)
 console.log('[SeedMazeTest] passed')
