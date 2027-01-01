@@ -216,7 +216,7 @@ function extentOf(pools: CisternPick['pools']): number {
 }
 
 /** Find all 4-sided flat framed bays on target deck levels, allowing upper-layer piers inside! */
-function scanFramedBays(tiles: Placed[]): Array<Bay & { center: { x: number; z: number } }> {
+function scanFramedBays(tiles: Placed[], levels: readonly number[]): Array<Bay & { center: { x: number; z: number } }> {
   const byCell = new Map<string, Placed>()
   for (const t of tiles) {
     if (t.type === 'ramp' || t.kind === 'transition-b') continue
@@ -228,7 +228,7 @@ function scanFramedBays(tiles: Placed[]): Array<Bay & { center: { x: number; z: 
     if (t.type === 'ramp' || t.kind === 'transition-b') continue
     const lat: 0 | 1 = t.lat ? 1 : 0
     const lv = Math.round((t.y + STACK_DROP - MIN_Y) / STEP)
-    if (lv !== 4 && lv !== 2) continue
+    if (!levels.includes(lv)) continue
     for (const [da, db] of [[0, 0], [1, 0], [0, 1], [1, 1]] as Array<[number, number]>) {
       const a = t.x + da, b = t.z + db
       const k = `${lat}:${a}:${b}`
@@ -254,10 +254,11 @@ function scanFramedBays(tiles: Placed[]): Array<Bay & { center: { x: number; z: 
 }
 
 /** Deterministic large columned cistern sites for this layout. Pure: no engine. */
-export function pickCisterns(tiles: Placed[], seed: number, bowls: Array<{ x: number; z: number }>, stageWaters: number[], reserved: CisternPick[] = []): CisternPick[] {
+export function pickCisterns(tiles: Placed[], seed: number, bowls: Array<{ x: number; z: number }>, stageWaters: number[], reserved: CisternPick[] = [],
+  levels: readonly number[] = [4, 2]): CisternPick[] {
   const cfg = CONFIG.cisterns
   if (!cfg.enabled || cfg.count <= 0) return []
-  const bays = scanFramedBays(tiles)
+  const bays = scanFramedBays(tiles, levels)
   const clear = cfg.bowlClear
   const open = bays.filter(h => !bowls.some(b => Math.hypot(b.x - h.center.x, b.z - h.center.z) < clear))
   const last = stageWaters.length ? stageWaters[stageWaters.length - 1] : CONFIG.water.y

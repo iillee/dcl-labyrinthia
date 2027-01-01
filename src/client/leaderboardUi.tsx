@@ -12,7 +12,7 @@ import { playUiClick } from './audio'
 import { RADIUS, BORDER_W, GOLD_BORDER, SLOT_BG, TILE_RING } from './abilityHotbar'
 import { UI_FONT_BOLD, UI_FONT_BODY } from '../shared/uiFonts'
 import {
-  getDailyLeaderboardEntries, isDailyLeaderboardOpen, closeDailyLeaderboard, getDailyDateInfo, formatTime,
+  getDailyLeaderboardEntries, isDailyLeaderboardOpen, closeDailyLeaderboard, getDailyDateInfo, formatTime, mazeRunLabel,
 } from '../level/daily'
 
 const WHITE = Color4.White()
@@ -48,7 +48,8 @@ export function DailyLeaderboardPanel() {
   const closePx = mobile ? 38 : 30
   const rows = getDailyLeaderboardEntries().slice(0, SHOW)
   const d = getDailyDateInfo()
-  const dateLabel = (d.label + ', ' + d.key.slice(0, 4)).toUpperCase()
+  const maze = mazeRunLabel()
+  const dateLabel = (maze ?? d.label + ', ' + d.key.slice(0, 4)).toUpperCase()
 
   const cell = (k: string, w: number, value: string, color: Color4, font: number, align: 'middle-left' | 'middle-right', bold: boolean) => (
     <Label key={k} value={value} fontSize={font} color={color} {...(bold ? UI_FONT_BOLD : UI_FONT_BODY)} textAlign={align}
@@ -75,7 +76,7 @@ export function DailyLeaderboardPanel() {
           }}
           uiBackground={{ color: PANEL_INNER }}
         >
-          <Label key="ui_daily_lb_title" value="DAILY LEADERBOARD" fontSize={mobile ? 26 : 22} color={GOLD} {...UI_FONT_BOLD}
+          <Label key="ui_daily_lb_title" value={maze ? 'LEADERBOARD' : 'DAILY LEADERBOARD'} fontSize={mobile ? 26 : 22} color={GOLD} {...UI_FONT_BOLD}
             textAlign="middle-center" uiTransform={{ width: '100%', height: mobile ? 34 : 30, margin: { top: 4 } }} />
           <Label key="ui_daily_lb_date" value={dateLabel} fontSize={mobile ? 17 : 14} color={DIM} {...UI_FONT_BODY}
             textAlign="middle-center" uiTransform={{ width: '100%', height: mobile ? 24 : 20, margin: { bottom: 10 } }} />
@@ -104,9 +105,9 @@ export function DailyLeaderboardPanel() {
 
           {rows.length === 0 && (
             <UiEntity key="ui_daily_lb_empty" uiTransform={{ width: '100%', flexDirection: 'column', alignItems: 'center', padding: { top: 14, bottom: 10, left: 8, right: 8 } }}>
-              <Label value="No times recorded yet today" fontSize={mobile ? 22 : 18} color={WHITE} {...UI_FONT_BOLD}
+              <Label value={maze ? 'No times recorded yet' : 'No times recorded yet today'} fontSize={mobile ? 22 : 18} color={WHITE} {...UI_FONT_BOLD}
                 textAlign="middle-center" uiTransform={{ width: '100%', height: mobile ? 30 : 26 }} />
-              <Label value="Finish the daily puzzle to claim #1!" fontSize={mobile ? 19 : 15} color={DIM} {...UI_FONT_BODY}
+              <Label value={maze ? 'Reach the white light to claim #1!' : 'Finish the daily puzzle to claim #1!'} fontSize={mobile ? 19 : 15} color={DIM} {...UI_FONT_BODY}
                 textAlign="middle-center" uiTransform={{ width: '100%', height: mobile ? 28 : 22, margin: { top: 4 } }} />
             </UiEntity>
           )}

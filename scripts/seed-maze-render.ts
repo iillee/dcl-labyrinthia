@@ -70,6 +70,10 @@ for (const s of L.SEED_IDS) {
       draw(w.map(p => [p[0], Math.max(p[1], t.y - 40), p[2]]), COL[s])
     }
   }
+  for (const p of L.poolsFor(s)) {
+    const [x0, x1, z0, z1] = [p.x - p.sx / 2, p.x + p.sx / 2, p.z - p.sz / 2, p.z + p.sz / 2]
+    for (const f of [[[x0, p.y, z0], [x1, p.y, z0], [x1, p.y, z1]], [[x0, p.y, z0], [x1, p.y, z1], [x0, p.y, z1]]]) tri(view(f[0]), view(f[1]), view(f[2]), [70, 130, 230])
+  }
   const mark = (x: number, y: number, z: number, q: number, rgb: V) => {
     const c = [[x - q, y, z - q], [x + q, y, z - q], [x + q, y, z + q], [x - q, y, z + q]]
     for (const f of [[c[0], c[1], c[2]], [c[0], c[2], c[3]]]) tri(view(f[0]), view(f[1]), view(f[2]), rgb)

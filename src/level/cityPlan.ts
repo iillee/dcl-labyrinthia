@@ -264,7 +264,7 @@ function hasFramingTile(base: { x: number; z: number; r: number }, rimTop: numbe
   return false
 }
 
-function fitWall(base: { x: number; z: number; r: number }, roofTop: number, rimTop: number, lat: 0 | 1, tiles: Placed[], headroom: number,
+export function fitWall(base: { x: number; z: number; r: number }, roofTop: number, rimTop: number, lat: 0 | 1, tiles: Placed[], headroom: number,
   stats: CityStats): CityWall | null {
   // Never place an arch-infill wall without a real framing walkway tile directly on top of it.
   if (Math.abs(roofTop - rimTop) > 1.0 || !hasFramingTile(base, rimTop, lat, tiles)) return null

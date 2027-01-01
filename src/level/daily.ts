@@ -54,6 +54,11 @@ export function getDailySeed(): number {
 }
 export function getDailyDateInfo(): DailyDate { return currentDate }
 
+/** Seed maze test: the run is a numbered maze, not a day. Its times are kept under its own key and never count as daily times. */
+const MAZE_NUMBER = CONFIG.seedMaze.enabled ? CONFIG.seedMaze.maze : 0
+export function mazeRunLabel(): string | null { return MAZE_NUMBER ? 'Maze ' + MAZE_NUMBER : null }
+function runKey(): string { return MAZE_NUMBER ? 'seed-maze-' + MAZE_NUMBER : currentDate.key }
+
 // ─── Retry Daily ─────────────────────────────────────────────────────────────
 let restartNonce = 0
 export function getRestartNonce(): number { return restartNonce }
@@ -173,13 +178,13 @@ export function onWinGateEntered(): void {
   tState = 'finished'
   lastRunMs = finalMs
   if (!isDailyMode()) return
-  const dateKey = currentDate.key
+  const dateKey = runKey()
   if (bestDateKey !== dateKey) { bestDateKey = dateKey; bestMs = null }
   lastRunNewBest = bestMs === null || finalMs < bestMs
   if (lastRunNewBest) bestMs = finalMs
   const seed = info.winningSeed || info.requestedSeed
   console.log('[Daily] finished ' + dateKey + ' seed ' + seed + ' in ' + formatTime(finalMs) + (lastRunNewBest ? ' (new best)' : ''))
-  onDailyFinish({ dateKey, seed, timeMs: finalMs })
+  if (!MAZE_NUMBER) onDailyFinish({ dateKey, seed, timeMs: finalMs })
   recordLocalDailyTime({ dateKey, seed, timeMs: finalMs })
 }
 
@@ -194,7 +199,7 @@ export function onDailyFinish(result: DailyFinish): void {
 
 export function getLastRunMs(): number | null { return lastRunMs }
 export function wasLastRunNewBest(): boolean { return lastRunNewBest }
-export function getBestMs(): number | null { return bestDateKey === currentDate.key ? bestMs : null }
+export function getBestMs(): number | null { return bestDateKey === runKey() ? bestMs : null }
 
 /** ms -> M:SS.cc */
 export function formatTime(ms: number): string {
@@ -244,13 +249,13 @@ function recordLocalDailyTime(result: DailyFinish): void {
  * Server hook: replace the board with the authoritative daily leaderboard for a UTC date key (default: the locked daily date).
  * Pass null to drop the server board and fall back to this player's own recorded time.
  */
-export function setDailyLeaderboardEntries(entries: DailyLeaderboardEntry[] | null, dateKey: string = currentDate.key): void {
+export function setDailyLeaderboardEntries(entries: DailyLeaderboardEntry[] | null, dateKey: string = runKey()): void {
   lbServer = entries ? { dateKey, entries: entries.map(e => ({ ...e })) } : null
 }
 
 /** Board for the locked daily date, fastest first. Only real recorded times: never placeholder players. */
 export function getDailyLeaderboardEntries(): DailyLeaderboardEntry[] {
-  const today = currentDate.key
+  const today = runKey()
   let rows: DailyLeaderboardEntry[] = []
   if (lbServer && lbServer.dateKey === today) {
     rows = lbServer.entries.map(e => ({ ...e }))

@@ -1,14 +1,16 @@
 /** Checks every maze in src/data/seedMazes.json: npm run seed-maze-test */
 import assert from 'node:assert'
 import { existsSync, readFileSync } from 'node:fs'
+import { auditCisterns } from '../src/level/cisternEnclosure'
 import { DeckNetwork, DeckNode } from '../src/level/deckEnds'
 import { CELL, MAZE_ORIGIN } from '../src/level/generator'
+import { auditPathWalls } from '../src/level/pathDoors'
 import { PrebuiltDay } from '../src/level/prebuiltTypes'
 import type { SeedMazeTable } from '../src/seedMaze/layout'
 
 const data = JSON.parse(readFileSync('src/data/seedMazes.json', 'utf8')) as SeedMazeTable
 for (const s of data.strings) assert(existsSync(s), s)
-let joins = 0, tiles = 0, props = 0, shifts = 0, under = 0
+let joins = 0, tiles = 0, props = 0, shifts = 0, under = 0, walls = 0, doors = 0, pools = 0
 const DX = [0, 1, 0, -1], DZ = [1, 0, -1, 0]
 /** 1 = on the grid shifted by half a tile. */
 const gridOf = (n: DeckNode) => Math.abs(Math.round((n.cx - MAZE_ORIGIN) / (CELL / 2))) % 2 === 0 ? 1 : 0
@@ -25,14 +27,29 @@ function sideHosts(net: DeckNetwork, n: DeckNode): DeckNode[] {
 
 data.mazes.forEach((maze, mi) => {
   // Rebuild the walkway network from only the parts the scene will place.
-  const nets = maze.seeds.map(({ parts }) => {
-    const lt: number[] = [], bw: number[] = []
+  const nets = maze.seeds.map(({ parts, pools: water }, si) => {
+    const lt: number[] = [], bw: number[] = [], cb: number[] = [], cp: number[] = []
     for (let i = 0; i < parts.length; i += 8) {
       const row = parts.slice(i, i + 6)
       if (data.strings[parts[i]].endsWith('/pinkzone-tile-flat.glb')) bw.push(...row, 1, -1, 0, 0)
+      else if (data.strings[parts[i]].includes('/archinfill/')) cb.push(0, ...row, parts[i + 6], 0, 0)
       else lt.push(...row, 0, 1, 0, parts[i + 7])
     }
-    return new DeckNetwork({ lt, bw, cb: [], fb: [0, -999, 0, 0, 0] } as unknown as PrebuiltDay, data.strings, data.boxSets)
+    for (let i = 0; i < water.length; i += 5) cp.push(...water.slice(i, i + 5), 0)
+    const day = { lt, bw, cb, cp, cw: [], fb: [0, -999, 0, 0, 0] } as unknown as PrebuiltDay, at = `maze ${mi + 1} S${si + 1}`
+    // The daily level's own checks: no wall across a path, no cistern with an open side.
+    const net = new DeckNetwork(day, data.strings, data.boxSets), contacts = auditPathWalls(day, data.strings, data.boxSets, net)
+    assert.deepEqual(contacts.filter(c => c.status === 'closed').map(c => [c.wall.src, c.wall.x, c.wall.y, c.wall.z]), [], at + ': wall across a path')
+    assert.deepEqual(auditCisterns(day, data.strings), [], at + ': open cistern')
+    assert(water.length, at + ': no cistern')
+    for (let i = 0; i < cb.length; i += 10) {
+      walls++
+      if (!data.strings[cb[i + 1]].includes('-door')) continue
+      doors++
+      assert(contacts.some(c => c.wall.index === i), `${at}: door without a path at ${cb.slice(i + 2, i + 5)}`)
+    }
+    pools += water.length / 5
+    return net
   })
   nets.forEach((net, i) => {
     // Connector tiles join a walkway on the other grid with their side: that walkway must be there too.
@@ -93,4 +110,5 @@ data.mazes.forEach((maze, mi) => {
   assert.equal(all.get(goal), 'S1>S2>S3>S4>S1', `maze ${mi + 1}`)
 })
 console.log(`${data.mazes.length} mazes, ${tiles} tiles, ${joins} joins, ${props} walls and roofs attached, ${shifts} grid-shift connectors, ${under} places where a walkway passes under one on the other grid, no walkway cut, every gate reachable both ways`)
+console.log(`${walls} walls of which ${doors} with a doorway, each on a path; ${pools} cistern pools, all closed in`)
 console.log('[SeedMazeTest] passed')

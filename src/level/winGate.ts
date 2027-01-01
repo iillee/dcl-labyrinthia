@@ -268,6 +268,13 @@ export function isWinModalOpen(): boolean {
   return winModalOpen && canShowFinalWin()
 }
 
+/** Seed maze test: its own finish was reached. Shows once per run, like the finish bowl. */
+export function finishOtherRun(): void {
+  if (winModalOpen || winDismissed) return
+  winModalOpen = true
+  onWinGateEntered()
+}
+
 export function dismissWinModal(): void {
   winModalOpen = false
   suppressedUntilExit = true

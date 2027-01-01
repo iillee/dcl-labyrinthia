@@ -13,10 +13,14 @@ import { Color3, Color4, Quaternion, Vector2, Vector3 } from '@dcl/sdk/math'
 import { getPlayer } from '@dcl/sdk/players'
 import { movePlayerTo } from '~system/RestrictedActions'
 import { CONFIG } from '../config'
-import { setWaterLevel } from '../client/water'
+import { setPoolSurfaces, setWaterLevel, spawnPoolLayers, spawnStillWater, SWIM_DEPTH } from '../client/water'
+import { getRestartNonce, onLevelBuilt, setupDaily } from '../level/daily'
+import { reportSpawnTeleport, setOtherRespawn } from '../level/session'
+import { info } from '../level/state'
+import { finishOtherRun } from '../level/winGate'
 import {
   clearOfGate, D20_HOVER, fallY, floorUnder, Gate, GATES, jumpsIntoGate, LIGHT, otherSeed, PAD_STEPS, PAD_TOP, partsFor,
-  SEED_IDS, SeedId, SPAWN, WATER_Y,
+  poolsFor, SEED_IDS, SeedId, SPAWN, touchesLight, WATER_Y,
 } from './layout'
 import { EXPIRE_MS, HEARTBEAT_S, room } from './net'
 import { mazeState } from './state'
@@ -47,8 +51,13 @@ let waitFor: GateView | null = null
 let clock = 0
 let chime: Entity
 let safe = { ...SPAWN }
-/** False until the player has been brought from the scene spawn to the maze. */
+/** False until the player has been brought to the start: after loading, and again on a restart. */
 let arrived = false
+/** A restart moves the player even when they already stand near the start. */
+let mustMove = false
+/** The run (timer, screen mask) has been told that the player is at the start. */
+let runStarted = false
+let restartSeen = 0
 let rescueWait = 0
 const fallLimit: Record<SeedId, number> = { 1: fallY(1), 2: fallY(2), 3: fallY(3), 4: fallY(4) }
 const loading: { e: Entity; seed: SeedId; writes: number; age: number }[] = []
@@ -90,6 +99,13 @@ function buildSeed(seed: SeedId): void {
     }
     if (t.solid) loading.push({ e, seed, writes: 0, age: 0 })
   }
+  // Cistern water as in level/cisterns.ts: surface, lower planes, and an invisible floor to swim on.
+  for (const p of poolsFor(seed)) {
+    for (const e of [spawnStillWater(p.x, p.y, p.z, p.sx, p.sz), ...spawnPoolLayers(p.x, p.y, p.z, p.sx, p.sz)]) Transform.getMutable(e).parent = root
+    const floor = engine.addEntity()
+    Transform.create(floor, { parent: root, position: Vector3.create(p.x, p.y - SWIM_DEPTH - 0.5, p.z), scale: Vector3.create(p.sx, 1, p.sz) })
+    MeshCollider.setBox(floor, ColliderLayer.CL_PHYSICS)
+  }
 }
 
 /** Tiles get their collider once the model is in, written on two frames (see pumpColliders in level/render.ts). */
@@ -112,10 +128,10 @@ function loadSystem(dt: number): void {
 }
 function seedReady(seed: SeedId): boolean { return !loading.some(t => t.seed === seed) }
 
-/** White light over S1's second piece: visible from the start, reachable only through other seeds. */
+/** White light over S1's second piece: visible from the start, reachable only through other seeds. Touching it finishes the run. */
 function buildLandmark(): void {
   const e = engine.addEntity()
-  Transform.create(e, { parent: roots[1], position: Vector3.create(LIGHT.x + 6, LIGHT.y + 20, LIGHT.z + 6), scale: Vector3.create(1, 40, 1) })
+  Transform.create(e, { parent: roots[1], position: Vector3.create(LIGHT.x, LIGHT.y + 20, LIGHT.z), scale: Vector3.create(1, 40, 1) })
   MeshRenderer.setCylinder(e)
   Material.setPbrMaterial(e, { albedoColor: Color4.White(), emissiveColor: Color3.White(), emissiveIntensity: 2, castShadows: false })
 }
@@ -160,19 +176,25 @@ function showGates(): void {
   }
 }
 
-function swapTo(next: SeedId, via: GateView): void {
-  const from = active
-  Transform.getMutable(roots[next]).position.y = 0
+/** Put another seed in the world. */
+function showSeed(next: SeedId): void {
   Transform.getMutable(roots[active]).position.y = PARKED_Y
+  Transform.getMutable(roots[next]).position.y = 0
   active = next
   mazeState.seed = next
+  setPoolSurfaces(poolsFor(next))
+  showGates()
+  reportSeed()
+  updateHiddenPlayers()
+}
+
+function swapTo(next: SeedId, via: GateView): void {
+  const from = active
+  showSeed(next)
   waitFor = via
   via.pulse = PULSE_S
   safe = { x: via.x, y: via.y, z: via.z }
-  showGates()
   AudioSource.createOrReplace(chime, { audioClipUrl: 'assets/sounds/d20-trigger.wav', playing: true, loop: false, volume: 0.8, global: true, currentTime: 0 })
-  reportSeed()
-  updateHiddenPlayers()
   console.log('[SeedMaze] S' + from + ' -> S' + next + ' through gate ' + via.gate.id)
 }
 
@@ -189,7 +211,8 @@ function gateSystem(dt: number): void {
     t.scale = Vector3.create(k, k, k)
   }
   const p = Transform.getOrNull(engine.PlayerEntity)?.position
-  if (!p) return
+  // On a restart the player is still at the old spot for a moment, perhaps in the air at a gate.
+  if (!p || !arrived) return
   if (waitFor) {
     if (!clearOfGate(p.x - waitFor.x, p.z - waitFor.z, p.y - waitFor.y - PAD_TOP)) return
     waitFor = null
@@ -206,18 +229,53 @@ function fallSystem(dt: number): void {
   const p = Transform.getOrNull(engine.PlayerEntity)?.position
   if (!p || rescueWait > 0) return
   if (!arrived) {
-    // The scene's spawn point belongs to the daily level. This is the only move that is not a fall.
-    if (Math.hypot(p.x - SPAWN.x, p.z - SPAWN.z) < 5 && Math.abs(p.y - SPAWN.y) < 3) { arrived = true; return }
+    // The scene's spawn point belongs to the daily level.
+    if (!mustMove && Math.hypot(p.x - SPAWN.x, p.z - SPAWN.z) < 5 && Math.abs(p.y - SPAWN.y) < 3) { arrived = true; return }
     rescueWait = 1
+    mustMove = false
     void movePlayerTo({ newRelativePosition: Vector3.create(SPAWN.x, SPAWN.y + 0.15, SPAWN.z) }).catch(e => console.log('[SeedMaze] start move failed:', e))
     return
   }
   const floor = floorUnder(active, p.x, p.y, p.z)
   if (floor) { safe = floor; return }
-  if (p.y >= fallLimit[active]) return
+  if (p.y < fallLimit[active]) rescue()
+}
+/** Back to the last deck stood on: after a fall, and after drowning in a cistern. */
+function rescue(): void {
   rescueWait = 1
   void movePlayerTo({ newRelativePosition: Vector3.create(safe.x, safe.y + PAD_TOP + 0.15, safe.z) })
     .catch(e => console.log('[SeedMaze] rescue failed:', e))
+}
+
+// ─── The run: start, restart, finish ─────────────────────────────────────────
+function runSystem(): void {
+  // Dash, swimming and drowning remove the player's modifier when they are done with theirs.
+  if (!InputModifier.has(engine.PlayerEntity)) limitJumps()
+  if (restartSeen !== getRestartNonce()) {
+    restartSeen = getRestartNonce()
+    if (active !== 1) showSeed(1)
+    waitFor = null
+    safe = { ...SPAWN }
+    arrived = runStarted = false
+    mustMove = true
+    rescueWait = 0
+    console.log('[SeedMaze] restart')
+    return
+  }
+  if (!runStarted) {
+    if (!arrived || !seedReady(1)) return
+    runStarted = true
+    info.status = 'built'
+    onLevelBuilt()
+    reportSpawnTeleport(SPAWN)
+    return
+  }
+  const p = Transform.getOrNull(engine.PlayerEntity)?.position
+  if (active === 1 && p && touchesLight(p.x, p.y, p.z)) finishOtherRun()
+}
+/** Jump stays on for the gates. Double jump and glide would skip the height differences. */
+function limitJumps(): void {
+  InputModifier.createOrReplace(engine.PlayerEntity, { mode: InputModifier.Mode.Standard({ disableDoubleJump: true, disableGliding: true }) })
 }
 
 // ─── Players in other seeds are hidden ───────────────────────────────────────
@@ -273,8 +331,11 @@ export function setupSeedMaze(): void {
   GATES.forEach(buildGate)
   showGates()
   setWaterLevel(WATER_Y)
-  // Jump stays on for the gates. Double jump and glide would skip the height differences.
-  InputModifier.createOrReplace(engine.PlayerEntity, { mode: InputModifier.Mode.Standard({ disableDoubleJump: true, disableGliding: true }) })
+  setPoolSurfaces(poolsFor(active))
+  limitJumps()
+  setupDaily()
+  restartSeen = getRestartNonce()
+  setOtherRespawn(rescue)
   chime = engine.addEntity()
   Transform.create(chime, { parent: engine.CameraEntity })
   AudioSource.create(chime, { audioClipUrl: 'assets/sounds/d20-trigger.wav', playing: false, loop: false, volume: 0.8, global: true })
@@ -285,6 +346,7 @@ export function setupSeedMaze(): void {
   engine.addSystem(loadSystem, 0, 'seed-maze-loading')
   engine.addSystem(gateSystem, 0, 'seed-maze-gates')
   engine.addSystem(fallSystem, 0, 'seed-maze-falls')
+  engine.addSystem(runSystem, 0, 'seed-maze-run')
   engine.addSystem(playersSystem, 0, 'seed-maze-players')
   console.log('[SeedMaze] built ' + SEED_IDS.length + ' seeds, ' + gates.length + ' gates')
 }

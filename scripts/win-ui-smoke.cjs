@@ -20,6 +20,8 @@ async function main() {
     nodePaths: [path.join(root, 'node_modules'), path.join(project, 'node_modules'), path.join(project, 'node_modules', '@dcl', 'sdk', 'node_modules')],
     external: ['~system/*'], define: { 'process.env.NODE_ENV': '"production"' }
   }).outputFiles[0].text
+    // This is the daily game: the seed maze test keeps its own times, so switch it off here whatever the config says.
+    .replace(/(seedMaze: \{\s*enabled: )true/, '$1false')
   const table = JSON.parse(fs.readFileSync(path.join(root, 'src/data/prebuiltLevels.json'), 'utf8'))
   const keys = ['2027-01-01', '2027-01-02', '2027-01-03']
   const ds = keys.map(k => table.days[k])

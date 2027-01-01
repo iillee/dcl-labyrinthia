@@ -11,7 +11,7 @@ import { isWinModalOpen, dismissWinModal } from '../level/winGate'
 import { requestMaskedReset, isScreenMaskActive, maskKeepsWinVisible } from './screenMaskUi'
 import { playUiClick } from './audio'
 import { playWinCelebration } from './uiSounds'
-import { isDailyMode, getLastRunMs, getBestMs, wasLastRunNewBest, formatTime } from '../level/daily'
+import { isDailyMode, getLastRunMs, getBestMs, wasLastRunNewBest, formatTime, mazeRunLabel } from '../level/daily'
 import { RADIUS, BORDER_W, GOLD_BORDER, SLOT_BG, PANEL_LIGHT, TILE_RING } from './abilityHotbar'
 import { UI_FONT_BOLD, UI_FONT_BODY } from '../shared/uiFonts'
 
@@ -34,6 +34,7 @@ export function WinModal() {
   if (!open && !maskKeepsWinVisible()) return null
   const mobile = isMobile()
   const daily = isDailyMode()
+  const maze = mazeRunLabel()
   const cardW = mobile ? 500 : 470
   const btnW = mobile ? 168 : 142
   const btnH = mobile ? 60 : 48
@@ -79,7 +80,7 @@ export function WinModal() {
           uiBackground={{ color: PANEL_INNER }}
         >
           <Label
-            value={daily ? 'DAILY PUZZLE COMPLETE!' : 'YOU WIN!'}
+            value={maze ? maze.toUpperCase() + ' COMPLETE!' : daily ? 'DAILY PUZZLE COMPLETE!' : 'YOU WIN!'}
             fontSize={daily ? (mobile ? 30 : 27) : (mobile ? 42 : 34)}
             color={Color4.White()}
             {...UI_FONT_BOLD}
@@ -145,7 +146,7 @@ export function WinModal() {
           )}
 
           <Label
-            value={daily ? 'Retry Daily?' : 'Reset Level?'}
+            value={maze ? 'Retry ' + maze + '?' : daily ? 'Retry Daily?' : 'Reset Level?'}
             fontSize={mobile ? 24 : 19}
             color={MUTED}
             {...UI_FONT_BODY}

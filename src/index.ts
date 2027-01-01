@@ -38,9 +38,14 @@ export async function main() {
   console.log('[Boot] ui mounted')
   if (CONFIG.seedMaze.enabled) {
     initAudio()
+    setupTouchControls()
+    setupOverviewCamera()
     setupWater()
+    setupSwim()
     const { setupSeedMaze } = await import('./seedMaze/client')
     setupSeedMaze()
+    const { initDash } = await import('./client/dash')
+    initDash()
     return
   }
   try {

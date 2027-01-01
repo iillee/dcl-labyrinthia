@@ -40,7 +40,11 @@ Turn on with `seedMaze.enabled` in `src/config.ts`; `seedMaze.maze` picks one of
 - Six two-way gates, all open: every pair of seeds has one. S1, S2 and S3 have two pieces that are only joined through other seeds.
 - S1's second piece has the white light. The shortest way to it is S1 > S2 > S3 > S4 > S1.
 - Jump into a d20 to swap. Nobody is teleported. The d20 has the colour of the seed it leads to.
-- Left out for now: orbs, bowls (plain platforms instead), draining, cisterns, moss, lily pads, koi. Dash, double jump and glide are off. Falling off returns you to the last deck.
+- Luke: bring in the daily rules for walls under buildings, doors and cisterns. `scripts/seedArchitecture.ts` runs the daily level's own code on the tiles each seed kept: a wall on every framed outer side of a building, a doorway only where a path still crosses it, water only in holes that are closed on all sides. Sides the daily level left open stay open.
+- Two cisterns per seed [agent-decided]: the daily level's own where the whole rim was kept, then new one-hole ones. They may be at any deck height; the daily level uses two fixed heights.
+- Luke: all the original UI. Overview, restart, leaderboard, dash and action slots, air bar, loading mask and win screen are in. The seed and player count sit under the top bar.
+- The run [agent-decided]: touching the white light finishes it. Times are kept per maze for the session and never count as daily times. Restart and retry go back to the start in S1. Drowning returns you to the last deck, like a fall, and keeps the seed.
+- Left out for now: orbs, bowls (plain platforms instead), draining, moss, lily pads, koi. Dash is on; double jump and glide are off.
 - Colours [agent-decided]: S1 coral, S2 sage, S3 gold, S4 violet, as height gradients (`scripts/make-seed-gradients.cjs`).
 - Look at a maze without the game: `npx tsx scripts/seed-maze-render.ts out.png 1`.
 - Tried and dropped: plain blocks, hand-placed tiles with one-way ledges (looked like missing ramps), a separate small generator.

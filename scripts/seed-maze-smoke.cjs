@@ -9,7 +9,14 @@ const code = esbuild.buildSync({
     export { setupSeedMaze } from './src/seedMaze/client'
     export { startSeedMazeServer } from './src/seedMaze/net'
     export { mazeState } from './src/seedMaze/state'
-    export * as layout from './src/seedMaze/layout'` },
+    export * as layout from './src/seedMaze/layout'
+    export * as daily from './src/level/daily'
+    export * as win from './src/level/winGate'
+    export * as session from './src/level/session'
+    export * as water from './src/client/water'
+    export * as mask from './src/client/screenMaskUi'
+    export { info } from './src/level/state'
+    export { setupUi } from './src/ui'` },
   bundle: true, write: false, platform: 'node', format: 'cjs', logLevel: 'error', external: ['~system/*', '@dcl/sdk/network', '@dcl/sdk/players'],
 }).outputFiles[0].text
 
@@ -54,6 +61,7 @@ async function main() {
   const loaded = (c, ok) => { for (const [e] of tiles(c)) if (ok(e)) c.ecs.GltfContainerLoadingState.createOrReplace(e, { currentState: c.ecs.LoadingState.FINISHED, nodePaths: [],meshNames: [],materialNames: [], skinNames: [], animationNames: [] }) }
 
   for (const c of [a, b]) {
+    if (c === a) { c.setupUi(); await step(c, 2) }
     // From the scene's own spawn point the player is brought to the maze, once.
     c.setupSeedMaze(); put(c, 736, 249.5, 736); await step(c, 3)
     assert.equal(c.moves.length, 1); assert.equal(c.moves[0].x, L.SPAWN.x); c.moves.length = 0
@@ -67,6 +75,7 @@ async function main() {
   await step(a, 120); await step(b, 120); await step(a, 2)
   assert.deepEqual(visible(a), ['0xaa', '0xbb'], 'same seed: both visible')
   assert.equal(a.mazeState.here, 1)
+  assert.equal(a.info.status, 'built'); assert.equal(a.session.getSpawnTeleportSerial(), 1, 'the run started once'); assert.equal(a.daily.getTimerState(), 'running', 'the timer starts on the first move')
   assert(tiles(a).every(([, g]) => g.visibleMeshesCollisionMask === 0) && tiles(a).filter(([, g]) => g.invisibleMeshesCollisionMask === 3).length === L.SEED_IDS.flatMap(s => L.partsFor(s)).filter(p => p.solid).length, 'every solid part has its collider')
   assert(tiles(a).every(([, g]) => g.visibleMeshesCollisionMask === 0), 'every tile is solid')
   const floors = s => L.partsFor(s).length
@@ -99,6 +108,37 @@ async function main() {
   assert.equal(m.x, gx); assert(m.y >= gy && m.y < gy + 0.3)
   put(a, m.x, m.y, m.z); await step(a, 10); assert.equal(a.mazeState.seed, 1, 'rescue does not swap')
 
+  // The original UI: label under the top bar, leaderboard, finish, retry.
+  const texts = () => [...a.ecs.engine.getEntitiesWith(a.ecs.UiText)].map(([, t]) => t.value)
+  const sleep = async s => { for (let i = 0; i < s * 20; i++) { await new Promise(r => setTimeout(r, 50)); await step(a, 1) } }
+  await sleep(2.5)
+  assert(!a.mask.isScreenMaskActive(), 'the loading mask has lifted')
+  assert(texts().some(t => t.startsWith('Seed 1')), 'seed label'); assert(texts().length > 2, 'hotbar is drawn')
+  a.daily.toggleDailyLeaderboard(); await step(a, 2)
+  for (const t of ['LEADERBOARD', 'MAZE 1', 'Reach the white light to claim #1!']) assert(texts().includes(t), t)
+  assert(!texts().some(t => t.startsWith('Seed 1')), 'label makes room'); a.daily.closeDailyLeaderboard()
+  // Cistern water belongs to the seed that is showing.
+  for (const s of [1, 2]) {
+    if (a.mazeState.seed !== s) await jump(a, '1-2')
+    for (const q of L.poolsFor(s)) assert.equal(a.water.waterAt(q.x, q.z), q.y, 'pool of S' + s)
+  }
+  await jump(a, '1-2'); assert.equal(a.mazeState.seed, 1)
+  // Dash, swimming and drowning drop the movement limits; they come back.
+  a.ecs.InputModifier.deleteFrom(a.ecs.engine.PlayerEntity); await step(a, 2)
+  assert(a.ecs.InputModifier.get(a.ecs.engine.PlayerEntity).mode.standard.disableDoubleJump)
+  // Drowned: back on the last deck, same seed.
+  a.moves.length = 0; await step(a, 30); a.session.teleportPlayerToSpawn(); assert.equal(a.moves.length, 1); assert(a.moves[0].y > L.fallY(1))
+  // The white light ends the run; the time goes to this maze's board.
+  put(a, L.LIGHT.x, L.LIGHT.y, L.LIGHT.z); await step(a, 2)
+  assert(a.win.isWinModalOpen()); assert(texts().includes('MAZE 1 COMPLETE!')); assert(texts().includes('Retry Maze 1?'))
+  assert.equal(a.daily.getTimerState(), 'finished'); assert.equal(a.daily.getDailyLeaderboardEntries().length, 1)
+  await jump(a, '1-4'); assert.equal(a.mazeState.seed, 4)
+  a.moves.length = 0; a.mask.requestMaskedReset('win'); await sleep(0.8)
+  assert.equal(a.mazeState.seed, 1, 'retry starts in S1'); assert.equal(a.moves.length, 1); assert.equal(a.moves[0].x, L.SPAWN.x); assert(!a.win.isWinModalOpen())
+  start(a); await sleep(3.5)
+  assert.equal(a.daily.getTimerState(), 'armed', 'a new run is ready'); assert(!a.mask.isScreenMaskActive(), 'the mask lifts after a retry')
+  assert.equal(a.session.getSpawnTeleportSerial(), 2)
+
   // Someone who leaves is forgotten.
   const real = Date.now; Date.now = () => real() + 60000
   await step(a, 30); Date.now = real
@@ -106,6 +146,6 @@ async function main() {
   // Bad seeds are ignored by the server.
   handlers[SERVER].seedMazeAt({ seed: 9 }, { from: '0xcc' }); handlers[SERVER].seedMazeAt({ seed: 1 }, undefined)
   assert.equal(a.mazeState.here + a.mazeState.elsewhere, 0)
-  console.log('[SeedMazeSmoke] passed: in-place swaps, two-way gates, hidden players, fall rescue')
+  console.log('[SeedMazeSmoke] passed: in-place swaps, two-way gates, hidden players, fall rescue, UI, cistern water, finish and retry')
 }
 main().catch(e => { console.error(e); process.exit(1) })

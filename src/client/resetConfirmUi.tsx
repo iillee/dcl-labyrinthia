@@ -1,5 +1,5 @@
 /** One confirmation panel for both seed actions. */
-import { getPracticeSeed, dailyEnabled } from '../level/daily'
+import { getPracticeSeed, dailyEnabled, mazeRunLabel } from '../level/daily'
 import ReactEcs, { Label, UiEntity } from '@dcl/sdk/react-ecs'
 import { Color4 } from '@dcl/sdk/math'
 import { isMobile } from '@dcl/sdk/platform'
@@ -63,7 +63,7 @@ export function ResetConfirmPanel() {
           }}
           uiBackground={{ color: PANEL_INNER }}
         >
-          <Label key="ui_reset_confirm_text" value={open === 'reroll' ? 'Roll a new seed?' : getPracticeSeed() ? 'Restart seed ' + getPracticeSeed() + '?' : 'Restart this seed?'} fontSize={mobile ? 26 : 21} color={Color4.White()} {...UI_FONT_BOLD}
+          <Label key="ui_reset_confirm_text" value={open === 'reroll' ? 'Roll a new seed?' : getPracticeSeed() ? 'Restart seed ' + getPracticeSeed() + '?' : mazeRunLabel() ? 'Restart this maze?' : 'Restart this seed?'} fontSize={mobile ? 26 : 21} color={Color4.White()} {...UI_FONT_BOLD}
             textAlign="middle-center" textWrap="nowrap" uiTransform={{ width: '100%', height: mobile ? 34 : 28, margin: { bottom: 14 } }} />
 
           {open === 'reroll' && dailyEnabled() && (

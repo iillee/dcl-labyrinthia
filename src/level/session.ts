@@ -58,12 +58,22 @@ let wantTeleport = false
 let spawnTeleportSerial = 0
 export function getSpawnTeleportSerial(): number { return spawnTeleportSerial }
 
+/** Seed maze test: it puts the player somewhere else than this level's spawn, so the mask and the drowning respawn ask it. */
+let otherRespawn: (() => void) | null = null
+export function setOtherRespawn(respawn: () => void): void { otherRespawn = respawn }
+/** The player was just put at the start of a run that this file did not build. */
+export function reportSpawnTeleport(pos: { x: number; y: number; z: number }): void {
+  spawnTeleportSerial++
+  onSpawnTeleport(pos)
+}
+
 /** Screen-mask failsafe: if the initial spawn teleport has not happened, do it only when the spawn floor is solid.
  *  Otherwise leave wantTeleport set so the normal path teleports once the floor is ready (or its 6 s cap),
  *  and the hold floor / reload pad stay until the tile colliders are written. */
 export function ensureSpawnForMaskFailsafe(): string {
   if (spawnTeleportSerial > 0 && !wantTeleport) return 'spawn teleport already fired'
   if (info.status !== 'built') return 'level not built yet; hold floor kept, no teleport'
+  if (otherRespawn) return 'start handled by the seed maze'
   if (!isSpawnFloorReady()) {
     wantTeleport = true
     return 'spawn floor not ready; teleport left pending, hold floor kept'
@@ -213,7 +223,10 @@ function nearestDeck(x: number, y: number, z: number): { x: number; y: number; z
 }
 
 /** Drowning respawn (client/drown.ts): same teleport as the spawn on load. */
-export function teleportPlayerToSpawn(): void { void teleportToSpawn() }
+export function teleportPlayerToSpawn(): void {
+  if (otherRespawn) otherRespawn()
+  else void teleportToSpawn()
+}
 
 function teleportToSpawn(): ReturnType<typeof movePlayerTo> {
   if (spawnFocus) exitOverview()

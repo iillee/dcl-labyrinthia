@@ -23,16 +23,18 @@ export interface SeedMazeTable {
     water: number
     light: Spot
     gates: { id: string; at: Spot }[]
-    /** parts: rows of 8 [src, x, y, z, yaw, scale, solid, boxSet]. floors: deck centres of the flat tiles. */
-    seeds: { parts: number[]; floors: number[] }[]
+    /** parts: rows of 8 [src, x, y, z, yaw, scale, solid, boxSet]. floors: deck centres of the flat tiles.
+     *  pools: cistern water, rows of 5 [x, z, sizeX, sizeZ, y]. */
+    seeds: { parts: number[]; floors: number[]; pools: number[] }[]
   }[]
 }
 export const MAZE_COUNT = data.mazes.length
 const maze = data.mazes[(((Math.round(CONFIG.seedMaze.maze) - 1) % MAZE_COUNT) + MAZE_COUNT) % MAZE_COUNT]
 
 export const SPAWN = { x: maze.spawn[0], y: maze.spawn[1], z: maze.spawn[2] }
-/** White light over S1's second piece. */
-export const LIGHT = { x: maze.light[0], y: maze.light[1], z: maze.light[2] }
+/** White light over S1's second piece: the finish. It stands beside the gate there, on the same deck. */
+export const LIGHT = { x: maze.light[0] + 6, y: maze.light[1], z: maze.light[2] + 6 }
+export function touchesLight(x: number, y: number, z: number): boolean { return Math.hypot(x - LIGHT.x, z - LIGHT.z) < 2 && y > LIGHT.y - 1 && y < LIGHT.y + 4 }
 export const WATER_Y = maze.water
 /** Feet below this = fell off: back to the last safe deck. 15 m under the seed's lowest deck, above the water. */
 export function fallY(seed: SeedId): number { return Math.min(...maze.seeds[seed - 1].floors.filter((_, i) => i % 3 === 1)) - 15 }
@@ -50,6 +52,13 @@ export interface Part { src: string; x: number; y: number; z: number; yaw: numbe
 export function partsFor(seed: SeedId): Part[] {
   const p = maze.seeds[seed - 1].parts, out: Part[] = []
   for (let i = 0; i < p.length; i += 8) out.push({ src: data.strings[p[i]], x: p[i + 1], y: p[i + 2], z: p[i + 3], yaw: p[i + 4], scale: p[i + 5], solid: p[i + 6] === 1, boxes: p[i + 7] < 0 ? [] : data.boxSets[p[i + 7]] })
+  return out
+}
+export interface Pool { x: number; z: number; sx: number; sz: number; y: number }
+/** Cistern water of a seed; its walls are among the parts. */
+export function poolsFor(seed: SeedId): Pool[] {
+  const p = maze.seeds[seed - 1].pools, out: Pool[] = []
+  for (let i = 0; i < p.length; i += 5) out.push({ x: p[i], z: p[i + 1], sx: p[i + 2], sz: p[i + 3], y: p[i + 4] })
   return out
 }
 /** Centre of the flat tile under a player who stands at this point, if any. */

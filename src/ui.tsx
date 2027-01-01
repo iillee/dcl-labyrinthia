@@ -108,7 +108,7 @@ function TopBar() {
       {/* Reroll button hidden for deploy (Luke, Dec 29). Restore: <SeedButton action="reroll" /> slot here and CLUSTER_W x4. */}
       <UiEntity uiTransform={{ width: TOP_BTN, height: TOP_BTN, margin: { left: TOP_GAP } }}>
         <LeaderboardStarButton />
-        <DebugDrainButton /> {/* TEMP debug drain: right of the star */}
+        {!CONFIG.seedMaze.enabled && <DebugDrainButton />} {/* TEMP debug drain: right of the star */}
       </UiEntity>
     </UiEntity>
   )
@@ -133,6 +133,7 @@ function Root() {
       <Panel />
       <TopBar />
       <DailyTimerHud />
+      {CONFIG.seedMaze.enabled && <SeedMazeLabel />}
       <DailyLeaderboardPanel />
       <AbilityHotbar />
       {info.fallbackWarning !== '' && (
@@ -158,12 +159,13 @@ function Root() {
   )
 }
 
-/** Seed maze test: the daily game's HUD does not apply, so show only which seed this is and who is around. */
+/** Seed maze test: which seed this is and who is around. Under the top bar, out of the way while a panel is open there. */
 function SeedMazeLabel() {
+  if (isDailyLeaderboardOpen() || isResetConfirmOpen()) return null
   const m = mazeState
   const players = m.connected ? `${m.here} other players here, ${m.elsewhere} in other seeds` : 'Connecting to other players…'
   return (
-    <UiEntity uiTransform={{ positionType: 'absolute', position: { top: 12, left: 0 }, width: '100%', justifyContent: 'center', pointerFilter: 'none' }}>
+    <UiEntity uiTransform={{ positionType: 'absolute', position: { top: CONFIG.daily.showHudTimer ? 180 : 86, left: 0 }, width: '100%', justifyContent: 'center', pointerFilter: 'none' }}>
       <UiEntity uiTransform={{ padding: { top: 6, bottom: 6, left: 14, right: 14 }, borderRadius: 10 }} uiBackground={{ color: Color4.create(0, 0, 0, 0.6) }}>
         <Label value={`Seed ${m.seed}  ·  ${players}`} fontSize={16} color={Color4.White()} {...UI_FONT_BOLD} textAlign="middle-center" />
       </UiEntity>
@@ -172,10 +174,6 @@ function SeedMazeLabel() {
 }
 
 export function setupUi(): void {
-  if (CONFIG.seedMaze.enabled) {
-    ReactEcsRenderer.setUiRenderer(SeedMazeLabel)
-    return
-  }
   initScreenMask()
   ReactEcsRenderer.setUiRenderer(Root)
 }
