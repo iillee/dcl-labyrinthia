@@ -24,7 +24,7 @@ import { buildLevel, installHoldFloor, isSpawnFloorReady, spawnPoint } from './r
 import { info, randomSeed, setPreparedSeed, beginLevelTeleport, finishLevelTeleport, cancelLevelTeleport } from './state'
 import { setTheme } from '../client/themeState'
 import { resetDebugDrain } from '../client/water' // TEMP debug drain
-import { isDailyMode, activeSeed, getDailyDate, getDailyDateInfo, getRestartNonce, setupDaily, onLevelBuilt, onSpawnTeleport } from './daily'
+import { isDailyMode, activeSeed, getDailyDateInfo, getRestartNonce, setupDaily, onLevelBuilt, onSpawnTeleport } from './daily'
 import { startTierJob, TierJob, ShiftResult } from './shift'
 import { startPeakJob, PeakJob } from './peak'
 import { dressLevel } from './dress'
@@ -397,7 +397,7 @@ export function setupLevel(): void {
         protoJob = null
 
         const table = prebuiltTable as PrebuiltTable | undefined
-        const todayKey = getDailyDate().key
+        const todayKey = getDailyDateInfo().key // locked for the run, matches wantP
         let matchedDay: string | null = null
         let matchedData: PrebuiltDay | null = null
         if (table && table.days) {
@@ -487,6 +487,7 @@ export function setupLevel(): void {
             protoJob = startPrototypeBuildJob(fallbackSeed)
           } else {
             info.status = 'failed'
+            info.winningSeed = 0
           }
         }
       }

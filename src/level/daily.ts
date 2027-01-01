@@ -40,10 +40,11 @@ export function getPracticeSeed(): number { return practiceSeed }
 export function dailyEnabled(): boolean { return CONFIG.daily.enabled && !CONFIG.daily.freePlay }
 export function isDailyMode(): boolean { return dailyEnabled() && !practiceSeed }
 
+// The date is locked for the whole run: it only moves on in restartCurrentSeed (restart, reroll, back to daily), so UTC
+// midnight never swaps the maze under someone who is playing.
 let currentDate: DailyDate = getDailyDate()
-/** The daily start seed for the current daily date (overrideSeed wins when > 0). */
+/** The daily start seed for the locked daily date (overrideSeed wins when > 0). */
 export function getDailySeed(): number {
-  currentDate = getDailyDate()
   if (CONFIG.daily.overrideSeed > 0) return Math.floor(CONFIG.daily.overrideSeed)
   if (!Number.isFinite(currentDate.ymd) || currentDate.ymd <= 0) {
     console.error('[Boot] invalid UTC date for daily seed, falling back to CONFIG.seed=' + CONFIG.seed)
@@ -57,6 +58,7 @@ export function getDailyDateInfo(): DailyDate { return currentDate }
 let restartNonce = 0
 export function getRestartNonce(): number { return restartNonce }
 export function restartCurrentSeed(): void {
+  currentDate = getDailyDate()
   restartNonce++
   resetRunTimer()
 }
@@ -158,8 +160,16 @@ export function startRunTimerForAct(): void {
 export function onWinGateEntered(): void {
   if (isDebugDrainRun()) return // TEMP debug drain: never record a finish or leaderboard time.
   if (tState === 'finished') return
-  // If the player somehow reached the gate without the timer starting, count from 0 rather than leaving it open.
-  finalMs = tState === 'running' ? Date.now() - startMs : 0
+  // The timer never started, so there is no real time: show the finish, but never record it as 0:00.00.
+  if (tState !== 'running') {
+    console.log('[Daily] finish without a running timer (' + tState + '): not recorded')
+    tState = 'finished'
+    finalMs = 0
+    lastRunMs = null
+    lastRunNewBest = false
+    return
+  }
+  finalMs = Date.now() - startMs
   tState = 'finished'
   lastRunMs = finalMs
   if (!isDailyMode()) return
@@ -231,16 +241,16 @@ function recordLocalDailyTime(result: DailyFinish): void {
 }
 
 /**
- * Server hook: replace the board with the authoritative daily leaderboard for a UTC date key (default: today).
+ * Server hook: replace the board with the authoritative daily leaderboard for a UTC date key (default: the locked daily date).
  * Pass null to drop the server board and fall back to this player's own recorded time.
  */
-export function setDailyLeaderboardEntries(entries: DailyLeaderboardEntry[] | null, dateKey: string = getDailyDate().key): void {
+export function setDailyLeaderboardEntries(entries: DailyLeaderboardEntry[] | null, dateKey: string = currentDate.key): void {
   lbServer = entries ? { dateKey, entries: entries.map(e => ({ ...e })) } : null
 }
 
-/** Today's board, fastest first. Only real recorded times: never placeholder players. */
+/** Board for the locked daily date, fastest first. Only real recorded times: never placeholder players. */
 export function getDailyLeaderboardEntries(): DailyLeaderboardEntry[] {
-  const today = getDailyDate().key
+  const today = currentDate.key
   let rows: DailyLeaderboardEntry[] = []
   if (lbServer && lbServer.dateKey === today) {
     rows = lbServer.entries.map(e => ({ ...e }))

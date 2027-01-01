@@ -126,7 +126,7 @@ export function WinModal() {
                 </UiEntity>
               )}
               <Label
-                value={'TIME  ' + formatTime(getLastRunMs() ?? 0)}
+                value={'TIME  ' + (getLastRunMs() === null ? '--:--.--' : formatTime(getLastRunMs()!))}
                 fontSize={mobile ? 32 : 26}
                 color={Color4.White()}
                 {...UI_FONT_BOLD}
