@@ -1,4 +1,5 @@
-// Redraws the black lines of the carved walls (arch-infill.glb and its door versions) with one strip per visible edge.
+// Redraws the black lines of the carved walls (arch-infill.glb and its door versions): one strip per face along every outer
+// edge, and one strip across every inner corner (Luke, Jan 2: keep those).
 // The old lines followed both the rim and the floor of every groove, each twice, and were two thirds of all triangles in
 // the scene (Jan 2). The walls themselves are not touched. Safe to run again: node scripts/thin-wall-lines.cjs
 const fs = require('fs'), path = require('path')
@@ -7,6 +8,8 @@ const dir = path.join(__dirname, '../assets/models/archinfill')
 const OUT = 0.004, IN = 0.038
 /** Carved grooves lie between these depths (x, from either side of the wall's middle at 5). Their rim gets a line, on the flat side only. */
 const CARVED = [0.5, 1.02]
+/** Inner corners inside the carved grooves too (GROOVES=1)? They blur into thick strokes there, for 27-30 thousand more triangles in a level. */
+const GROOVES = process.env.GROOVES === '1'
 const WIDTH = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }, SIZE = { 5121: 1, 5123: 2, 5125: 4, 5126: 4 }
 const sub = (a, b) => a.map((v, i) => v - b[i]), dot = (a, b) => a.reduce((s, v, i) => s + v * b[i], 0), add = (a, b, k = 1) => a.map((v, i) => v + b[i] * k)
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], unit = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l) }
@@ -44,8 +47,10 @@ function redraw(file) {
     ;(runs.get(name) ?? runs.set(name, { d, foot, f, convex, spans: [] }).get(name)).spans.push([dot(a, d), dot(b, d)].sort((x, y) => x - y))
   }
   const V = [], N = [], T = []
-  const strip = (a, b, normal, into) => {
-    const s = V.length, p = [a, b, add(b, into, IN + OUT), add(a, into, IN + OUT)], front = dot(cross(sub(p[1], p[0]), sub(p[2], p[0])), normal) > 0
+  let inner = 0, grooves = 0
+  const strip = (a, b, normal, into) => quad([a, b, add(b, into, IN + OUT), add(a, into, IN + OUT)], normal)
+  const quad = (p, normal) => {
+    const s = V.length, front = dot(cross(sub(p[1], p[0]), sub(p[2], p[0])), normal) > 0
     for (const q of p) { V.push(q); N.push(normal) }
     T.push(...(front ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]).map(k => s + k))
   }
@@ -54,7 +59,13 @@ function redraw(file) {
     for (const s of spans.sort((a, b) => a[0] - b[0])) { const last = joined[joined.length - 1]; if (last && s[0] <= last[1] + 2e-3) last[1] = Math.max(last[1], s[1]); else joined.push([...s]) }
     const depth = Math.abs(foot[0] + d[0] * spans[0][0] - 5), carved = Math.abs(d[0]) < 0.1 && depth > CARVED[0] && depth < CARVED[1]
     if (Math.abs(d[0]) > 0.9 && spans[0][1] - spans[0][0] < 0.5) continue // the short corners down into a groove
-    if (!convex) continue
+    if (!convex) {
+      if (carved && depth < CARVED[1] - 0.05 && !GROOVES) continue // the last arch ring meets the panel at the rim's depth
+      // Across the corner, from one face to the other: seen from every side for two triangles.
+      const [p, q] = f.map(k => k.normal), into = (n, m) => unit(add(m, n, -dot(m, n))), A = add(p.map(v => v * OUT), into(p, q), IN + OUT), B = add(q.map(v => v * OUT), into(q, p), IN + OUT)
+      for (const [from, to] of joined) { const a = add(foot, d, from), b = add(foot, d, to); quad([add(a, A), add(b, A), add(b, B), add(a, B)], unit(add(p, q))); inner += 2; if (carved && depth < CARVED[1] - 0.05) grooves += 2 }
+      continue
+    }
     for (const [from, to] of joined) for (const q of f) {
       if (carved && Math.abs(q.normal[0]) < 0.9) continue
       const other = f[0] === q ? f[1] : f[0], shift = add(q.normal.map(v => v * OUT), other.normal, OUT), a = add(add(foot, d, from - OUT), shift), b = add(add(foot, d, to + OUT), shift)
@@ -73,6 +84,6 @@ function redraw(file) {
   let json = Buffer.from(JSON.stringify(doc)); json = Buffer.concat([json, Buffer.alloc((4 - json.length % 4) % 4, 32)])
   const head = Buffer.alloc(20), mid = Buffer.alloc(8); head.write('glTF', 0); head.writeUInt32LE(2, 4); head.writeUInt32LE(28 + json.length + total, 8); head.writeUInt32LE(json.length, 12); head.write('JSON', 16); mid.writeUInt32LE(total, 0); mid.write('BIN\0', 4)
   fs.writeFileSync(file, Buffer.concat([head, json, mid, ...parts]))
-  console.log(path.basename(file), 'lines', before, '->', T.length / 3, 'triangles; wall', I.length / 3, '; file', (glb.length / 1024 | 0) + ' ->', ((28 + json.length + total) / 1024 | 0) + ' kB')
+  console.log(path.basename(file), 'lines', before, '->', T.length / 3, 'triangles, inner corners', inner, 'of which in grooves', grooves, '; wall', I.length / 3, '; file', (glb.length / 1024 | 0) + ' ->', ((28 + json.length + total) / 1024 | 0) + ' kB')
 }
 for (const f of fs.readdirSync(dir)) if (/^arch-infill(-door-s\d+)?\.glb$/.test(f)) redraw(path.join(dir, f))
