@@ -18,6 +18,8 @@ import { THEME_RIPPLE } from '../client/themeRipple'
 import { getWaterLevel } from '../client/water'
 import { setLapLevel, syncWaterLapForTeleport } from '../client/waterLap'
 import { setLapBarriers, setLapPools, setLapWalls } from '../client/waterLapPlan'
+import { gullSolidsFor } from '../level/gullSolids'
+import type { Solids } from '../level/seagullBrain'
 import { warmModels } from '../level/d20Switch'
 import { cityWallBox, CityPlan, CityWall } from '../level/cityPlan'
 import { MIN_Y, TILE_SCALE } from '../level/generator'
@@ -33,7 +35,7 @@ const LAP_FRAME = 1, KOI_FRAME = 3, GULL_FRAME = 8
 
 interface Habitat {
   plan: VerticalPrototypePlan; city: CityPlan; pools: Pool[]
-  root: Entity; ents: Entity[]; plants: { e: Entity; model: string }[]
+  root: Entity; ents: Entity[]; solids: Solids; plants: { e: Entity; model: string }[]
   drifts: { e: Entity; c: LilyCluster; on: boolean }[]
 }
 const habitats = {} as Record<SeedId, Habitat>
@@ -57,7 +59,7 @@ function describe(seed: SeedId): { plan: VerticalPrototypePlan; city: CityPlan; 
 
 /** Plants and cistern pads of a seed. ents: the seed's models, which gulls sit on. */
 export function plantSeed(seed: SeedId, root: Entity, ents: Entity[]): void {
-  const theme = SEED_THEMES[seed], h: Habitat = { ...describe(seed), root, ents, plants: [], drifts: [] }
+  const theme = SEED_THEMES[seed], h: Habitat = { ...describe(seed), root, ents, solids: gullSolidsFor(partsFor(seed)), plants: [], drifts: [] }
   habitats[seed] = h
   for (const p of plantsFor(seed)) {
     const e = engine.addEntity()
@@ -123,7 +125,7 @@ function lifeSystem(): void {
     buildAmbientLife(h.plan, h.city, active * 7919 + 1)
   }
   // Gulls bring the wind with them: its sound, and the sway of the hanging plants.
-  if (since === GULL_FRAME) buildSeagulls(h.plan, h.city, active * 7919 + 1, getWaterLevel(), -Infinity, h.plants, { root: h.root, ents: h.ents, poolSurfaces: h.pools, day: { w: WATERS } })
+  if (since === GULL_FRAME) buildSeagulls(h.plan, h.city, active * 7919 + 1, getWaterLevel(), -Infinity, h.plants, { root: h.root, ents: h.ents, poolSurfaces: h.pools, day: { w: WATERS }, solids: h.solids })
 }
 
 /** After plantSeed for every seed. */

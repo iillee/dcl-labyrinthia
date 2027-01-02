@@ -112,6 +112,8 @@ export interface SeagullWorldInput {
   pools?: SeagullPool[]
   /** Client attaches only actually rendered entities after extraction. */
   renderedOnly?: boolean
+  /** The caller adds the solids itself, in their real shape (level/gullSolids.ts); the layout only gives the bounds. */
+  ownSolids?: boolean
 }
 
 export interface SeagullWorld {
@@ -252,6 +254,10 @@ export function stateToClip(state: GullState): GullClip {
   }
 }
 
+/** Obstacles are also kept by height, in layers of 32 m: piers are tall and many. */
+const layerOf = (y: number): number => clamp(Math.floor(y / GRID_CELL), 0, 31)
+const solidKey = (cx: number, cz: number, layer: number): number => gridKey(cx, cz) * 32 + layer
+
 function insertObstacle(grid: Map<number, number[]>, idx: number, box: ObstacleBox): void {
   const cx0 = Math.floor((box.x0 - 2) / GRID_CELL)
   const cx1 = Math.floor((box.x1 + 2) / GRID_CELL)
@@ -259,19 +265,27 @@ function insertObstacle(grid: Map<number, number[]>, idx: number, box: ObstacleB
   const cz1 = Math.floor((box.z1 + 2) / GRID_CELL)
   for (let cx = cx0; cx <= cx1; cx++) {
     for (let cz = cz0; cz <= cz1; cz++) {
-      const k = gridKey(cx, cz)
-      let bucket = grid.get(k)
-      if (!bucket) {
-        bucket = []
-        grid.set(k, bucket)
+      for (let l = layerOf(box.y0 - 2); l <= layerOf(box.y1 + 2); l++) {
+        const k = solidKey(cx, cz, l)
+        let bucket = grid.get(k)
+        if (!bucket) {
+          bucket = []
+          grid.set(k, bucket)
+        }
+        bucket.push(idx)
       }
-      bucket.push(idx)
     }
   }
 }
 
 /** One more solid for the gulls to fly around. */
-export function addObstacle(world: SeagullWorld, box: ObstacleBox): void {
+export type Solids = Pick<SeagullWorld, 'obstacles' | 'grid' | 'maxY'>
+export function addObstacle(world: Solids, box: ObstacleBox): void {
+  // The pier of a tile stands inside that of the tile above it.
+  for (const i of world.grid.get(solidKey(Math.floor((box.x0 + box.x1) / 2 / GRID_CELL), Math.floor((box.z0 + box.z1) / 2 / GRID_CELL), layerOf(box.y0))) ?? []) {
+    const b = world.obstacles[i]
+    if (b.x0 <= box.x0 && b.x1 >= box.x1 && b.y0 <= box.y0 && b.y1 >= box.y1 && b.z0 <= box.z0 && b.z1 >= box.z1) return
+  }
   world.obstacles.push(box)
   insertObstacle(world.grid, world.obstacles.length - 1, box)
   if (box.y1 > world.maxY) world.maxY = box.y1
@@ -290,9 +304,10 @@ export function hitsObstacle(
   const cx1 = Math.floor((x + rad) / GRID_CELL)
   const cz0 = Math.floor((z - rad) / GRID_CELL)
   const cz1 = Math.floor((z + rad) / GRID_CELL)
+  const l0 = layerOf(y), l1 = layerOf(y + height)
   for (let cx = cx0; cx <= cx1; cx++) {
-    for (let cz = cz0; cz <= cz1; cz++) {
-      const bucket = world.grid.get(gridKey(cx, cz))
+    for (let cz = cz0; cz <= cz1; cz++) for (let l = l0; l <= l1; l++) {
+      const bucket = world.grid.get(solidKey(cx, cz, l))
       if (!bucket) continue
       for (let i = 0; i < bucket.length; i++) {
         const b = world.obstacles[bucket[i]]
@@ -319,7 +334,7 @@ export function isPointInsideObstacle(
 ): boolean {
   const cx = Math.floor(x / GRID_CELL)
   const cz = Math.floor(z / GRID_CELL)
-  const bucket = world.grid.get(gridKey(cx, cz))
+  const bucket = world.grid.get(solidKey(cx, cz, layerOf(y)))
   if (!bucket) return false
   for (let i = 0; i < bucket.length; i++) {
     const b = world.obstacles[bucket[i]]
@@ -358,10 +373,11 @@ export function extractSeagullWorld(
 
   const addObs = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => {
     if (x1 <= x0 || y1 <= y0 || z1 <= z0) return
-    const idx = obstacles.length
-    const box: ObstacleBox = { x0, x1, y0, y1, z0, z1 }
-    obstacles.push(box)
-    insertObstacle(grid, idx, box)
+    if (!input.ownSolids) {
+      const box: ObstacleBox = { x0, x1, y0, y1, z0, z1 }
+      obstacles.push(box)
+      insertObstacle(grid, obstacles.length - 1, box)
+    }
     if (x0 < minX) minX = x0
     if (x1 > maxX) maxX = x1
     if (z0 < minZ) minZ = z0
@@ -916,7 +932,7 @@ function pickPerch(
   return best
 }
 
-function pushOutOfObstacles(world: SeagullWorld, g: GullAgent): void {
+export function pushOutOfObstacles(world: SeagullWorld, g: { x: number; y: number; z: number; vx: number; vy: number; vz: number }): void {
   const rad = BODY_RADIUS
   const cx0 = Math.floor((g.x - rad) / GRID_CELL)
   const cx1 = Math.floor((g.x + rad) / GRID_CELL)
@@ -924,7 +940,7 @@ function pushOutOfObstacles(world: SeagullWorld, g: GullAgent): void {
   const cz1 = Math.floor((g.z + rad) / GRID_CELL)
   for (let cx = cx0; cx <= cx1; cx++) {
     for (let cz = cz0; cz <= cz1; cz++) {
-      const bucket = world.grid.get(gridKey(cx, cz))
+      const bucket = world.grid.get(solidKey(cx, cz, layerOf(g.y)))
       if (!bucket) continue
       for (let i = 0; i < bucket.length; i++) {
         const b = world.obstacles[bucket[i]]
@@ -1480,7 +1496,13 @@ function stepLandingApproach(world: SeagullWorld, g: GullAgent, cdt: number,
 /**
  * Advance one seagull by `dt` seconds. Zero heap allocations.
  */
-export function stepGull(
+/** Birds far away think in long steps. With something solid near they take it in short ones, or they would cut its corners. */
+export function stepGull(world: SeagullWorld, g: GullAgent, dt: number, playerX: number, playerY: number, playerZ: number, hasPlayer: boolean): void {
+  const n = dt > 0.07 && !isGroundedGull(g) && g.state !== 'approach' && hitsObstacle(world, g.x, g.y - 4, g.z, 6, 8) ? Math.ceil(Math.min(dt, 0.2) / 0.06) : 1
+  for (let i = 0; i < n; i++) stepOnce(world, g, n > 1 ? Math.min(dt, 0.2) / n : dt, playerX, playerY, playerZ, hasPlayer)
+}
+
+function stepOnce(
   world: SeagullWorld,
   g: GullAgent,
   dt: number,

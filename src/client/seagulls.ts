@@ -41,6 +41,8 @@ import {
   SeagullWorld,
   updateWorldWater,
   stepGull,
+  pushOutOfObstacles,
+  Solids,
   addTilePerches,
   enforceGullSupport,
   isGroundedGull,
@@ -51,6 +53,7 @@ import {
   SeagullSurface,
 } from '../level/seagullBrain'
 import { addGullRoof } from '../level/gullRoofs'
+import { addGullSolids } from '../level/gullSolids'
 import { ArchInstance, archInstance, archInside } from '../level/architectureMesh'
 import { getBaseWaterLevel, getWaterDrainStage, getWaterLevel, onWaterDrainStage } from './water'
 import { getWindTime, sampleWind, sampleWindAudio, WindAudioMix, setWindSeed, stepWind, WindSample } from '../level/wind'
@@ -185,6 +188,8 @@ function renderWrap(a: number): number {
 
 const LANDING_RENDER: LandingSample = { x: 0, y: 0, z: 0, yaw: 0, slope: 0 }
 
+const DRAWN = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 }
+
 function resetGullRender(s: GullSlot): void {
   const g = s.agent
   s.rx = g.x; s.ry = g.y; s.rz = g.z
@@ -242,6 +247,12 @@ function evaluateGullRender(s: GullSlot, dt: number): void {
     if (world && s.by > world.waterY && y <= world.waterY) {
       y = Math.min(s.by, world.waterY + 0.1)
     }
+  }
+  // Between two steps of its brain a bird is drawn ahead of where it is, and that may be in a wall.
+  if (world && !s.renderGrounded && g.state !== 'approach') {
+    DRAWN.x = x; DRAWN.y = y; DRAWN.z = z
+    pushOutOfObstacles(world, DRAWN)
+    x = DRAWN.x; y = DRAWN.y; z = DRAWN.z
   }
   s.rx = x; s.ry = y; s.rz = z
 }
@@ -498,6 +509,8 @@ export interface SeagullRenderSlot {
   ents: readonly Entity[]
   poolSurfaces: readonly SeagullPool[]
   day: { w: readonly number[] }
+  /** Ready-made solids to fly around; without them they are made from ents. */
+  solids?: Solids
 }
 
 interface SurfaceBlocker {
@@ -709,6 +722,7 @@ function discoverRenderedTiles(limit: number): void {
         t.scale.x, q.y, q.w, e, t.parent)
     }
     if (src.indexOf('assets/models/infill/') === 0) addGullRoof(world, src, t.position.x, t.position.y, t.position.z, t.scale.x, q.y, q.w, e, t.parent)
+    if (!renderSlot.solids) addGullSolids(world, src, t.position.x, t.position.y, t.position.z, yaw, t.scale.x)
     const arch = archInstance(src, t.position.x, t.position.y, t.position.z, yaw, t.scale.x)
     if (arch) addBlocker(e, src, arch, false)
   }
@@ -1320,11 +1334,13 @@ export function buildSeagulls(
       rotOffset: ROT_OFFSET,
       pools: rendered ? rendered.poolSurfaces.map(p => ({ x: p.x, z: p.z, sx: p.sx, sz: p.sz, y: p.y })) : [],
       renderedOnly: true,
+      ownSolids: !!rendered,
     },
     waterY,
     revealMinY
   )
   renderSlot = rendered ?? null
+  if (rendered?.solids) { world.obstacles = rendered.solids.obstacles; world.grid = rendered.solids.grid; world.maxY = Math.max(world.maxY, rendered.solids.maxY) }
   renderCursor = 0
   blockers = new Map()
   world.surfaceVisible = surfaceVisible
