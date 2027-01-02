@@ -889,14 +889,17 @@ export const CONFIG = {
     gliding: true,
     /** Decentraland's own movement values, set on land so that nothing else (a smart wearable, a swim) changes them. */
     movement: { walkSpeed: 1.5, jogSpeed: 8, runSpeed: 10, jumpHeight: 1, runJumpHeight: 1.5, doubleJumpHeight: 2, glidingSpeed: 6, glidingFallingSpeed: 1, hardLandingCooldown: 0.75 },
+    /** Towers lift you up through their roof, as in the daily game, once their floor is above the water. The light stays inside the tower. */
+    updrafts: true,
     /** true = charging a throw stops running and jumping, and a fumble freezes the player for a moment, as in the daily game. */
     throwSlows: false,
-    /** The three orbs in order, each with its bowl: id = the hotbar icon, color = the daily orb's. */
+    /** The four orbs in order, each with its bowl: id = the hotbar icon, color = the daily orb's. */
     orbs: [
       { id: 'magenta', color: [1, 0, 0.565] },
       { id: 'cyan', color: [0, 0.85, 1] },
       { id: 'violet', color: [0.66, 0.33, 0.97] },
-    ] as { id: 'magenta' | 'cyan' | 'violet'; color: number[] }[],
+      { id: 'green', color: [0, 0.901961, 0.356863] },
+    ] as { id: 'magenta' | 'cyan' | 'violet' | 'green'; color: number[] }[],
   },
 
   // ─── Hand-placed puzzle prototype (LAB-74, Luke Dec 18) ──────────────────────

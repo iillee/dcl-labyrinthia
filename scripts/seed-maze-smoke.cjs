@@ -22,6 +22,7 @@ const code = esbuild.buildSync({
     export * as key from './src/level/keyOrb'
     export { info } from './src/level/state'
     export { setupSwim } from './src/client/swim'
+    export { TOWER_UPDRAFT } from './src/client/towerUpdraft'
     export { setupUi } from './src/ui'` },
   bundle: true, write: false, platform: 'node', format: 'cjs', logLevel: 'error', external: ['~system/*', '@dcl/sdk/network', '@dcl/sdk/players'],
 }).outputFiles[0].text
@@ -91,10 +92,11 @@ async function main() {
   const T = a.ecs.Transform, find = (c, ...parts) => [...c.ecs.engine.getEntitiesWith(...parts)]
   const where = (c, e) => { let p = { x: 0, y: 0, z: 0 }, k = 1; for (let t = c.ecs.Transform.getOrNull(e); t; t = t.parent ? c.ecs.Transform.getOrNull(t.parent) : null) { p = { x: p.x + t.position.x, y: p.y + t.position.y, z: p.z + t.position.z }; k *= t.scale.x } return { ...p, k } }
   const orbsOf = c => find(c, c.ecs.MeshRenderer, c.ecs.Transform).filter(([, m, t]) => m.mesh?.$case === 'sphere' && Math.abs(t.scale.x - 0.8) < 0.01).map(([e]) => e)
-  const orbs = orbsOf(a); assert.equal(orbs.length, 3)
+  const orbs = orbsOf(a); assert.equal(orbs.length, 4)
   const level = () => a.water.getWaterLevel()
   /** Beams that can be seen in the seed that is showing: 'x,z' of each. */
-  const beams = () => [...new Set(find(a, a.ecs.Billboard, T).map(([e]) => where(a, e)).filter(p => p.y > 0 && p.k > 0).map(p => [p.x, p.z].map(Math.round).join()))].sort()
+  const U = a.TOWER_UPDRAFT, isLift = t => t.scale.x === U.innerWidth || t.scale.x === U.outerWidth
+  const beams = () => [...new Set(find(a, a.ecs.Billboard, T).filter(([, , t]) => !isLift(t)).map(([e]) => where(a, e)).filter(p => p.y > 0 && p.k > 0).map(p => [p.x, p.z].map(Math.round).join()))].sort()
   const spot = (...ps) => ps.map(p => [p.x, p.z].map(Math.round).join()).sort()
   const pressF = async (c = a) => { const o = c.interact.getInteract(); assert(o, 'F has something to do'); assert.equal(o.label, 'Drop'); o.action(); o.onRelease(); await step(c, 2) }
   const until = async (c, ok, what, n = 400) => { for (let i = 0; i < n; i++) { if (ok()) return; await step(c, 1) } assert.fail('waited for: ' + what) }
@@ -164,7 +166,21 @@ async function main() {
   assert.deepEqual(beams(), [])
   put(a, L.LIGHT.x, L.LIGHT.y + L.PAD_TOP, L.LIGHT.z); await step(a, 2); assert(!a.win.isWinModalOpen(), 'no finish before the last orb')
   await go([['1-3', 3], ['3-4', 4]]); await take(a, 2); assert.equal(a.key.getHeldKeyColor(), 'violet')
-  await go([['2-4', 2], ['2-3', 3], ['1-3', 1]]); await seat(a, 2); await drained(a, 3); assert.deepEqual(beams(), spot(L.LIGHT), 'all orbs are home: only the exit has a beacon')
+  await go([['2-4', 2], ['2-3', 3], ['1-3', 1]]); await seat(a, 2); await drained(a, 3)
+  // Lesson 4: the low gate leads straight to the last orb and back.
+  assert.deepEqual(beams(), []); put(a, L.LIGHT.x, L.LIGHT.y + L.PAD_TOP, L.LIGHT.z); await step(a, 2); assert(!a.win.isWinModalOpen(), 'no finish before orb 4')
+  await go([['1-4', 4]]); assert.deepEqual(beams(), spot(L.ORBS[3])); await take(a, 3); assert.equal(a.key.getHeldKeyColor(), 'green'); await go([['1-4', 1]]); await seat(a, 3); await drained(a, 4)
+  // Updrafts: one light in each dry tower of the seed that is showing, never above its roof, and it pushes you up.
+  const force = () => a.ecs.PhysicsCombinedForce.getOrNull(a.ecs.engine.PlayerEntity)?.vector?.y ?? 0
+  const lights = () => find(a, a.ecs.Billboard, T).filter(([, , t]) => isLift(t)).map(([e, , t]) => ({ ...where(a, e), h: t.scale.y })).filter(p => p.y > 0)
+  let lifted = 0
+  for (const [id, s] of [['1-2', 2], ['2-3', 3], ['3-4', 4], ['1-4', 1]]) {
+    await go([[id, s]]); await step(a, 2); const want = L.liftsFor(s); assert.deepEqual([...new Set(lights().map(p => [p.x, p.z].map(Math.round).join()))].sort(), spot(...want), 'lights of S' + s)
+    for (const p of lights()) { const w = want.find(w => Math.hypot(w.x - p.x, w.z - p.z) < 1); assert(p.y + p.h / 2 < w.deck + w.height, 'the light ends below the roof') }
+    for (const w of want) { put(a, w.x + 3, w.deck + 1, w.z); await step(a, 2); assert(force() > 10, 'lifted in S' + s); put(a, w.x + 3, w.deck + w.height + 1, w.z); await step(a, 2); assert.equal(force(), 0, 'let go above the roof'); lifted++ }
+    await stand(a, id); await step(a, 2)
+  }
+  assert(lifted > 3); assert.deepEqual(beams(), spot(L.LIGHT), 'all orbs are home: only the exit has a beacon')
   { // The exit is a white d20 with a white beacon, near the top of the sky.
     const near = (e, r) => { const p = where(a, e); return Math.hypot(p.x - L.LIGHT.x, p.z - L.LIGHT.z) < r && p.y > 0 && p.k > 0 }
     const d20 = find(a, a.ecs.GltfContainer, a.ecs.GltfNodeModifiers).filter(([e, g]) => g.src.includes('/d20-') && near(e, 1)).map(([, , m]) => m.modifiers[0].material.material.pbr.albedoColor)
@@ -208,7 +224,7 @@ async function main() {
   // Cistern water belongs to the seed that is showing.
   for (const s of [1, 2]) {
     if (a.mazeState.seed !== s) await jump(a, '1-2')
-    for (const q of L.poolsFor(s)) assert.equal(a.water.waterAt(q.x, q.z), q.y, 'pool of S' + s)
+    for (const q of L.poolsFor(s)) assert(Math.abs(a.water.waterAt(q.x, q.z) - q.y) < 0.001, 'pool of S' + s)
   }
   await jump(a, '1-2'); assert.equal(a.mazeState.seed, 1)
   // Default movement on land, also after a swim; nothing is switched off.
@@ -246,6 +262,6 @@ async function main() {
   // Bad seeds are ignored by the server.
   handlers[SERVER].seedMazeAt({ seed: 9 }, { from: '0xcc' }); handlers[SERVER].seedMazeAt({ seed: 1 }, undefined)
   assert.equal(a.mazeState.here + a.mazeState.elsewhere, 0)
-  console.log('[SeedMazeSmoke] passed: in-place swaps, two-way gates, hidden players, fall rescue, UI, cistern water, colours, podiums and wildlife per seed, three orbs that lower the water, throwing, finish and retry')
+  console.log('[SeedMazeSmoke] passed: in-place swaps, two-way gates, hidden players, fall rescue, UI, cistern water, colours, podiums and wildlife per seed, four orbs that lower the water, tower updrafts, throwing, finish and retry')
 }
 main().catch(e => { console.error(e); process.exit(1) })

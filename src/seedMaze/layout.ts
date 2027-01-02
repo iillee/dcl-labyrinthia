@@ -34,8 +34,8 @@ export interface SeedMazeTable {
     gates: { id: string; at: Spot }[]
     /** parts: rows of 8 [src, x, y, z, yaw, scale, solid, boxSet]. floors: deck centres of the flat tiles.
      *  pools: cistern water, rows of 5 [x, z, sizeX, sizeZ, y]. plants: rows of 8 [model, x, y, z, yaw, sx, sy, sz].
-     *  tiles: see tileRows.ts. flies: open water for dragonflies, [x, z]. */
-    seeds: { parts: number[]; floors: number[]; pools: number[]; plants: number[]; tiles: number[]; flies: number[] }[]
+     *  tiles: see tileRows.ts. flies: open water for dragonflies, [x, z]. lifts: updraft towers, rows of 4 [x, z, deck, height]. */
+    seeds: { parts: number[]; floors: number[]; pools: number[]; plants: number[]; tiles: number[]; flies: number[]; lifts: number[] }[]
   }[]
 }
 export const MAZE_COUNT = data.mazes.length
@@ -76,6 +76,11 @@ export function poolsFor(seed: SeedId): Pool[] {
   const p = maze.seeds[seed - 1].pools, out: Pool[] = []
   for (let i = 0; i < p.length; i += 5) out.push({ x: p[i], z: p[i + 1], sx: p[i + 2], sz: p[i + 3], y: p[i + 4] })
   return out
+}
+/** The towers of a seed: middle of the hole, deck top, height above it. */
+export function liftsFor(seed: SeedId): { x: number; z: number; deck: number; height: number }[] {
+  const p = maze.seeds[seed - 1].lifts
+  return Array.from({ length: p.length / 4 }, (_, i) => ({ x: p[i * 4], z: p[i * 4 + 1], deck: p[i * 4 + 2], height: p[i * 4 + 3] }))
 }
 export const tilesFor = (seed: SeedId): Placed[] => readTiles(maze.seeds[seed - 1].tiles)
 export const fliesFor = (seed: SeedId): number[] => maze.seeds[seed - 1].flies

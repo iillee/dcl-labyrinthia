@@ -16,6 +16,7 @@ import { getPlayer } from '@dcl/sdk/players'
 import { movePlayerTo } from '~system/RestrictedActions'
 import { CONFIG } from '../config'
 import { setPoolSurfaces, setWaterDrainStage, setWaterLevel, setWaterStageTargets, spawnPoolLayers, spawnStillWater, SWIM_DEPTH } from '../client/water'
+import { setTowerUpdrafts } from '../client/towerUpdraft'
 import { treasure } from '../level/treasure'
 import { D20_ACT_COLORS } from '../level/d20Colors'
 import { getRestartNonce, onLevelBuilt, setupDaily } from '../level/daily'
@@ -25,7 +26,7 @@ import { finishOtherRun } from '../level/winGate'
 import { enterSeed, plantSeed, SEED_THEMES, setupLife } from './life'
 import { beam, holdAgain, orbsSeated, orbSystem, pulseBeam, resetOrbs, setupOrbs, show } from './orb'
 import {
-  BOWL_SRC, BOWLS, clearOfGate, D20_HOVER, fallY, floorUnder, Gate, GATES, jumpsIntoGate, LIGHT, ORBS, otherSeed, PAD_TOP,
+  BOWL_SRC, BOWLS, clearOfGate, D20_HOVER, fallY, floorUnder, Gate, GATES, jumpsIntoGate, liftsFor, LIGHT, ORBS, otherSeed, PAD_TOP,
   partsFor, poolsFor, SEED_IDS, SeedId, SPAWN, touchesLight, WATERS,
 } from './layout'
 import { EXPIRE_MS, HEARTBEAT_S, room } from './net'
@@ -191,12 +192,15 @@ function showGates(): void {
 }
 
 /** Put another seed in the world. */
+/** The updrafts of the seed that is showing. Only orbs have beacons (Luke), so the light ends below the tower's roof. */
+function setLifts(seed: SeedId): void { if (CONFIG.seedMaze.updrafts) setTowerUpdrafts(liftsFor(seed), -6) }
 function showSeed(next: SeedId): void {
   Transform.getMutable(roots[active]).position.y = PARKED_Y
   Transform.getMutable(roots[next]).position.y = 0
   active = next
   mazeState.seed = next
   setPoolSurfaces(poolsFor(next))
+  setLifts(next)
   enterSeed(next)
   showGates()
   reportSeed()
@@ -374,6 +378,7 @@ export function setupSeedMaze(): void {
   showGates()
   fillWater()
   setPoolSurfaces(poolsFor(active))
+  setLifts(active)
   setupLife()
   limitJumps()
   setupDaily()

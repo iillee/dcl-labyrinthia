@@ -148,8 +148,9 @@ export function planFills(tiles: Placed[], buildings: Building[], picks: Cistern
 }
 
 /** Towers and huts to add. huts: holes with a gate. avoid: orbs, bowls and the like, which stay in the open. */
-export interface Raise { towers: number; huts: Building[]; avoid: Building[] }
+export interface Raise { towers: number; /** So many of the towers are tall ones on a low deck: their updraft is the way back up. */ lifts: number; huts: Building[]; avoid: Building[] }
 /** Nothing is built above this height, as in the daily levels (cityPlan.ts). */
+const LIFT_DECK = 120, LIFT_HEIGHT = 108
 const CEILING = 329.5, TOWER_RISE = 6.05
 /** A hut is this high above its deck; a tower or hut reaches this far from the middle of its hole. */
 const HUT_HEIGHT = 59.3, RAISED_HALF = 42.5
@@ -197,13 +198,15 @@ function raiseBuildings(day: PrebuiltDay, strings: string[], boxSets: number[][]
 
   const hash = (h: Building, k: number) => { const v = Math.sin(seed * 0.61 + h.x * 12.9898 + h.z * 78.233 + h.top * 3.7 + k * 17.17) * 43758.5453; return v - Math.floor(v) }
   const used = new Map<string, number>(), capped: Building[] = []
-  for (const h of fillSites(tiles, standing, [], seed).sort((a, b) => hash(a, 0) - hash(b, 0))) {
-    if (capped.length >= plan.towers) break
+  const holes = fillSites(tiles, standing, [], seed).sort((a, b) => hash(a, 0) - hash(b, 0))
+  for (const lift of [true, false]) for (const h of holes) {
+    if (capped.length >= (lift ? plan.lifts : plan.towers)) break
+    if (lift && h.top > LIFT_DECK) continue
     if (!quarters(h).every(Boolean) || near(h)) continue
     if ([...plan.avoid, ...plan.huts].some(p => Math.abs(p.top - h.top) < 8 && Math.abs(p.x - h.x) < RAISED_HALF + 12 && Math.abs(p.z - h.z) < RAISED_HALF + 12)) continue
     // No roof right beside it.
     if (flats.some(o => same(o, h) && Math.hypot(o.x - h.x, o.z - h.z) > 1 && Math.abs(o.x - h.x) + Math.abs(o.z - h.z) <= CELL + 1)) continue
-    const fits = TOWER_HEIGHT_VARIANTS.filter(v => h.top + v.height + TOWER_RISE <= CEILING && clear(h, v.height)).sort((a, b) => (used.get(a.id) ?? 0) - (used.get(b.id) ?? 0) || hash(h, a.height) - hash(h, b.height))[0]
+    const fits = TOWER_HEIGHT_VARIANTS.filter(v => (!lift || v.height >= LIFT_HEIGHT) && h.top + v.height + TOWER_RISE <= CEILING && clear(h, v.height)).sort((a, b) => (used.get(a.id) ?? 0) - (used.get(b.id) ?? 0) || hash(h, a.height) - hash(h, b.height))[0]
     if (!fits) continue
     used.set(fits.id, (used.get(fits.id) ?? 0) + 1)
     put(h, v => towerModelSrc(v, fits.id)); capped.push(h)

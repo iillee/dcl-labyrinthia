@@ -60,16 +60,17 @@ Luke after playing the one-orb puzzle: could not see the bowl or the ball, and i
 - The start is the top deck of a small island, 7 m behind orb 1, looking over the orb to its bowl. The high city districts of the daily level can be seen from there, as in the daily game.
 - Gliding is back on (Luke). It cannot skip a lesson: what is not open yet is under water or in another seed.
 - Only the ball in play has a beacon (Luke). Bowls and gates have none. When the last ball is in its bowl, the exit appears: a white d20 with a white beacon, on a podium on a filled hole like the gates (Luke, 2027-01-01). Walking under it or jumping into it finishes the run.
-- All three bowls are in S1. Walk over an orb to pick it up, F to drop it. It survives swaps, falls and drowning. Each player has their own orbs and water.
+- All four bowls are in S1. Walk over an orb to pick it up, F to drop it. It survives swaps, falls and drowning. Each player has their own orbs and water.
 
 | Water | What opens | Lesson |
 |---|---|---|
 | 225 m | S1's top: orb 1 and bowl 1, no gate | an orb in its bowl lowers the water |
 | 182 m | bowl 2 and gate 1-2 side by side, at most 136 m from bowl 1; orb 2 is in S2, two or three tiles from the gate | orbs can be in another seed |
 | 139 m | bowl 3 and gates 1-3, 2-3, 2-4, 3-4; orb 3 is in S4, which S1 has no gate to [agent-decided] | find your own way through the seeds |
-| 96 m | the white light in S1: finish | |
+| 96 m | bowl 4 in S1 and the low gate 1-4; orb 4 is in S4, a few tiles from that gate | a gate can be a shortcut |
+| 53 m | the exit in S1, on the lowest landing: finish | |
 
-`scripts/make-seed-mazes.ts` picks the levels, `src/seedMaze/orb.ts` runs the orbs, `npm run seed-maze-test` proves for all 12 mazes that each orb and bowl can be reached at its own water level and not before. To see a stage: `npx tsx scripts/seed-maze-render.ts out.png 1 0` (maze 1, water stage 0 to 3).
+`scripts/make-seed-mazes.ts` picks the levels, `src/seedMaze/orb.ts` runs the orbs, `npm run seed-maze-test` proves for all 12 mazes that each orb and bowl can be reached at its own water level and not before. To see a stage: `npx tsx scripts/seed-maze-render.ts out.png 1 0` (maze 1, water stage 0 to 4).
 
 ### Grows with depth (2027-01-01)
 
@@ -85,6 +86,17 @@ Luke: the scale is too big for the beginning; as we go deeper it should get larg
 All four seeds now reach down to the last water level. The limits are at the top of `scripts/make-seed-mazes.ts` (SIZE, EARLY, GROW, WALKS, LIGHT_WALK); `npm run seed-maze-test` checks them. A tower always keeps the tiles around it, so no wall stands alone.
 
 Cost: about 780 to 860 models per maze, was 1,170 to 1,240.
+
+### Two landings deeper (2027-01-01)
+
+Luke: go deeper; part of the magic of the game is revealing the scale of it.
+
+- The maze goes from 8 to 10 landings (248 m down to 55 m). The daily levels have 13; 33 m, 11 m and the one at 270 m are still unused.
+- A fourth ball (green) and a fifth water level, 53 m. Reachable tiles per stage: 8, about 60, about 225, about 360, 530 to 574. Every seed grows at both of the last two stages.
+- Low gate 1-4 between 98 and 119 m: after bowl 3 there is no need to climb back to the upper gates [agent-decided].
+- Updrafts: every tower lifts you up through its roof, with the daily game's own code (`src/client/towerUpdraft.ts`), once its floor is above the water. Every seed has at least two tall towers on a low deck. Only balls have beacons (Luke), so the light ends inside the tower [agent-decided]. Off: `CONFIG.seedMaze.updrafts`.
+- Cost: about 1,140 to 1,220 models per maze, was 780 to 860. One daily level has 413 to 522.
+- Next idea: chain mazes, so the white d20 leads to a fresh maze with high water instead of ending the run.
 
 ### Life and throwing (2027-01-01)
 

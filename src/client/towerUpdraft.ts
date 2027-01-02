@@ -146,14 +146,15 @@ export function exitSpeedForDeck(deck: number, height = TOWER_UPDRAFT.towerHeigh
   return Math.sqrt(2 * 40 * rise)
 }
 
-/** Register the tower centres (hole centre x/z, chamber floor deck top). Replaces any previous set. */
-export function setTowerUpdrafts(list: Array<{ x: number; z: number; deck: number; height?: number }>): void {
+/** Register the tower centres (hole centre x/z, chamber floor deck top). Replaces any previous set.
+ *  beamAbove: metres the light reaches past the roof. */
+export function setTowerUpdrafts(list: Array<{ x: number; z: number; deck: number; height?: number }>, beamAbove = TOWER_UPDRAFT.beamAboveTop): void {
   clearTowerUpdrafts()
   if (!TOWER_UPDRAFT.enabled) return
   for (const t of list) {
     const height = t.height ?? TOWER_UPDRAFT.towerHeight
     const top = t.deck + height
-    const beamTop = Math.min(top + TOWER_UPDRAFT.beamAboveTop, TOWER_UPDRAFT.beamMaxTopY)
+    const beamTop = Math.min(top + beamAbove, TOWER_UPDRAFT.beamMaxTopY)
     const h = beamTop - t.deck
     const root = engine.addEntity()
     Transform.create(root, { position: { x: t.x, y: HIDDEN_Y, z: t.z } })
