@@ -8,7 +8,7 @@ import { LIFT, liftForce } from '../src/level/updraftLift'
 
 const DT = 0.02, KICK = 15
 /** Highest point above the roof. jumpAt: height below the roof at which an air jump is pressed. lag: frames before the scene sees a position. */
-function fly(height: number, fps: number, lag: number, jumpAt: number | null, force = liftForce): { rise: number; time: number } {
+function fly(height: number, fps: number, lag: number, jumpAt: number | null, force: (y: number, vy: number, top: number) => number = liftForce): { rise: number; time: number } {
   let y = 1, gravity = 0, outside = KICK, push = 0, next = 0, jumps = 0, wait = 0, t = 0, high = 0, prev = y, held = -1
   const seen: number[] = []
   for (; t < 60; t += DT) {
@@ -37,5 +37,10 @@ for (const height of [84, 108, 132, 156, 179]) for (const fps of [60, 30, 15, 10
   if (process.argv[2]) console.log(height, fps, lag, jump, a.rise.toFixed(1), b.rise.toFixed(1))
 }
 console.log(`[Updraft] ${n} flights: ${least.now.toFixed(1)} to ${worst.now.toFixed(1)} m above the roof, aim ${LIFT.rise} (before: up to ${worst.before.toFixed(1)}), at most ${slowest.toFixed(1)} s`)
+// The huts: gentler, and lower over the roof.
+const hut = { least: 99, most: 0, slow: 0 }
+for (const fps of [60, 30, 15, 10]) for (const lag of [0, 1, 2]) for (const jump of [null, 40, 20, 5, -2]) { const a = fly(58.8, fps, lag, jump, (y, v, top) => liftForce(y, v, top, true)); hut.least = Math.min(hut.least, a.rise); hut.most = Math.max(hut.most, a.rise); hut.slow = Math.max(hut.slow, a.time) }
+console.log(`[Updraft] huts: ${hut.least.toFixed(1)} to ${hut.most.toFixed(1)} m above the roof, aim ${LIFT.small.rise}, at most ${hut.slow.toFixed(1)} s`)
+assert(hut.least > 1.5, 'does not clear the hut'); assert(hut.most < LIFT.small.rise + 10, 'a hut launches too high')
 assert(least.now > 1.5, 'does not clear the roof'); // Only at 10 frames a second with two frames of lag does it get this far.
 assert(worst.now < LIFT.rise + 12, 'launched too high')

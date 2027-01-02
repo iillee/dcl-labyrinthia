@@ -17,6 +17,8 @@
  *  - Every tower launches you about 18 m above its roof (Luke: some launched way too high, then 6 and 10 m were too low). The climb slows down early,
  *    and a player who is still too fast above the roof is held back. The numbers are in level/updraftLift.ts;
  *    scripts/updraft-test.ts flies it through the Explorer's physics at low frame rates too.
+ *  - The seed maze's huts have a small one: slower, a lower launch, a thinner light and a narrower column (Luke, Jan 2:
+ *    what looks like a tower works like one).
  *  - Above the roof the beam stops pushing, so the player coasts over the top and can glide / fall / land normally.
  *  - The beam only works once the water has drained below the tower deck (the chamber floor hole). While the deck is
  *    submerged the beacon is hidden and no lift is applied.
@@ -41,6 +43,8 @@ export const TOWER_UPDRAFT = {
   towerHeight: 179.081665,
   /** Horizontal trigger radius around the hole centre. The cap hole radius is 12 m; the ring floor starts there. */
   radius: 9,
+  /** Huts: the column is narrow enough to walk around it, and the light is this much thinner. */
+  small: { radius: 6, width: 0.6 },
   /** How far below the deck the column still catches a player who dropped through the floor hole. */
   catchBelowDeck: 45,
   /** Above the roof the column keeps tracking the player up to this height (only to know when they left). */
@@ -66,6 +70,7 @@ interface TowerBeam {
   z: number
   deck: number
   top: number
+  small: boolean
   root: Entity
   inner: Entity
   outer: Entity
@@ -101,12 +106,12 @@ function beamMat(inner: boolean, fade: number) {
   }
 }
 
-function makePlane(parent: Entity, inner: boolean, height: number): Entity {
+function makePlane(parent: Entity, inner: boolean, height: number, small: boolean): Entity {
   const e = engine.addEntity()
   Transform.create(e, {
     parent,
     position: { x: 0, y: height / 2, z: 0 },
-    scale: { x: inner ? TOWER_UPDRAFT.innerWidth : TOWER_UPDRAFT.outerWidth, y: height, z: 1 },
+    scale: { x: (inner ? TOWER_UPDRAFT.innerWidth : TOWER_UPDRAFT.outerWidth) * (small ? TOWER_UPDRAFT.small.width : 1), y: height, z: 1 },
   })
   MeshRenderer.setPlane(e)
   Billboard.create(e, { billboardMode: BillboardMode.BM_Y })
@@ -116,7 +121,7 @@ function makePlane(parent: Entity, inner: boolean, height: number): Entity {
 
 /** Register the tower centres (hole centre x/z, chamber floor deck top). Replaces any previous set.
  *  beamAbove: metres the light reaches past the roof. */
-export function setTowerUpdrafts(list: Array<{ x: number; z: number; deck: number; height?: number }>, beamAbove = TOWER_UPDRAFT.beamAboveTop): void {
+export function setTowerUpdrafts(list: Array<{ x: number; z: number; deck: number; height?: number; small?: boolean }>, beamAbove = TOWER_UPDRAFT.beamAboveTop): void {
   clearTowerUpdrafts()
   if (!TOWER_UPDRAFT.enabled) return
   for (const t of list) {
@@ -126,9 +131,10 @@ export function setTowerUpdrafts(list: Array<{ x: number; z: number; deck: numbe
     const h = beamTop - t.deck
     const root = engine.addEntity()
     Transform.create(root, { position: { x: t.x, y: HIDDEN_Y, z: t.z } })
-    const inner = makePlane(root, true, h)
-    const outer = makePlane(root, false, h)
-    towers.push({ x: t.x, z: t.z, deck: t.deck, top, root, inner, outer, shown: false })
+    const small = !!t.small
+    const inner = makePlane(root, true, h, small)
+    const outer = makePlane(root, false, h, small)
+    towers.push({ x: t.x, z: t.z, deck: t.deck, top, small, root, inner, outer, shown: false })
   }
   if (towers.length) console.log('[TowerUpdraft] beams registered: ' + towers.length + ' (' + towers.map(t => 'deck ' + t.deck.toFixed(2) + ' roof ' + t.top.toFixed(0)).join(', ') + ')')
   if (!systemOn) {
@@ -210,12 +216,12 @@ function towerUpdraftSystem(dt: number): void {
   hasPrev = true
 
   let hit: TowerBeam | null = null
-  const r2 = U.radius * U.radius
   for (let i = 0; i < towers.length; i++) {
     const t = towers[i]
     if (water > t.deck + 0.05) continue
     const dx = p.x - t.x, dz = p.z - t.z
-    if (dx * dx + dz * dz > r2) continue
+    const radius = t.small ? U.small.radius : U.radius
+    if (dx * dx + dz * dz > radius * radius) continue
     if (p.y < t.deck - U.catchBelowDeck || p.y > t.top + U.trackAboveTop) continue
     hit = t
     break
@@ -233,7 +239,7 @@ function towerUpdraftSystem(dt: number): void {
     try { Physics.applyImpulseToPlayer({ x: 0, y: U.entryKick, z: 0 }) } catch (err) { console.log('[TowerUpdraft] kick failed:', err) }
   }
 
-  const force = liftForce(p.y, vy, hit.top)
+  const force = liftForce(p.y, vy, hit.top, hit.small)
   if (force === 0) { stopLift(); return }
   applyLift(force)
 }

@@ -103,7 +103,7 @@ async function main() {
   const orbs = orbsOf(a); assert.equal(orbs.length, 5)
   const level = () => a.water.getWaterLevel()
   /** Beams that can be seen in the seed that is showing: 'x,z' of each. */
-  const U = a.TOWER_UPDRAFT, isLift = t => t.scale.x === U.innerWidth || t.scale.x === U.outerWidth
+  const U = a.TOWER_UPDRAFT, isLift = t => [1, U.small.width].some(k => t.scale.x === U.innerWidth * k || t.scale.x === U.outerWidth * k)
   const beams = () => [...new Set(find(a, a.ecs.Billboard, T).filter(([, , t]) => !isLift(t)).map(([e]) => where(a, e)).filter(p => p.y > 0 && p.k > 0).map(p => [p.x, p.z].map(Math.round).join()))].sort()
   const spot = (...ps) => ps.map(p => [p.x, p.z].map(Math.round).join()).sort()
   const pressF = async (c = a) => { const o = c.interact.getInteract(); assert(o, 'F has something to do'); assert.equal(o.label, 'Drop'); o.action(); o.onRelease(); await step(c, 2) }
@@ -208,14 +208,15 @@ async function main() {
   // Updrafts: one light in each dry tower of the seed that is showing, never above its roof, and it pushes you up.
   const force = () => a.ecs.PhysicsCombinedForce.getOrNull(a.ecs.engine.PlayerEntity)?.vector?.y ?? 0
   const lights = () => find(a, a.ecs.Billboard, T).filter(([, , t]) => isLift(t)).map(([e, , t]) => ({ ...where(a, e), h: t.scale.y })).filter(p => p.y > 0)
-  let lifted = 0
+  let lifted = 0, huts = 0
   for (const [id, s] of [['1-2', 2], ['2-3', 3], ['3-4', 4], ['1-4', 1]]) {
     await go([[id, s]]); await step(a, 2); const want = L.liftsFor(s); assert.deepEqual([...new Set(lights().map(p => [p.x, p.z].map(Math.round).join()))].sort(), spot(...want), 'lights of S' + s)
     for (const p of lights()) { const w = want.find(w => Math.hypot(w.x - p.x, w.z - p.z) < 1); assert(p.y + p.h / 2 < w.deck + w.height, 'the light ends below the roof') }
-    for (const w of want) { put(a, w.x + 3, w.deck + 1, w.z); await step(a, 2); assert(force() > 10, 'lifted in S' + s); put(a, w.x + 3, w.deck + w.height + 1, w.z); await step(a, 2); assert.equal(force(), 0, 'let go above the roof'); lifted++ }
+    for (const w of want) { put(a, w.x + 3, w.deck + 1, w.z); await step(a, 2); assert(force() > 10, 'lifted in S' + s); put(a, w.x + 3, w.deck + w.height + 1, w.z); await step(a, 2); assert.equal(force(), 0, 'let go above the roof'); lifted++
+      if (w.small) { huts++; put(a, w.x + 8, w.deck + 1, w.z); await step(a, 2); assert.equal(force(), 0, 'you can walk around the light in a hut') } }
     await stand(a, id); await step(a, 2)
   }
-  assert(lifted > 3); assert.deepEqual(beams(), spot(L.LIGHT), 'all orbs are home: only the exit has a beacon')
+  assert(lifted > 3); assert.equal(huts, 8); assert.deepEqual(beams(), spot(L.LIGHT), 'all orbs are home: only the exit has a beacon')
   { // The exit is a white d20 with a white beacon, near the top of the sky.
     const near = (e, r) => { const p = where(a, e); return Math.hypot(p.x - L.LIGHT.x, p.z - L.LIGHT.z) < r && p.y > 0 && p.k > 0 }
     const d20 = find(a, a.ecs.GltfContainer, a.ecs.GltfNodeModifiers).filter(([e, g]) => g.src.includes('/d20-') && near(e, 1)).map(([, , m]) => m.modifiers[0].material.material.pbr.albedoColor)

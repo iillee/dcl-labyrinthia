@@ -7,6 +7,7 @@
  */
 import { CONFIG } from '../config'
 import data from '../data/seedMazes.json'
+import { buildingFromPiece } from '../level/buildingCentre'
 import type { Placed } from '../level/generator'
 import { PORTAL_PEDESTAL_TOP } from '../level/bowlPortalState'
 import { steps } from '../level/expedition'
@@ -77,10 +78,22 @@ export function poolsFor(seed: SeedId): Pool[] {
   for (let i = 0; i < p.length; i += 5) out.push({ x: p[i], z: p[i + 1], sx: p[i + 2], sz: p[i + 3], y: p[i + 4] })
   return out
 }
-/** The towers of a seed: middle of the hole, deck top, height above it. */
-export function liftsFor(seed: SeedId): { x: number; z: number; deck: number; height: number }[] {
+export interface Lift { x: number; z: number; deck: number; height: number; small: boolean }
+/** From a hut's deck to its roof, in every hut model. */
+const HUT_ROOF = 58.8
+/** The huts among these parts. */
+export function hutLifts(p: readonly number[]): Lift[] {
+  const out: Lift[] = []
+  for (let i = 0; i < p.length; i += 8) {
+    const src = data.strings[p[i]], b = src.includes('/orb-hut-') ? buildingFromPiece(src, p[i + 1], p[i + 2], p[i + 3], p[i + 4], p[i + 5]) : null
+    if (b && !out.some(o => Math.hypot(o.x - b.x, o.z - b.z) < 1 && Math.abs(o.deck - b.y - 0.5) < 1)) out.push({ x: b.x, z: b.z, deck: b.y + 0.5, height: HUT_ROOF, small: true })
+  }
+  return out
+}
+/** The updrafts of a seed, in every tower and every hut (Luke): middle of the hole, deck top, height above it. */
+export function liftsFor(seed: SeedId): Lift[] {
   const p = maze.seeds[seed - 1].lifts
-  return Array.from({ length: p.length / 4 }, (_, i) => ({ x: p[i * 4], z: p[i * 4 + 1], deck: p[i * 4 + 2], height: p[i * 4 + 3] }))
+  return [...Array.from({ length: p.length / 4 }, (_, i) => ({ x: p[i * 4], z: p[i * 4 + 1], deck: p[i * 4 + 2], height: p[i * 4 + 3], small: false })), ...hutLifts(maze.seeds[seed - 1].parts)]
 }
 export const tilesFor = (seed: SeedId): Placed[] => readTiles(maze.seeds[seed - 1].tiles)
 export const fliesFor = (seed: SeedId): number[] => maze.seeds[seed - 1].flies

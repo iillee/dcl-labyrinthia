@@ -7,6 +7,7 @@ import { DeckNetwork, DeckNode } from '../src/level/deckEnds'
 import { CELL, MAZE_ORIGIN } from '../src/level/generator'
 import { meshFloorBelow, solidMesh, sphereContact } from '../src/level/orbSolids'
 import { LIFT } from '../src/level/updraftLift'
+import { hutLifts } from '../src/seedMaze/layout'
 import { highestNear, placedOf, ROOF_OVER, roofOver } from './seedArchitecture'
 import { tileWalkBoxes } from '../src/level/walkBoxes'
 import { auditPathWalls } from '../src/level/pathDoors'
@@ -84,6 +85,7 @@ function pillarsOnWalkways(net: DeckNetwork, parts: number[]): string[] {
   return out
 }
 const count = { towers: 0, huts: 0, roofs: 0 }, heights = new Set<string>()
+let hutCount = 0
 const overs: number[] = [], rises: number[] = [], liftSeeds: number[] = []
 let fewest = Infinity, most = 0
 
@@ -234,6 +236,9 @@ data.mazes.forEach((maze, mi) => {
       const up = Math.max(...nets[i].nodes.filter(n => n.kind !== 'ramp' && Math.hypot(n.cx - x, n.cz - z) / 6 < y + h - n.y - 5).map(n => n.y + 0.5 - y))
       rises.push(up)
     }
+    const own = hutLifts(s.parts), huts = new Set(nets[i].nodes.filter(n => n.kind === 'hut').map(n => [n.hutX, n.hutZ, n.y + 0.5].map(Math.round).join()))
+    assert.deepEqual(new Set(own.map(h => [h.x, h.z, h.deck].map(Math.round).join())), huts, `${name} S${i + 1}: an updraft in every hut`); hutCount += own.length
+    for (const h of own) assert(h.deck + h.height + LIFT.small.rise <= 330, `${name} S${i + 1}: hut too high`)
     liftSeeds.push(l.filter(([, , y, h]) => y <= 120 && h >= 108).length)
   })
   sizes.push(size)
@@ -253,6 +258,6 @@ console.log('pillars: none comes down on a tile or ramp (real meshes)')
 console.log(`puzzles: in every maze each orb and bowl can be reached at its own water level and not before; first gate at most ${Math.round(farGate)} m from bowl 1 and ${Math.round(farBowl)} m from bowl 2`)
 console.log(`reachable tiles per stage: ${sizes.map(s => s.join(' > ')).join(', ')}`)
 console.log(`tower roofs: at most ${Math.round(Math.max(...overs))} m above the highest deck within a glide, ${overs.filter(v => v > ROOF_OVER).length} of ${overs.length} more than ${ROOF_OVER} m`)
-console.log(`updrafts: ${rises.length}, each takes you to a deck ${Math.round(Math.min(...rises))} to ${Math.round(Math.max(...rises))} m higher; seeds by number of tall towers on a low deck: ${[0, 1, 2, 3, 4].map(k => k + ': ' + liftSeeds.filter(v => v === k).length).join(', ')}`)
+console.log(`updrafts: ${rises.length} towers and ${hutCount} huts; each tower takes you to a deck ${Math.round(Math.min(...rises))} to ${Math.round(Math.max(...rises))} m higher; seeds by number of tall towers on a low deck: ${[0, 1, 2, 3, 4].map(k => k + ': ' + liftSeeds.filter(v => v === k).length).join(', ')}`)
 console.log(`${plants} hanging plants, all attached`)
 console.log('[SeedMazeTest] passed')

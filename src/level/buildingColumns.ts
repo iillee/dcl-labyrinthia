@@ -2,20 +2,14 @@
 import { MOSS_EDGES } from '../client/mossEdges'
 import { CB_KIND_ROOF, CB_KIND_TILE, CB_KIND_WALL, PrebuiltDay } from './prebuiltTypes'
 import { intersectsAnyBuilding, overlapBuildings } from './buildingOverlap'
+import { Building, buildingFromPiece, columnRotate } from './buildingCentre'
+export { buildingFromPiece, columnRotate }
+export type { Building }
 
 export type ColumnRect = [number, number, number, number]
 export interface ColumnArea { rect: ColumnRect; y: number; core: boolean }
-export interface Building { x: number; y: number; z: number; src: string }
 
 const mod = (n: number) => ((n % 4) + 4) % 4
-export function columnRotate(x: number, z: number, r: number): [number, number] {
-  switch (mod(r)) {
-    case 1: return [z, -x]
-    case 2: return [-x, -z]
-    case 3: return [-z, x]
-    default: return [x, z]
-  }
-}
 export function columnRectsOverlap(a: ColumnRect, b: ColumnRect, tolerance = 0.08): boolean {
   return Math.min(a[2], b[2]) - Math.max(a[0], b[0]) > tolerance &&
     Math.min(a[3], b[3]) - Math.max(a[1], b[1]) > tolerance
@@ -33,15 +27,6 @@ export function armColumnRect(x: number, z: number, d: number, from = 0, to = 32
   const x0 = x + a * from, x1 = x + a * to, z0 = z + b * from, z1 = z + b * to
   return [Math.min(x0, x1) - (a ? 0 : 10), Math.min(z0, z1) - (b ? 0 : 10),
     Math.max(x0, x1) + (a ? 0 : 10), Math.max(z0, z1) + (b ? 0 : 10)]
-}
-
-export function buildingFromPiece(src: string, x: number, y: number, z: number, yaw: number, s: number): Building | null {
-  const m = /\/(orb-hut-(?:bowl|peak)|tower05)-(turn|fork-a|fork-b|cross)(?:-(?:c84|c108|s132|s156))?(?:-groundtrim)?\.glb$/.exec(src)
-  if (!m) return null
-  const v = m[2]
-  const c = v === 'turn' || v === 'cross' ? [32, 32] : v === 'fork-a' ? [0, 32] : [0, 0]
-  const p = columnRotate(c[0], c[1], Math.round(yaw / 90))
-  return { x: x + p[0] * s, y, z: z + p[1] * s, src }
 }
 
 export function buildingsOf(day: PrebuiltDay, strings: readonly string[]): Building[] {
