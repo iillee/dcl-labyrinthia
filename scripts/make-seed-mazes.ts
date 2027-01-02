@@ -32,8 +32,8 @@ import { Building, buildingsOf, fillSites, finishSeed, Raise, placedOf, planWall
 
 const MAZES = Number(process.argv[2] ?? 12)
 const OUT = 'src/data/seedMazes.json'
-/** Cisterns and towers per seed, where the rules allow them. */
-const CISTERNS = 4, TOWERS = 5, LIFTS = 2
+/** Cisterns, towers and huts per seed, where the rules allow them. */
+const CISTERNS = 4, TOWERS = 5, LIFTS = 2, HUTS = 2
 /** Metres between two gates of one seed, and tiles to walk from a gate to its orb: orb 2 is in sight, orb 3 is a search, orb 5 a long way down. */
 const GATE_GAP = 100, ORB_WALK = [2, 6, 5, 9]
 /** The last stage: all orbs are home. */
@@ -352,10 +352,10 @@ function shrink(m: Maze, sites: Site[][], rims: DeckNode[][]): Maze | null {
     [[], [], [...rings(2, 0), ...star(s3, gate[2][0], gate[2].slice(1), 2)], [], path(s3, door3, orb5, 4), []],
     [[], [], [...rings(3, 0, 2), ...star(s4, gate[3][0], [gate[3][1], m.orbs[2][1]], 2)], [...rings(3, 2), ...star(s4, gate[3][2], [gate[3][0], m.orbs[3][1]], 3)], [], []],
   ]
-  // The first gate, the orbs, the bowls and the light stay under open sky. The other gates stand in a hut, like the daily game's d20s.
-  const open = (i: number): Building[] => m.orbs.filter(([s]) => s === i + 1).map(([, n]) => ({ x: n.cx, z: n.cz, top: n.y + 0.5 })).concat(i ? [] : [m.light], i ? [] : m.bowls.map(([x, z, top]) => ({ x, z, top })), i < 2 ? [sites[i][0]] : [])
+  // No gate, orb, bowl or exit is ever inside a tower or hut (Luke).
+  const open = (i: number): Building[] => m.orbs.filter(([s]) => s === i + 1).map(([, n]) => ({ x: n.cx, z: n.cz, top: n.y + 0.5 })).concat(i ? [] : [m.light], i ? [] : m.bowls.map(([x, z, top]) => ({ x, z, top })), sites[i])
   const seeds: Seed[] = []
-  for (let i = 0; i < 4; i++) { const t = trim(m.seeds[i], need[i], SIZE.map(r => r[i]), i ? sites[i] : [...sites[i], m.light, m.deep], { towers: TOWERS, lifts: LIFTS, huts: sites[i].slice(i < 2 ? 1 : 0), avoid: open(i) }); if (!t || !grows(t.net.nodes)) return null; seeds.push(t) }
+  for (let i = 0; i < 4; i++) { const t = trim(m.seeds[i], need[i], SIZE.map(r => r[i]), i ? sites[i] : [...sites[i], m.light, m.deep], { towers: TOWERS, lifts: LIFTS, huts: HUTS, avoid: open(i) }); if (!t || !grows(t.net.nodes)) return null; seeds.push(t) }
   // Everything still in place, and still one walk.
   const at = seeds.map(s => new Map(s.net.nodes.map(n => [spotKey(n), n])))
   const same = (i: number, n: DeckNode) => at[i].get(spotKey(n)), all = (i: number, a: DeckNode, to: DeckNode[], stage: number) => {
@@ -369,6 +369,8 @@ function shrink(m: Maze, sites: Site[][], rims: DeckNode[][]): Maze | null {
   if (sites.some((l, i) => l.some(g => !rowsAt(seeds[i].day.bw, [g.x, g.z, g.top])))) return null
   if (!rowsAt(seeds[0].day.bw, [m.light.x, m.light.z, m.light.top]) || !openSky(seeds[0], m.light)) return null
   if (![[1, m.orbs[1][1]], [3, m.orbs[2][1]], [3, m.orbs[3][1]], [2, orb5]].every(([i, n]) => seeds[i as number].spots.has(spotKey(n as DeckNode)))) return null
+  // The daily level's own huts count too.
+  if (seeds.some((s, i) => open(i).some(p => s.net.nodes.some(n => (n.kind === 'tower' || n.kind === 'hut') && Math.abs(n.hutX - p.x) < 36 && Math.abs(n.hutZ - p.z) < 36 && p.top > n.y - 2 && p.top < n.y + 200)))) return null
   if (!openSky(seeds[0], sites[0][0]) || !openSky(seeds[1], sites[1][0])) return null
   if (steps(seeds[0], [same(0, g12)!], 1).size + steps(seeds[1], [same(1, gate[1][0])!], 1).size > EARLY) return null
   const first = seeds[0].net.nodes.find(n => spotKey(n) === spotKey(m.orbs[0][1]))

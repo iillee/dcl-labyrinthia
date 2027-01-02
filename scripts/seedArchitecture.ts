@@ -147,8 +147,8 @@ export function planFills(tiles: Placed[], buildings: Building[], picks: Cistern
   return all.slice(0, Math.round(all.length * FILL))
 }
 
-/** Towers and huts to add. huts: holes with a gate. avoid: orbs, bowls and the like, which stay in the open. */
-export interface Raise { towers: number; /** So many of the towers are tall ones on a low deck: their updraft is the way back up. */ lifts: number; huts: Building[]; avoid: Building[] }
+/** Towers and huts to add. avoid: gates, orbs, bowls and the exit, which are never inside a building (Luke). */
+export interface Raise { towers: number; /** So many of the towers are tall ones on a low deck: their updraft is the way back up. */ lifts: number; huts: number; avoid: Building[] }
 /** Nothing is built above this height, as in the daily levels (cityPlan.ts). */
 const LIFT_DECK = 120, LIFT_HEIGHT = 108
 const CEILING = 329.5, TOWER_RISE = 6.05
@@ -194,24 +194,26 @@ function raiseBuildings(day: PrebuiltDay, strings: string[], boxSets: number[][]
     raised.push(h); out.push(h)
   }
   const near = (h: Building) => raised.some(o => same(o, h) && Math.abs(o.x - h.x) <= 2 * CELL + 0.01 && Math.abs(o.z - h.z) <= 2 * CELL + 0.01)
-  for (const h of plan.huts) if (quarters(h).every(Boolean) && clear(h, HUT_HEIGHT) && !near(h) && !plan.avoid.some(p => same(p, h) && Math.abs(p.x - h.x) < RAISED_HALF + 8 && Math.abs(p.z - h.z) < RAISED_HALF + 8)) put(h, v => 'assets/models/infill/orb-hut-peak-' + v + '.glb')
-
+  const inUse = (h: Building) => plan.avoid.some(p => Math.abs(p.top - h.top) < 8 && Math.abs(p.x - h.x) < RAISED_HALF + 12 && Math.abs(p.z - h.z) < RAISED_HALF + 12)
   const hash = (h: Building, k: number) => { const v = Math.sin(seed * 0.61 + h.x * 12.9898 + h.z * 78.233 + h.top * 3.7 + k * 17.17) * 43758.5453; return v - Math.floor(v) }
   const used = new Map<string, number>(), capped: Building[] = []
   const holes = fillSites(tiles, standing, [], seed).sort((a, b) => hash(a, 0) - hash(b, 0))
+  const roofBeside = (h: Building) => flats.some(o => same(o, h) && Math.hypot(o.x - h.x, o.z - h.z) > 1 && Math.abs(o.x - h.x) + Math.abs(o.z - h.z) <= CELL + 1)
+  const huts: Building[] = []
+  const addHuts = () => { for (const h of holes) if (huts.length < plan.huts && quarters(h).every(Boolean) && !near(h) && !inUse(h) && !roofBeside(h) && clear(h, HUT_HEIGHT)) { put(h, v => 'assets/models/infill/orb-hut-peak-' + v + '.glb'); huts.push(h) } }
   for (const lift of [true, false]) for (const h of holes) {
     if (capped.length >= (lift ? plan.lifts : plan.towers)) break
     if (lift && h.top > LIFT_DECK) continue
     if (!quarters(h).every(Boolean) || near(h)) continue
-    if ([...plan.avoid, ...plan.huts].some(p => Math.abs(p.top - h.top) < 8 && Math.abs(p.x - h.x) < RAISED_HALF + 12 && Math.abs(p.z - h.z) < RAISED_HALF + 12)) continue
-    // No roof right beside it.
-    if (flats.some(o => same(o, h) && Math.hypot(o.x - h.x, o.z - h.z) > 1 && Math.abs(o.x - h.x) + Math.abs(o.z - h.z) <= CELL + 1)) continue
+    if (inUse(h) || roofBeside(h)) continue
     const fits = TOWER_HEIGHT_VARIANTS.filter(v => (!lift || v.height >= LIFT_HEIGHT) && h.top + v.height + TOWER_RISE <= CEILING && clear(h, v.height)).sort((a, b) => (used.get(a.id) ?? 0) - (used.get(b.id) ?? 0) || hash(h, a.height) - hash(h, b.height))[0]
     if (!fits) continue
     used.set(fits.id, (used.get(fits.id) ?? 0) + 1)
     put(h, v => towerModelSrc(v, fits.id)); capped.push(h)
     cb.push(CB_KIND_ROOF, intern(CONFIG.infillTypologies.raisedPavilionCapSrc), h.x, r3(h.top - 0.5), h.z, 0, 2, 3, 0, r3(h.top - 0.5 - 31))
   }
+  addHuts()
+  for (const h of huts) if (!flats.some(o => same(o, h) && Math.hypot(o.x - h.x, o.z - h.z) < 1)) bw.push(intern(CONFIG.pinkzone.flatTileSrc), h.x, r3(h.top - 0.5), h.z, 0, 2, 1, -1, 0, 0)
   for (let i = 0; i < day.bw.length; i += 10) if (!capped.some(h => Math.hypot(h.x - day.bw[i + 1], h.z - day.bw[i + 3]) < 1 && Math.abs(h.top - 0.5 - day.bw[i + 2]) < 1)) bw.push(...day.bw.slice(i, i + 10))
   return { day: { ...day, lt, cb, bw }, raised: out }
 }
@@ -256,7 +258,6 @@ export function finishSeed(day: PrebuiltDay, hadWalls: WallSpot[], never: Set<st
   if (raise) ({ day, raised } = raiseBuildings(day, strings, boxSets, seed, raise))
   const nodes = new DeckNetwork(day, strings, boxSets).nodes, tiles = placedOf(nodes)
   let buildings = buildingsOf(day, nodes)
-  // A hut with a gate in it still needs its platform.
   const floors = buildingsOf(day, []), more = must.filter(m => !floors.some(b => Math.hypot(b.x - m.x, b.z - m.z) < 4 && Math.abs(b.top - m.top) < 1)), built = [...buildings, ...more.filter(m => !buildings.some(b => Math.hypot(b.x - m.x, b.z - m.z) < 4 && Math.abs(b.top - m.top) < 1))]
   const picks = planCisterns(hadPools, tiles, built, seed, cisterns)
   let filled = planFills(tiles, built, picks, seed).filter(f => !raised.some(h => Math.abs(h.top - f.top) < 1 && Math.abs(h.x - f.x) + Math.abs(h.z - f.z) <= CELL + 1))

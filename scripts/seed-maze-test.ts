@@ -34,7 +34,7 @@ function sideHosts(net: DeckNetwork, n: DeckNode): DeckNode[] {
 
 const quarters = (net: DeckNetwork, n: DeckNode) => n.kind !== 'tower' && n.kind !== 'hut' ? [] : net.nodes.filter(m => m.kind === n.kind && Math.abs(m.hutX - n.hutX) < 0.1 && Math.abs(m.hutZ - n.hutZ) < 0.1 && Math.abs(m.y - n.y) < 0.1)
 const shapesDone = new Map<string, string[]>()
-/** Walk with the real collision meshes from one quarter of a tower or hut to the other three, and to the middle if a gate stands there. */
+/** Walk with the real collision meshes from one quarter of a tower or hut to the other three, and to the middle. */
 function walkThrough(parts: number[], h: { x: number; z: number; top: number }, middle: boolean): string[] {
   const near: number[][] = []
   for (let i = 0; i < parts.length; i += 8) if (Math.abs(parts[i + 2] + 0.5 - h.top) < 1 && Math.abs(parts[i + 1] - h.x) < 110 && Math.abs(parts[i + 3] - h.z) < 110) near.push(parts.slice(i, i + 6))
@@ -143,8 +143,10 @@ data.mazes.forEach((maze, mi) => {
     for (const n of net.nodes) if (n.kind === 'tower') heights.add(/(?:-([cs]\d+))?\.glb$/.exec(n.src)![1] ?? 'full')
     for (const h of raised.values()) {
       if (h.kind === 'tower') count.towers++; else count.huts++
-      const gate = maze.gates.some(g => g.id.includes(String(i + 1)) && Math.hypot(g.at[0] - h.x, g.at[2] - h.z) < 1 && Math.abs(g.at[1] - h.top) < 1)
-      assert.deepEqual(walkThrough(p, h, gate), [], `maze ${mi + 1} S${i + 1}: you cannot walk through the ${h.kind} at ${[h.x, h.top, h.z].map(Math.round)}`)
+      // No d20, ball, bowl or exit inside (Luke).
+      const things = [...maze.gates.filter(g => g.id.includes(String(i + 1))).map(g => ['gate ' + g.id, g.at] as const), ...maze.orbs.filter(o => o[0] === i + 1).map(o => ['ball', o.slice(1, 4)] as const), ...(i ? [] : [...maze.bowls.map(b => ['bowl', b] as const), ['exit', maze.light] as const])]
+      for (const [what, [x, y, z]] of things) assert(Math.abs(x - h.x) > 36 || Math.abs(z - h.z) > 36 || y < h.top - 2 || y > h.top + 200, `maze ${mi + 1} S${i + 1}: ${what} inside a ${h.kind}`)
+      assert.deepEqual(walkThrough(p, h, h.kind === 'hut'), [], `maze ${mi + 1} S${i + 1}: you cannot walk through the ${h.kind} at ${[h.x, h.top, h.z].map(Math.round)}`)
     }
     count.roofs += roofs
     assert(maze.seeds[i].pools.length / 5 >= 3, `maze ${mi + 1} S${i + 1}: fewer than three cisterns`)

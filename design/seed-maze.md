@@ -139,7 +139,7 @@ Luke: use the old podium system that puts the d20s into an infill void.
 - A gate no longer stands on a walkway. It needs a hole with walkways on all four sides, at the same spot and height in both of its seeds. That hole is a building in both, and the d20 stands on its roof.
 - The podium is the daily game's own (`treasure()` in `src/level/treasure.ts`): three steps, 16, 12 and 8 m wide, in the gradient of the level you are in.
 - All sizes above still hold. Gate 1-2 is now at most 136 m from bowl 1.
-- The gates that open later stand inside a hut where there is room for one, like the daily game's d20s. Gate 1-2 stays under open sky.
+- No d20, ball, bowl or exit is ever inside a tower or hut (Luke, 2027-01-01). Huts stand over other holes, up to two per seed, with a floor in the middle. Before, most later gates stood inside a hut, as in the daily game.
 
 ### Buildings and cisterns back (2027-01-01)
 
@@ -151,7 +151,7 @@ What was lost: the small seeds are cut from the top of the daily levels, and tho
 |---|---|---|
 | Cisterns | 2 | 4 (at least 3) |
 | Towers | about 1, one height | 3 to 4, all five heights |
-| Huts | 0 | about 1 |
+| Huts | 0 | up to 2 |
 | Towers, huts and filled holes together | not counted | 13 to 27 |
 
 - Towers and huts follow the daily rules (`assignInfillTypologies` in `cityPlan.ts`): walkways on four sides, open sky above, not beside another tower, no connector tile on the inner sides. See `raiseBuildings` in `scripts/seedArchitecture.ts`.
