@@ -976,7 +976,15 @@ function dropEnclosed(footprints: Footprint[], near?: { x: number; z: number; ra
 // ─── Still pieces for the scrolling ripples (waterLapScroll.ts) ─────────────
 
 /** A flat plane: centre, size, turn, and where each of its corners lies in the picture. */
-export interface LapPiece { x: number; z: number; sx: number; sz: number; yaw: number; layer: number; uvs: number[]; /** Size along world x and z. */ wx: number; wz: number }
+export interface LapPiece { x: number; z: number; sx: number; sz: number; yaw: number; layer: number; uvs: number[]; /** Size along world x and z. */ wx: number; wz: number; /** A square at an outer corner. */ outer?: boolean }
+
+/** Frames of the curved corner (scripts/make-water-lap-corners.ts): grid x grid of them, each with a margin of this part of its width. */
+export const ROUND = { grid: 8, margin: 0.06 }
+/** Where the corner square lies in its frame. */
+export const ROUND_UVS = (() => { const a = ROUND.margin / (1 + 2 * ROUND.margin) / ROUND.grid, b = (1 + ROUND.margin) / (1 + 2 * ROUND.margin) / ROUND.grid; return [a, a, a, b, b, b, b, a, b, a, b, b, a, b, a, a] })()
+/** Frame, and its offset in the picture, when the strips have slid by `phase`. Their lines lie a quarter and three quarters out. */
+export const roundFrame = (phase: number): number => Math.floor(((phase * 2 + 0.5) % 1) * ROUND.grid * ROUND.grid)
+export const roundOffset = (frame: number): [number, number] => [(frame % ROUND.grid) / ROUND.grid, 1 - (Math.floor(frame / ROUND.grid) + 1) / ROUND.grid]
 
 /** UVs for both sides of an SDK plane, from its corners bottom left, top left, top right, bottom right. */
 function planeUvs(bl: number[], tl: number[], tr: number[], br: number[]): number[] {
@@ -1011,7 +1019,7 @@ export function planLapPieces(segs: LapSeg[], widths: readonly number[], along: 
       square(c, s, planeUvs([s / along, 0], [0, 0], [0, s / out], [0, 0]))
     }
     // v = distance to the farther of the two walls' lines.
-    for (const c of outer) square(c, w, planeUvs([0, 0], [0, v], [w / along, v], [0, v]))
+    for (const c of outer) { square(c, w, planeUvs([0, 0], [0, v], [w / along, v], [0, v])); pieces[pieces.length - 1].outer = true }
     segs.forEach((s, i) => {
       const len = s.len - cut[i][0] - cut[i][1], shift = (cut[i][0] - cut[i][1]) / 2, onX = s.nz !== 0
       const n = len < along / 8 ? 0 : Math.max(1, Math.round(4 * len / along)) / 4, from = (Math.round(Math.abs(s.x * 3 + s.z * 7)) % 4) / 4

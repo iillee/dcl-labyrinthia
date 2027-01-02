@@ -5,7 +5,9 @@
  *    loses strength each time it slides off the end of one; the Explorer has no separate fade picture for a material.
  *  - Farther away there is one strip per edge instead.
  *  - A corner is one square per layer. A plane is two triangles that meet on the line from its inner to its outer corner, so
- *    with the right UVs the ripples of both walls meet there at 45 degrees, at outer and inner corners alike.
+ *    with the right UVs the ripples of both walls meet there at 45 degrees.
+ *  - Ripples run round an outer corner in a curve (Luke). A scrolling picture cannot do that, so near ones are a single square
+ *    that plays 64 drawn frames, in step with the strips. They are the only thing this file repaints while you stand still.
  *  - The picture has a plain joint at every quarter, where strips and corners connect.
  */
 import { engine, Entity, EasingFunction, Material, MaterialTransparencyMode, MeshRenderer, TextureMovementType, TextureWrapMode, Transform, Tween } from '@dcl/sdk/ecs'
@@ -13,20 +15,23 @@ import { Color4, Quaternion, Vector2, Vector3 } from '@dcl/sdk/math'
 import { CONFIG } from '../config'
 import type { Placed } from '../level/generator'
 import { getWaterLevel, isWaterDraining, waterAt } from './water'
-import { LapPiece, planLapPieces, planLapSegments } from './waterLapPlan'
+import { LapPiece, planLapPieces, planLapSegments, ROUND_UVS, roundFrame, roundOffset } from './waterLapPlan'
 
-const SRC = 'assets/images/water-lap-scroll.png'
+const SRC = 'assets/images/water-lap-scroll.png', ROUND_SRC = 'assets/images/water-lap-round.png'
 const LIFT = 0.06
 /** Repeats in one tween: hours of scrolling. */
 const LAPS = 2000
+/** The strips slide on the Explorer's clock and the curves on ours: seconds until both are set alike again. */
+const RESYNC_S = 30
 
-interface Shown { e: Entity; alpha: number }
+interface Shown { e: Entity; alpha: number; round: boolean }
 let root: Entity | null = null
 const shown = new Map<string, Shown>()
 const spare: Entity[] = []
 /** How far the picture has slid, in repeats. New pieces start here, so they join the ripples next to them. */
 let phase = 0
 let fast = false
+let frame = -1, sinceSync = 0
 
 function keyOf(p: LapPiece): string {
   return [p.x, p.z, p.sx, p.sz, p.yaw, p.layer].map(v => v.toFixed(2)).join() + p.uvs.join()
@@ -38,9 +43,10 @@ function slide(e: Entity): void {
     duration: LAPS * cycle * 1000, easingFunction: EasingFunction.EF_LINEAR, playing: true,
   })
 }
-function paint(e: Entity, alpha: number): void {
+function paint(e: Entity, alpha: number, round: boolean): void {
+  const [u, v] = round ? roundOffset(frame) : [0, -phase]
   Material.setPbrMaterial(e, {
-    texture: Material.Texture.Common({ src: SRC, wrapMode: TextureWrapMode.TWM_REPEAT, offset: Vector2.create(0, -phase) }),
+    texture: Material.Texture.Common({ src: round ? ROUND_SRC : SRC, wrapMode: round ? TextureWrapMode.TWM_CLAMP : TextureWrapMode.TWM_REPEAT, offset: Vector2.create(u, v) }),
     albedoColor: Color4.create(0.87, 0.98, 1, alpha), metallic: 0, roughness: 1, specularIntensity: 0,
     transparencyMode: MaterialTransparencyMode.MTM_ALPHA_BLEND, castShadows: false,
   })
@@ -70,27 +76,35 @@ function fade(d: number): number {
 export function stepLapScroll(dt: number): void {
   const draining = isWaterDraining(), cfg = CONFIG.water.lap
   phase = (phase + dt / (fast ? cfg.drainCycleS : cfg.cycleS)) % 1
-  if (draining !== fast) { fast = draining; for (const s of shown.values()) slide(s.e) }
+  sinceSync += dt
+  if (draining !== fast || sinceSync > RESYNC_S) { fast = draining; sinceSync = 0; for (const s of shown.values()) if (!s.round) slide(s.e) }
+  const f = roundFrame(phase)
+  if (f !== frame) { frame = f; for (const s of shown.values()) if (s.round) paint(s.e, s.alpha, true) }
   if (root === null) { root = engine.addEntity(); Transform.create(root) }
   const y = getWaterLevel() + LIFT
   if (Transform.get(root).position.y !== y) Transform.getMutable(root).position.y = y
 }
 /** The shoreline around the player has changed: keep what stays, and move only the rest. */
 export function rebuildLapScroll(tiles: Placed[], px: number, pz: number): number {
-  const cfg = CONFIG.water.lap, want = new Map<string, { p: LapPiece; alpha: number }>()
+  const cfg = CONFIG.water.lap, want = new Map<string, { p: LapPiece; alpha: number; round: boolean }>()
   const layers = [...cfg.layers, cfg.farLayer], far = cfg.layers.length
   const near = planLapPieces(planLapSegments(tiles, waterAt, { x: px, z: pz, range: cfg.scrollRangeM }), layers.map(l => l.width), cfg.pictureAlong, cfg.pictureOut)
     .map(p => ({ p, d: distance(p, px, pz) })).filter(({ p, d }) => d < cfg.scrollRangeM && (p.layer === far) === (d > cfg.detailM)).sort((a, b) => a.d - b.d)
-  for (const { p, d } of near.slice(0, cfg.scrollPool)) want.set(keyOf(p), { p, alpha: layers[p.layer].alpha * fade(d) })
+  // One curve instead of the squares of all layers.
+  const curved = ({ p }: { p: LapPiece }) => !!p.outer && p.layer !== far
+  for (const { p, d } of near.filter(n => !curved(n) || n.p.layer === far - 1).slice(0, cfg.scrollPool)) {
+    const round = curved({ p }), piece = round ? { ...p, uvs: ROUND_UVS } : p
+    want.set(keyOf(piece), { p: piece, alpha: (round ? 1 : layers[p.layer].alpha) * fade(d), round })
+  }
   for (const [key, s] of shown) if (!want.has(key)) drop(key, s)
-  for (const [key, { p, alpha }] of want) {
+  for (const [key, { p, alpha, round }] of want) {
     let s = shown.get(key)
     if (s && s.alpha === alpha) continue
     const fresh = !s
-    if (!s) { s = { e: place(p), alpha }; shown.set(key, s) }
+    if (!s) { s = { e: place(p), alpha, round }; shown.set(key, s) }
     s.alpha = alpha
-    paint(s.e, alpha)
-    if (fresh) slide(s.e)
+    paint(s.e, alpha, round)
+    if (fresh && !round) slide(s.e)
   }
   return shown.size
 }

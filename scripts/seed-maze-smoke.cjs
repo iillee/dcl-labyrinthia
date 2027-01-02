@@ -212,6 +212,7 @@ async function main() {
   // Every seed has its own water, plants and lily pads; what hangs in a seed moves with it.
   const shownSrc = re => [...a.ecs.engine.getEntitiesWith(a.ecs.GltfContainer, a.ecs.Transform)].filter(([e, g, t]) => re.test(g.src) && worldY(a, e) > 0 && t.scale.x > 0).map(([, g]) => g.src)
   const counts = []
+  let curved = 0
   const look = async (theme, suffix) => {
     await step(a, 40); assert.equal(a.theme.getTheme(), theme)
     const moss = shownSrc(/\/props\/moss/), pads = shownSrc(/\/Lily/)
@@ -229,15 +230,17 @@ async function main() {
     assert(ripples.length > 4, ripples.length + ' ripples in S' + a.mazeState.seed)
     for (const [e] of ripples) assert(Math.abs(worldY(a, e) - a.water.getWaterLevel()) < 0.3, 'ripple at ' + worldY(a, e))
     // They are still strips: only the picture slides, and the Explorer does that. All pictures are in step.
-    const slides = ripples.map(([e]) => a.ecs.Tween.get(e).mode.textureMove); assert(slides.every(s => s && s.end.y < s.start.y), 'the picture slides outwards')
-    assert(ripples.length <= 260, ripples.length + ' ripple strips'); const before = JSON.stringify(ripples.map(r => r[3]))
-    await step(a, 10); assert.equal(JSON.stringify(ripples.map(([e]) => T.get(e))), before, 'ripple strips stay where they are')
+    const curves = ripples.filter(([, , m]) => /water-lap-round/.test(JSON.stringify(m))), strips = ripples.filter(r => !curves.includes(r)), pictures = () => curves.map(([e]) => JSON.stringify(a.ecs.Material.get(e)))
+    const slides = strips.map(([e]) => a.ecs.Tween.get(e).mode.textureMove); assert(slides.every(s => s && s.end.y < s.start.y), 'the picture slides outwards')
+    assert(ripples.length <= 260, ripples.length + ' ripple strips'); const before = JSON.stringify(ripples.map(r => r[3])), drawn = pictures()
+    await step(a, 10); if (curves.length) assert.notDeepEqual(pictures(), drawn, 'the curves play'); curved += curves.length
+    assert.equal(JSON.stringify(ripples.map(([e]) => T.get(e))), before, 'ripple strips stay where they are')
     counts.push(ripples.length)
     // A model preloaded with AssetLoad and recoloured with GltfNodeModifiers breaks the Explorer's clean-up on reload.
     for (const [, l] of a.ecs.engine.getEntitiesWith(a.ecs.AssetLoad)) assert(!l.assets.some(s => /\.glb$/.test(s)), 'preloaded model')
   }
   await look('default', ''); await jump(a, '1-2'); await look('sunset', '-mint'); await jump(a, '2-3'); await look('neon', '-gold'); await jump(a, '3-4'); await look('blue', '-lime'); await jump(a, '3-4'); await jump(a, '1-3'); await look('default', '')
-  console.log('ripple strips around the gates:', counts.join(', '))
+  console.log('ripple strips around the gates:', counts.join(', '), '- curved corners:', curved); assert(curved > 5)
   // Cistern water belongs to the seed that is showing.
   for (const s of [1, 2]) {
     if (a.mazeState.seed !== s) await jump(a, '1-2')
