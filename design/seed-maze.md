@@ -71,7 +71,20 @@ Luke after playing the one-orb puzzle: could not see the bowl or the ball, and i
 
 `scripts/make-seed-mazes.ts` picks the levels, `src/seedMaze/orb.ts` runs the orbs, `npm run seed-maze-test` proves for all 12 mazes that each orb and bowl can be reached at its own water level and not before. To see a stage: `npx tsx scripts/seed-maze-render.ts out.png 1 0` (maze 1, water stage 0 to 3).
 
-Cost: about 1,170 to 1,240 models per maze, was 853 in maze 1.
+### Grows with depth (2027-01-01)
+
+Luke: the scale is too big for the beginning; as we go deeper it should get larger and larger and harder and harder.
+
+| Stage | Tiles you can reach, before | Now | Hardest walk now |
+|---|---|---|---|
+| start | 8 | 8 | orb 1 to its bowl |
+| after bowl 1 | 94 to 165 | at most 60 | bowl 1 to gate 1-2, 6 or 7 tiles |
+| after bowl 2 | 406 to 523 | 205 to 230 | find S4; gates and bowl 3 lie about 6 tiles apart [agent-decided] |
+| after bowl 3 | 441 to 550 | 335 to 365 | the white light, at least 7 tiles from bowl 3, usually about 10 (was 3 to 12) [agent-decided] |
+
+All four seeds now reach down to the last water level. The limits are at the top of `scripts/make-seed-mazes.ts` (SIZE, EARLY, GROW, WALKS, LIGHT_WALK); `npm run seed-maze-test` checks them. A tower always keeps the tiles around it, so no wall stands alone.
+
+Cost: about 770 to 850 models per maze, was 1,170 to 1,240.
 
 ### Life and throwing (2027-01-01)
 

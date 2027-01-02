@@ -12,6 +12,7 @@ import type { SeedMazeTable } from '../src/seedMaze/layout'
 const data = JSON.parse(readFileSync('src/data/seedMazes.json', 'utf8')) as SeedMazeTable
 for (const s of data.strings) for (const f of s.includes('/') ? [s] : ['', '-mint', '-gold', '-lime'].map(c => 'assets/models/props/moss-' + s + c + '.glb')) assert(existsSync(f), f)
 let plants = 0
+const sizes: number[][] = []
 let joins = 0, tiles = 0, props = 0, shifts = 0, under = 0, walls = 0, doors = 0, pools = 0, farGate = 0, farBowl = 0
 const DX = [0, 1, 0, -1], DZ = [1, 0, -1, 0]
 /** 1 = on the grid shifted by half a tile. */
@@ -133,6 +134,11 @@ data.mazes.forEach((maze, mi) => {
   assert.equal(stages[1].get(orbs[1]), 'S1>S2', name)
   assert(!explore(W[2], id => !/4/.test(id)).has(orbs[2]), name + ': orb 3 needs S4')
   assert(light && stages[3].has(light) && !stages[2].has(light) && light.y + 0.5 < W[2], name + ': the light comes last')
+  // Small at first, larger with every drop of the water, in every seed; the last walk is long.
+  const size = stages.map(s => s.size)
+  assert(size[0] <= 12 && size[1] <= 60 && size[2] >= size[1] * 3 && size[2] <= 260 && size[3] >= size[2] * 1.25, `${name}: reachable tiles ${size.join(' ')}`)
+  for (const [i, net] of nets.entries()) assert(net.nodes.filter(n => stages[3].has(n) && !stages[2].has(n)).length >= 10, `${name}: S${i + 1} does not grow at the end`)
+  sizes.push(size)
   // Lesson 2 in sight of lesson 1: the first gate is close to both bowls and under open sky.
   const g12 = maze.gates.find(g => g.id === '1-2')!, apart = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[2] - b[2])
   assert(apart(g12.at, maze.bowls[0]) <= 150, name + ': first gate too far'); assert(apart(g12.at, maze.orbs[1].slice(1)) <= 200, name + ': orb 2 too far from the gate')
@@ -144,5 +150,6 @@ data.mazes.forEach((maze, mi) => {
 console.log(`${data.mazes.length} mazes, ${tiles} tiles, ${joins} joins, ${props} walls and roofs attached, ${shifts} grid-shift connectors, ${under} places where a walkway passes under one on the other grid, no walkway cut, every gate reachable both ways`)
 console.log(`${walls} walls of which ${doors} with a doorway, each on a path; ${pools} cistern pools, all closed in`)
 console.log(`puzzles: in every maze each orb and bowl can be reached at its own water level and not before; first gate at most ${Math.round(farGate)} m from bowl 1 and ${Math.round(farBowl)} m from bowl 2`)
+console.log(`reachable tiles per stage: ${sizes.map(s => s.join(' > ')).join(', ')}`)
 console.log(`${plants} hanging plants, all attached`)
 console.log('[SeedMazeTest] passed')
