@@ -1097,6 +1097,11 @@ export const CONFIG = {
     nearUpdateHz: 20,
     farUpdateHz: 6,
     nearDistance: 75,
+    /** Beyond this distance (m) flying gulls are moved by Decentraland's tweens: smooth at any scene speed (Luke, Jan 2). */
+    tweenDistance: 40,
+    /** Such a bird plans this far ahead (s), and its tween runs on for another tweenSpare in case the next one is late. */
+    tweenStep: 0.5,
+    tweenSpare: 0.25,
     cullDistance: 260,
     /** Scale gulls down over this distance (m) before the cull boundary. */
     cullFadeDistance: 30,

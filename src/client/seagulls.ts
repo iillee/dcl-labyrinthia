@@ -4,7 +4,8 @@
  * Performance rules:
  * - Zero per-frame heap allocations (all vectors, quaternions, and WindSample reused).
  * - Distance culling beyond CONFIG.seagulls.cullDistance, fading scale before hiding and pausing the Animator.
- * - Visible gulls render smoothly every frame between throttled brain updates.
+ * - Flying gulls beyond CONFIG.seagulls.tweenDistance are moved by the engine (Tween); their brain only sets the next point.
+ * - Nearer gulls render smoothly every frame between throttled brain updates.
  * - Two-tier staggered LOD update rates (20 Hz near / 6 Hz far).
  * - Capped Animator clip switches per tick (CONFIG.seagulls.maxAnimChangesPerTick),
  *   with flee flushes prioritized so scaring a perched bird always reacts instantly.
@@ -14,6 +15,8 @@
 import {
   AudioSource,
   Animator,
+  EasingFunction,
+  Tween,
   VisibilityComponent,
   GltfContainerLoadingState,
   LoadingState,
@@ -42,6 +45,7 @@ import {
   updateWorldWater,
   stepGull,
   pushOutOfObstacles,
+  isPointInsideObstacle,
   Solids,
   addTilePerches,
   enforceGullSupport,
@@ -98,6 +102,13 @@ interface GullSlot {
   emitting: boolean
   audioWanted: boolean
   audioDistance: number
+  /** Moved by a Tween: seconds since it was set, until the next one, and its full length. 0 = not tweened. */
+  tweenAge: number; tweenStep: number; tweenTotal: number
+  tx: number; ty: number; tz: number
+  /** Yaw, pitch, bank and scale at the start and the end of the tween. */
+  tweenFrom: number[]; tweenTo: number[]
+  /** The last stretch before the scene draws it again. */
+  tweenLast: boolean
 }
 
 interface MossSwaySlot {
@@ -337,6 +348,84 @@ function writeGullRender(s: GullSlot, distSq: number, hasPlayer: boolean): void 
   tr.scale.x = scale
   tr.scale.y = scale
   tr.scale.z = scale
+}
+
+const flying = (g: GullAgent): boolean => g.state === 'flap' || g.state === 'glide'
+
+/** Is the straight line from where the bird is drawn to x, y, z free of walls? */
+function lineFree(s: GullSlot, x: number, y: number, z: number): boolean {
+  const n = Math.max(1, Math.ceil(Math.hypot(x - s.rx, y - s.ry, z - s.rz)))
+  for (let i = 1; i <= n; i++) if (isPointInsideObstacle(world!, s.rx + (x - s.rx) * i / n, s.ry + (y - s.ry) * i / n, s.rz + (z - s.rz) * i / n, 0.3)) return false
+  return true
+}
+
+const HANDOVER_S = 0.1
+/**
+ * Let the bird think ahead and give the engine the way there. The start is spelled out: when a tween is replaced, the Explorer
+ * first puts the old one at its end (TweenerPool.cs). For the same reason the last one before the scene takes over has no
+ * spare length: it only coasts to where the bird will be.
+ */
+function setGullTween(s: GullSlot, distSq: number, hasPlayer: boolean, last = false): void {
+  const g = s.agent, cfg = CONFIG.seagulls
+  let step = last ? HANDOVER_S : 0
+  // Half a second in one line, or less if that line would cut a corner or the bird does something else.
+  for (const t = cfg.tweenStep / 3; !last && step < cfg.tweenStep - 0.01 && flying(g); step += t) {
+    if (step > 0 && !lineFree(s, g.x + g.vx * t, g.y + g.vy * t, g.z + g.vz * t)) break
+    think(g, t)
+  }
+  let spare = last ? HANDOVER_S : cfg.tweenSpare
+  if (!last && !flying(g) || !lineFree(s, g.x + g.vx * spare, g.y + g.vy * spare, g.z + g.vz * spare)) spare = 0
+  s.tweenAge = 0; s.tweenStep = step; s.tweenTotal = last ? step : step + spare; s.tweenLast = last
+  s.bx = s.rx; s.by = s.ry; s.bz = s.rz
+  s.tx = g.x + g.vx * spare; s.ty = g.y + g.vy * spare; s.tz = g.z + g.vz * spare
+  s.sampleX = g.x; s.sampleY = g.y; s.sampleZ = g.z
+  const scale = g.scale * gullFade(distSq, hasPlayer), from = s.tweenFrom, to = s.tweenTo
+  from[0] = s.rYaw; from[1] = s.rPitch; from[2] = s.rBank; from[3] = Transform.getOrNull(s.entity)?.scale.x ?? scale
+  to[0] = s.rYaw + renderWrap(g.yaw - s.rYaw); to[1] = g.pitch; to[2] = g.bank; to[3] = scale
+  setEulerYXZInto(from[0], from[1], from[2], Q_OUT)
+  const turned = Quaternion.create(Q_OUT.x, Q_OUT.y, Q_OUT.z, Q_OUT.w)
+  setEulerYXZInto(to[0], to[1], to[2], Q_OUT)
+  Tween.createOrReplace(s.entity, {
+    mode: { $case: 'moveRotateScale', moveRotateScale: {
+      positionStart: Vector3.create(s.bx, s.by, s.bz), positionEnd: Vector3.create(s.tx, s.ty, s.tz),
+      rotationStart: turned, rotationEnd: Quaternion.create(Q_OUT.x, Q_OUT.y, Q_OUT.z, Q_OUT.w),
+      scaleStart: Vector3.create(from[3], from[3], from[3]), scaleEnd: Vector3.create(scale, scale, scale),
+    } },
+    duration: s.tweenTotal * 1000, easingFunction: EasingFunction.EF_LINEAR, playing: true,
+  })
+}
+
+/** Back to being drawn by the scene, from where it is now. */
+function endGullTween(s: GullSlot): void {
+  if (s.tweenStep === 0) return
+  s.tweenStep = 0
+  Tween.deleteFrom(s.entity)
+  const g = s.agent
+  s.bx = s.rx; s.by = s.ry; s.bz = s.rz
+  s.ox = 0; s.oy = 0; s.oz = 0
+  s.mvx = g.vx; s.mvy = g.vy; s.mvz = g.vz
+  s.renderAge = 0; s.renderGrounded = false; s.renderLanding = false; s.renderPerch = g.perchIdx
+  s.sampleX = g.x; s.sampleY = g.y; s.sampleZ = g.z
+}
+
+/** True if the engine moves this bird in this frame. */
+function tweenGull(s: GullSlot, dt: number, distSq: number, hasPlayer: boolean): boolean {
+  const g = s.agent, d = CONFIG.seagulls.tweenDistance
+  if (s.tweenStep > 0) {
+    s.tweenAge += dt
+    const u = Math.min(1, s.tweenAge / s.tweenTotal)
+    s.rx = s.bx + (s.tx - s.bx) * u; s.ry = s.by + (s.ty - s.by) * u; s.rz = s.bz + (s.tz - s.bz) * u
+    const a = s.tweenFrom, b = s.tweenTo
+    s.rYaw = a[0] + (b[0] - a[0]) * u; s.rPitch = a[1] + (b[1] - a[1]) * u; s.rBank = a[2] + (b[2] - a[2]) * u
+    if (s.tweenAge < s.tweenStep) return true
+    // Its brain and the drawn bird are together again: go on, or hand over.
+    if (!s.tweenLast) { setGullTween(s, distSq, hasPlayer, !flying(g) || distSq < (d - 6) * (d - 6)); return true }
+    endGullTween(s); s.accumDt = HANDOVER_S
+    return false
+  }
+  if (!hasPlayer || !flying(g) || distSq < d * d || s.fading || s.braking) return false
+  setGullTween(s, distSq, hasPlayer)
+  return true
 }
 
 function smoothGullRotation(s: GullSlot, alpha: number): void {
@@ -1144,6 +1233,7 @@ function seagullAndWindSystem(dt: number): void {
 
       if (hasPlayer && distSq >= cullDistSq) {
         if (s.visible) {
+          endGullTween(s)
           s.visible = false
           const tr = Transform.getMutableOrNull(s.entity)
           if (tr) { tr.scale.x = 0; tr.scale.y = 0; tr.scale.z = 0 }
@@ -1178,10 +1268,11 @@ function seagullAndWindSystem(dt: number): void {
         resetGullRender(s)
       }
 
-      if (!reappeared) evaluateGullRender(s, frameDt)
+      const tweened = !reappeared && tweenGull(s, frameDt, distSq, hasPlayer)
+      if (!reappeared && !tweened) evaluateGullRender(s, frameDt)
 
       s.accumDt += dt
-      if (s.accumDt + 1e-6 >= interval) {
+      if (!tweened && s.accumDt + 1e-6 >= interval) {
         // Preserve fractional remainder so the brain keeps its configured rate.
         const stepDt = reappeared ? interval : s.accumDt
         s.accumDt = 0
@@ -1199,13 +1290,13 @@ function seagullAndWindSystem(dt: number): void {
         }
       }
 
-      if (!reappeared) {
+      if (!reappeared && !tweened) {
         // Keep rotations continuous; landing rotations respond a little faster to the planned curve.
         smoothGullRotation(s, s.renderLanding ? nearTurn : near ? nearTurn : farTurn)
       }
       if (!reappeared) updateClipFade(s, frameDt)
       const rdx = g.x - px, rdy = g.y - py, rdz = g.z - pz
-      writeGullRender(s, hasPlayer ? rdx * rdx + rdy * rdy + rdz * rdz : 0, hasPlayer)
+      if (!tweened) writeGullRender(s, hasPlayer ? rdx * rdx + rdy * rdy + rdz * rdz : 0, hasPlayer)
 
       if (g.clip !== s.activeClip && (g.urgentAnim || animChanges < cfg.maxAnimChangesPerTick)) {
         crossfadeClip(s, g.clip)
@@ -1408,6 +1499,7 @@ export function buildSeagulls(
       fadeFrom: ALL_CLIPS.map(() => 0), fadeTarget: g.clip,
       braking: false, brakeTime: 0,
       emitting: false, audioWanted: false, audioDistance: Infinity,
+      tweenAge: 0, tweenStep: 0, tweenTotal: 0, tx: 0, ty: 0, tz: 0, tweenFrom: [0, 0, 0, 0], tweenTo: [0, 0, 0, 0], tweenLast: false,
     })
   }
 }
@@ -1428,6 +1520,7 @@ export function syncSeagullsForTeleport(px: number, py: number, pz: number): voi
   for (let i = 0; i < slots.length; i++) {
     const s = slots[i]
     const g = s.agent
+    endGullTween(s)
     const dx = g.x - px
     const dy = g.y - py
     const dz = g.z - pz

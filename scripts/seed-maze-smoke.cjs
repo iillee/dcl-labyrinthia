@@ -174,6 +174,25 @@ async function main() {
   // Lesson 5: the last orb lies far down in S3.
   assert.deepEqual(beams(), []); put(a, L.LIGHT.x, L.LIGHT.y + L.PAD_TOP, L.LIGHT.z); await step(a, 2); assert(!a.win.isWinModalOpen(), 'no finish before orb 5')
   await go([['1-3', 3]]); assert.deepEqual(beams(), spot(L.ORBS[4])); await take(a, 4); assert.equal(a.key.getHeldKeyColor(), 'yellow'); await go([['1-3', 1]]); await seat(a, 4); await drained(a, 5)
+  { // Gulls far away are moved by the engine, each tween from where the last one has got to; near ones by the scene.
+    await step(a, 40)
+    const last = new Map(), dt = 0.05; let set = 0, worst = 0, near = 0
+    for (let i = 0; i < 240; i++) {
+      await step(a, 1, dt)
+      const me = T.get(a.ecs.engine.PlayerEntity).position
+      for (const [e, g] of find(a, a.ecs.GltfContainer)) {
+        if (!g.src.includes('seagull')) continue
+        const tw = a.ecs.Tween.getOrNull(e), old = last.get(e)
+        if (!tw) { last.delete(e); continue }
+        const m = tw.mode.moveRotateScale, p = m.positionStart, key = JSON.stringify(m)
+        if (old && old.key === key) { old.age += dt; continue }
+        set++; if (Math.hypot(p.x - me.x, p.y - me.y, p.z - me.z) < 30) near++
+        for (const v of [m.positionStart, m.positionEnd, m.rotationStart, m.rotationEnd, m.scaleEnd]) for (const k in v) assert(Number.isFinite(v[k]))
+        if (old && !old.underway) { const u = Math.min(1, (old.age + dt) / old.total); worst = Math.max(worst, Math.hypot(...['x', 'y', 'z'].map(k => old.m.positionStart[k] + (old.m.positionEnd[k] - old.m.positionStart[k]) * u - p[k]))) }
+        last.set(e, { key, m, underway: i === 0, age: 0, total: tw.duration / 1000 })
+      }
+    }
+    console.log('gull tweens:', set, 'largest gap between two', worst.toFixed(3), 'm, started within 30 m:', near); assert(set > 50); assert(worst < 0.05); assert.equal(near, 0) }
   // Updrafts: one light in each dry tower of the seed that is showing, never above its roof, and it pushes you up.
   const force = () => a.ecs.PhysicsCombinedForce.getOrNull(a.ecs.engine.PlayerEntity)?.vector?.y ?? 0
   const lights = () => find(a, a.ecs.Billboard, T).filter(([, , t]) => isLift(t)).map(([e, , t]) => ({ ...where(a, e), h: t.scale.y })).filter(p => p.y > 0)
