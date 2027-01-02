@@ -6,8 +6,9 @@
  *  - Farther away there is one strip per edge instead.
  *  - A corner is one square per layer. A plane is two triangles that meet on the line from its inner to its outer corner, so
  *    with the right UVs the ripples of both walls meet there at 45 degrees.
- *  - Ripples run round an outer corner in a curve (Luke). A scrolling picture cannot do that, so near ones are a single square
- *    that plays 64 drawn frames, in step with the strips. They are the only thing this file repaints while you stand still.
+ *  - Ripples run round an outer corner in a curve (Luke). A scrolling picture cannot do that, so each is a single square that
+ *    plays 64 drawn frames, in step with the strips; far ones every other frame. It is the same piece at any distance, so it
+ *    never changes shape as you come closer. Curves are the only thing this file repaints while you stand still.
  *  - The picture has a plain joint at every quarter, where strips and corners connect.
  */
 import { engine, Entity, EasingFunction, Material, MaterialTransparencyMode, MeshRenderer, TextureMovementType, TextureWrapMode, Transform, Tween } from '@dcl/sdk/ecs'
@@ -24,7 +25,10 @@ const LAPS = 2000
 /** The strips slide on the Explorer's clock and the curves on ours: seconds until both are set alike again. */
 const RESYNC_S = 30
 
-interface Shown { e: Entity; alpha: number; round: boolean }
+/** A far curve skips to every such frame: at most 5 cm behind the strips, from 45 m away or more. */
+const FAR_FRAMES = 2
+
+interface Shown { e: Entity; alpha: number; round: boolean; far: boolean }
 let root: Entity | null = null
 const shown = new Map<string, Shown>()
 const spare: Entity[] = []
@@ -79,29 +83,29 @@ export function stepLapScroll(dt: number): void {
   sinceSync += dt
   if (draining !== fast || sinceSync > RESYNC_S) { fast = draining; sinceSync = 0; for (const s of shown.values()) if (!s.round) slide(s.e) }
   const f = roundFrame(phase)
-  if (f !== frame) { frame = f; for (const s of shown.values()) if (s.round) paint(s.e, s.alpha, true) }
+  if (f !== frame) { frame = f; for (const s of shown.values()) if (s.round && (!s.far || f % FAR_FRAMES === 0)) paint(s.e, s.alpha, true) }
   if (root === null) { root = engine.addEntity(); Transform.create(root) }
   const y = getWaterLevel() + LIFT
   if (Transform.get(root).position.y !== y) Transform.getMutable(root).position.y = y
 }
 /** The shoreline around the player has changed: keep what stays, and move only the rest. */
 export function rebuildLapScroll(tiles: Placed[], px: number, pz: number): number {
-  const cfg = CONFIG.water.lap, want = new Map<string, { p: LapPiece; alpha: number; round: boolean }>()
+  const cfg = CONFIG.water.lap, want = new Map<string, { p: LapPiece; alpha: number; round: boolean; far: boolean }>()
   const layers = [...cfg.layers, cfg.farLayer], far = cfg.layers.length
+  // One curve per outer corner, near or far, instead of the squares of all layers.
   const near = planLapPieces(planLapSegments(tiles, waterAt, { x: px, z: pz, range: cfg.scrollRangeM }), layers.map(l => l.width), cfg.pictureAlong, cfg.pictureOut)
-    .map(p => ({ p, d: distance(p, px, pz) })).filter(({ p, d }) => d < cfg.scrollRangeM && (p.layer === far) === (d > cfg.detailM)).sort((a, b) => a.d - b.d)
-  // One curve instead of the squares of all layers.
-  const curved = ({ p }: { p: LapPiece }) => !!p.outer && p.layer !== far
-  for (const { p, d } of near.filter(n => !curved(n) || n.p.layer === far - 1).slice(0, cfg.scrollPool)) {
-    const round = curved({ p }), piece = round ? { ...p, uvs: ROUND_UVS } : p
-    want.set(keyOf(piece), { p: piece, alpha: (round ? 1 : layers[p.layer].alpha) * fade(d), round })
+    .map(p => ({ p, d: distance(p, px, pz) })).filter(({ p, d }) => d < cfg.scrollRangeM && (p.outer ? p.layer === far - 1 : (p.layer === far) === (d > cfg.detailM))).sort((a, b) => a.d - b.d)
+  for (const { p, d } of near.slice(0, cfg.scrollPool)) {
+    const round = !!p.outer, piece = round ? { ...p, uvs: ROUND_UVS } : p
+    want.set(keyOf(piece), { p: piece, alpha: (round ? 1 : layers[p.layer].alpha) * fade(d), round, far: d > cfg.detailM })
   }
   for (const [key, s] of shown) if (!want.has(key)) drop(key, s)
-  for (const [key, { p, alpha, round }] of want) {
+  for (const [key, { p, alpha, round, far }] of want) {
     let s = shown.get(key)
+    if (s) s.far = far
     if (s && s.alpha === alpha) continue
     const fresh = !s
-    if (!s) { s = { e: place(p), alpha, round }; shown.set(key, s) }
+    if (!s) { s = { e: place(p), alpha, round, far }; shown.set(key, s) }
     s.alpha = alpha
     paint(s.e, alpha, round)
     if (fresh && !round) slide(s.e)

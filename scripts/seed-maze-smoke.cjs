@@ -231,7 +231,7 @@ async function main() {
   // Every seed has its own water, plants and lily pads; what hangs in a seed moves with it.
   const shownSrc = re => [...a.ecs.engine.getEntitiesWith(a.ecs.GltfContainer, a.ecs.Transform)].filter(([e, g, t]) => re.test(g.src) && worldY(a, e) > 0 && t.scale.x > 0).map(([, g]) => g.src)
   const counts = []
-  let curved = 0
+  let curved = 0, farCurves = 0, most = 0
   const look = async (theme, suffix) => {
     await step(a, 40); assert.equal(a.theme.getTheme(), theme)
     const moss = shownSrc(/\/props\/moss/), pads = shownSrc(/\/Lily/)
@@ -253,13 +253,17 @@ async function main() {
     const slides = strips.map(([e]) => a.ecs.Tween.get(e).mode.textureMove); assert(slides.every(s => s && s.end.y < s.start.y), 'the picture slides outwards')
     assert(ripples.length <= 260, ripples.length + ' ripple strips'); const before = JSON.stringify(ripples.map(r => r[3])), drawn = pictures()
     await step(a, 10); if (curves.length) assert.notDeepEqual(pictures(), drawn, 'the curves play'); curved += curves.length
+    { // Corners far away are the same curves, with no square in their place, so nothing changes shape as you come closer.
+      const me = T.get(a.ecs.engine.PlayerEntity).position, corner = ([e]) => { const t = T.get(e), q = t.rotation, yaw = 2 * Math.atan2(Math.hypot(q.y, q.z), Math.hypot(q.x, q.w)); return { x: t.position.x, z: t.position.z, s: t.scale.x, sq: Math.abs(t.scale.x - t.scale.y) < 1e-6, yaw } }
+      const cs = curves.map(corner); farCurves += cs.filter(c => Math.hypot(c.x - me.x, c.z - me.z) > 50).length; most = Math.max(most, cs.length)
+      for (const s of strips.map(corner)) assert(!s.sq || !cs.some(c => Math.hypot(c.x - s.x, c.z - s.z) < 0.8), 'a square under a curve') }
     assert.equal(JSON.stringify(ripples.map(([e]) => T.get(e))), before, 'ripple strips stay where they are')
     counts.push(ripples.length)
     // A model preloaded with AssetLoad and recoloured with GltfNodeModifiers breaks the Explorer's clean-up on reload.
     for (const [, l] of a.ecs.engine.getEntitiesWith(a.ecs.AssetLoad)) assert(!l.assets.some(s => /\.glb$/.test(s)), 'preloaded model')
   }
   await look('default', ''); await jump(a, '1-2'); await look('sunset', '-mint'); await jump(a, '2-3'); await look('neon', '-gold'); await jump(a, '3-4'); await look('blue', '-lime'); await jump(a, '3-4'); await jump(a, '1-3'); await look('default', '')
-  console.log('ripple strips around the gates:', counts.join(', '), '- curved corners:', curved); assert(curved > 5)
+  console.log('ripple strips around the gates:', counts.join(', '), '- curved corners:', curved, 'far:', farCurves, 'most at once:', most); assert(curved > 5); assert(farCurves > 5)
   // Cistern water belongs to the seed that is showing.
   for (const s of [1, 2]) {
     if (a.mazeState.seed !== s) await jump(a, '1-2')
