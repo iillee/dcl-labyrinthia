@@ -341,6 +341,19 @@ export const CONFIG = {
     /** Shoreline waves where water meets the orange traversal tiles (src/client/waterLap.ts). */
     lap: {
       enabled: true,
+      /** Still strips with a scrolling picture (client/waterLapScroll.ts, Luke Jan 1). false = the older moving pieces. */
+      scroll: true,
+      /** Strips per edge, narrow to wide, all from the wall (m). Where they overlap they add up: about 0.8, 0.55 and 0.25. */
+      layers: [{ width: 1.5, alpha: 0.55 }, { width: 2.5, alpha: 0.4 }, { width: 3.5, alpha: 0.25 }],
+      /** Farther away than detailM one strip per edge will do; beyond scrollRangeM there is none. It fades over the last quarter. */
+      farLayer: { width: 2.5, alpha: 0.6 },
+      detailM: 45,
+      scrollRangeM: 120,
+      /** Size of assets/images/water-lap-scroll.png in the world (m): along the shore, and out from it. It slides once per cycleS. */
+      pictureAlong: 23,
+      pictureOut: 3.2,
+      /** At most this many strips and corners. */
+      scrollPool: 260,
       /** Pooled shoreline tiles (each carries waves wave planes). Only the nearest edges to the player are shown. */
       pool: 60,
       /** Quarter-arc corner wraps (each corner uses waves x 2 cross-faded atlas frames). */

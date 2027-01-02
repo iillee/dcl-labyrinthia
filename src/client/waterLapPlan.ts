@@ -972,3 +972,55 @@ function dropEnclosed(footprints: Footprint[], near?: { x: number; z: number; ra
     return open[cellIndex(xs, px) * nz + cellIndex(zs, pz)] === 1
   }
 }
+
+// ─── Still pieces for the scrolling ripples (waterLapScroll.ts) ─────────────
+
+/** A flat plane: centre, size, turn, and where each of its corners lies in the picture. */
+export interface LapPiece { x: number; z: number; sx: number; sz: number; yaw: number; layer: number; uvs: number[]; /** Size along world x and z. */ wx: number; wz: number }
+
+/** UVs for both sides of an SDK plane, from its corners bottom left, top left, top right, bottom right. */
+function planeUvs(bl: number[], tl: number[], tr: number[], br: number[]): number[] {
+  return [bl, tl, tr, br, br, tr, tl, bl].flat().map(v => Math.round(v * 1e4) / 1e4)
+}
+
+/**
+ * Strips and corner squares for a shoreline, per layer (widths in metres, narrow to wide). v = distance from the wall over
+ * `out`, u = distance along it over about `along`. The picture has a plain joint at every quarter: strips run from one to
+ * another, a very short strip stays on one, and corners start at one, so the ripples always connect.
+ */
+export function planLapPieces(segs: LapSeg[], widths: readonly number[], along: number, out: number): LapPiece[] {
+  const pieces: LapPiece[] = []
+  const inner: { x: number; z: number; ox: number; oz: number; a: EndRef; b: EndRef }[] = []
+  forEachCornerPair(segs, (a, b) => {
+    if (classifyPair(a, b) === 'concave') inner.push({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, ox: a.nx + b.nx, oz: a.nz + b.nz, a, b })
+  })
+  const outer = planLapCorners(segs)
+  const ends = segs.map(() => [false, false])
+  for (const c of inner) for (const e of [c.a, c.b]) ends[e.seg][e.k] = true
+  // An edge between two inner corners is shared by both.
+  const room = (i: number): number => segs[i].len / (ends[i][0] && ends[i][1] ? 2 : 1)
+  widths.forEach((w, layer) => {
+    const cut = segs.map(() => [0, 0]), v = w / out
+    const square = (c: { x: number; z: number; ox: number; oz: number }, s: number, uvs: number[]): void => {
+      pieces.push({ x: c.x + c.ox * s / 2, z: c.z + c.oz * s / 2, sx: s, sz: s, yaw: cornerYaw(c.ox, c.oz), layer, uvs, wx: s, wz: s })
+    }
+    for (const c of inner) {
+      const s = Math.min(w, room(c.a.seg), room(c.b.seg))
+      cut[c.a.seg][c.a.k] = cut[c.b.seg][c.b.k] = s
+      // v = distance to the nearer of the two walls.
+      square(c, s, planeUvs([s / along, 0], [0, 0], [0, s / out], [0, 0]))
+    }
+    // v = distance to the farther of the two walls' lines.
+    for (const c of outer) square(c, w, planeUvs([0, 0], [0, v], [w / along, v], [0, v]))
+    segs.forEach((s, i) => {
+      const len = s.len - cut[i][0] - cut[i][1], shift = (cut[i][0] - cut[i][1]) / 2, onX = s.nz !== 0
+      const n = len < along / 8 ? 0 : Math.max(1, Math.round(4 * len / along)) / 4, from = (Math.round(Math.abs(s.x * 3 + s.z * 7)) % 4) / 4
+      if (len < 0.05) return
+      pieces.push({
+        x: s.x + s.nx * w / 2 + (onX ? shift : 0), z: s.z + s.nz * w / 2 + (onX ? 0 : shift), sx: len, sz: w, yaw: Math.round(Math.atan2(s.nx, s.nz) * 180 / Math.PI), layer,
+        uvs: planeUvs([from, 0], [from, v], [from + n, v], [from + n, 0]), wx: onX ? len : w, wz: onX ? w : len,
+      })
+    })
+  })
+  return pieces
+}

@@ -14,6 +14,8 @@
  *    plane never scales, so arcs never fatten).
  * Drain keeps the same wave language: faster outward travel, brighter, reaching a little further,
  * plus the shoreline water-ring bursts.
+ *
+ * CONFIG.water.lap.scroll replaces the moving planes by still strips with a scrolling picture: see waterLapScroll.ts.
  */
 import {
   engine, Entity, Transform, MeshRenderer, Material, MaterialTransparencyMode, TextureWrapMode,
@@ -22,6 +24,7 @@ import { Color4, Quaternion, Vector2, Vector3 } from '@dcl/sdk/math'
 import { CONFIG } from '../config'
 import { Placed } from '../level/generator'
 import { getWaterLevel, isWaterDraining, waterAt } from './water'
+import { clearLapScroll, rebuildLapScroll, stepLapScroll } from './waterLapScroll'
 import { LapCorner, LapSeg, planLapCorners, planLapSegments, splitLapTiles, trimPieceAtConcave, assignStickySlots } from './waterLapPlan'
 
 const HIDDEN = Vector3.create(0, -200, 0)
@@ -382,12 +385,28 @@ export function syncWaterLapForTeleport(x: number, z: number): void {
   if (built) lapSystem(0)
 }
 
+function scrollSystem(dt: number): void {
+  stepLapScroll(dt)
+  const view = viewXZ(), water = getWaterLevel()
+  if (!view || !tiles.length) return
+  if (Math.hypot(view.x - lastPx, view.z - lastPz) <= 6 && Math.abs(water - lastWater) <= 0.28) return
+  lastPx = view.x
+  lastPz = view.z
+  lastWater = water
+  const n = rebuildLapScroll(tiles, view.x, view.z)
+  if (!loggedShow && n) {
+    loggedShow = true
+    console.log('[WaterLap] showing ' + n + ' still strips and corners')
+  }
+}
+
 function lapSystem(dt: number): void {
   if (!CONFIG.water.enabled || !lapCfg().enabled) {
     hideAllWaves()
     for (const r of rings) { r.life = 0; hide(r.e) }
     return
   }
+  if (lapCfg().scroll) { scrollSystem(dt); return }
   clock += dt
   rebuildAge += dt
   animateShoreRings()
@@ -445,12 +464,13 @@ export function setLapLevel(next: Placed[]): void {
   for (const s of strips) { hide(s.e); s.painted = -1 }
   for (const s of corners) { hide(s.e); s.painted = -1 }
   for (const r of rings) { r.life = 0; hide(r.e) }
+  clearLapScroll()
 }
 
 export function setupWaterLap(): void {
   if (built || !CONFIG.water.enabled || !lapCfg().enabled) return
   built = true
-  ensurePool()
+  if (!lapCfg().scroll) ensurePool()
   engine.addSystem(lapSystem, 6, 'water-lap')
   console.log('[WaterLap] pool ' + strips.length + ' wave strips, ' + corners.length + ' corner frames, '
     + rings.length + ' rings')
