@@ -162,7 +162,7 @@ async function main() {
   put(a, L.BOWLS[1].x, L.BOWLS[1].y - 1.6, L.BOWLS[1].z); await step(a, 20); assert(!a.mazeState.carrying, 'the orb stays in the bowl')
   // Lesson 3. The light is not there yet.
   assert.deepEqual(beams(), [])
-  put(a, L.LIGHT.x, L.LIGHT.y, L.LIGHT.z); await step(a, 2); assert(!a.win.isWinModalOpen(), 'no finish before the last orb')
+  put(a, L.LIGHT.x, L.LIGHT.y + L.PAD_TOP, L.LIGHT.z); await step(a, 2); assert(!a.win.isWinModalOpen(), 'no finish before the last orb')
   await go([['1-3', 3], ['3-4', 4]]); await take(a, 2); assert.equal(a.key.getHeldKeyColor(), 'violet')
   await go([['2-4', 2], ['2-3', 3], ['1-3', 1]]); await seat(a, 2); await drained(a, 3); assert.deepEqual(beams(), spot(L.LIGHT), 'all orbs are home: only the exit has a beacon')
   { // The exit is a white d20 with a white beacon, near the top of the sky.
@@ -199,7 +199,7 @@ async function main() {
     // The daily podium under every d20 of this level, painted with this level's gradient at its own height.
     for (const w of [16, 12, 8]) {
       const steps = find(a, a.ecs.MeshRenderer, a.ecs.Material, T).filter(([e, , , t]) => t.scale.x === w && t.scale.z === w && worldY(a, e) > 0)
-      assert.equal(steps.length, L.GATES.filter(g => g.seeds.includes(a.mazeState.seed)).length, 'podium steps of ' + w + ' m')
+      assert.equal(steps.length, L.GATES.filter(g => g.seeds.includes(a.mazeState.seed)).length + (a.mazeState.seed === 1 ? 1 : 0), 'podium steps of ' + w + ' m')
       for (const [e, , m] of steps) { const c = m.material.pbr.albedoColor, want = a.render.heightGradientColor(worldY(a, e) + 0.15); assert(['r', 'g', 'b'].every(k => Math.abs(c[k] - want[k]) < 0.01), theme + ' podium colour') }
     }
     assert(shownSrc(/koi/i).length > 0, 'koi in S' + a.mazeState.seed); assert(shownSrc(/gull/i).length > 0, 'gulls in S' + a.mazeState.seed)
@@ -224,7 +224,7 @@ async function main() {
   // Drowned: back on the last deck, same seed.
   a.moves.length = 0; await step(a, 30); a.session.teleportPlayerToSpawn(); assert.equal(a.moves.length, 1); assert(a.moves[0].y > L.fallY(1))
   // The white light ends the run; the time goes to this maze's board.
-  put(a, L.LIGHT.x, L.LIGHT.y, L.LIGHT.z); await step(a, 2)
+  put(a, L.LIGHT.x, L.LIGHT.y + L.PAD_TOP, L.LIGHT.z); await step(a, 2)
   assert(a.win.isWinModalOpen()); assert(texts().includes('MAZE 1 COMPLETE!')); assert(texts().includes('Retry Maze 1?'))
   assert.equal(a.daily.getTimerState(), 'finished'); assert.equal(a.daily.getDailyLeaderboardEntries().length, 1)
   await jump(a, '1-3'); assert.equal(a.mazeState.seed, 3)

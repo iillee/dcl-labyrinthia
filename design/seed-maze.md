@@ -59,7 +59,7 @@ Luke after playing the one-orb puzzle: could not see the bowl or the ball, and i
 - One water height for all seeds. Every daily level already uses the same heights, so a seed is now the upper part of one daily level instead of cut-out pieces.
 - The start is the top deck of a small island, 7 m behind orb 1, looking over the orb to its bowl. The high city districts of the daily level can be seen from there, as in the daily game.
 - Gliding is back on (Luke). It cannot skip a lesson: what is not open yet is under water or in another seed.
-- Only the ball in play has a beacon (Luke). Bowls and gates have none. When the last ball is in its bowl, the exit appears: a white d20 with a white beacon (Luke, 2027-01-01). Walking under it or jumping into it finishes the run.
+- Only the ball in play has a beacon (Luke). Bowls and gates have none. When the last ball is in its bowl, the exit appears: a white d20 with a white beacon, on a podium on a filled hole like the gates (Luke, 2027-01-01). Walking under it or jumping into it finishes the run.
 - All three bowls are in S1. Walk over an orb to pick it up, F to drop it. It survives swaps, falls and drowning. Each player has their own orbs and water.
 
 | Water | What opens | Lesson |

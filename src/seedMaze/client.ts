@@ -140,12 +140,14 @@ function seedReady(seed: SeedId): boolean { return !loading.some(t => t.seed ===
 let landmark: Entity, exitOrb: Entity, exitBeam: Entity[]
 const allSeated = () => orbsSeated() >= ORBS.length
 function buildLandmark(): void {
+  // The podium is always there, under water until the last drop.
+  treasure({ layer: 0, x: LIGHT.x, z: LIGHT.z, top: LIGHT.y, reward: null, approachM: 0 }, Color4.create(0.86, 0.45, 0.3, 1), roots[1])
   landmark = engine.addEntity()
-  Transform.create(landmark, { parent: roots[1], position: Vector3.create(LIGHT.x, LIGHT.y, LIGHT.z), scale: Vector3.Zero() })
+  Transform.create(landmark, { parent: roots[1], position: Vector3.create(LIGHT.x, LIGHT.y + PAD_TOP, LIGHT.z), scale: Vector3.Zero() })
   const d20 = makeD20(landmark, 0, D20_HOVER, 0)
   exitOrb = d20.orb
   paintD20(d20, [1, 1, 1], CONFIG.seedMaze.exitGlow, CONFIG.seedMaze.exitEdgeGlow)
-  exitBeam = beam(landmark, CONFIG.key.beacon.topY - LIGHT.y, [1, 1, 1])
+  exitBeam = beam(landmark, CONFIG.key.beacon.topY - LIGHT.y - PAD_TOP, [1, 1, 1])
 }
 
 function makeD20(parent: Entity, x: number, y: number, z: number): { orb: Entity; wire: Entity } {

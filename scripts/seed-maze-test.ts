@@ -188,7 +188,7 @@ data.mazes.forEach((maze, mi) => {
     }
     return seen
   }
-  const name = `maze ${mi + 1}`, W = maze.waters, stages = W.map(w => explore(w)), light = nodeAt(1, maze.light)!
+  const name = `maze ${mi + 1}`, W = maze.waters, stages = W.map(w => explore(w)), exit = nets[0].nodes.filter(n => n.kind !== 'ramp' && Math.abs(n.y + 0.5 - maze.light[1]) < 0.1 && Math.abs(n.cx - maze.light[0]) <= 33 && Math.abs(n.cz - maze.light[2]) <= 33)
   assert.equal(W.length, 4); assert(W.every((w, i) => !i || w < W[i - 1]))
   assert.equal(maze.spawn[1], Math.max(...[...stages[0].keys()].filter(n => n.kind !== 'ramp').map(n => Math.round((n.y + 0.5) * 1000) / 1000)), name + ': the start is the highest deck of its island')
   for (const g of gates) for (const e of g.ends) assert(e.ring.every(n => stages[2].has(n)), `${name}: gate ${g.id} unreachable in S${e.s}`)
@@ -206,7 +206,9 @@ data.mazes.forEach((maze, mi) => {
   })
   assert.equal(stages[1].get(orbs[1]), 'S1>S2', name)
   assert(!explore(W[2], id => !/4/.test(id)).has(orbs[2]), name + ': orb 3 needs S4')
-  assert(light && stages[3].has(light) && !stages[2].has(light) && light.y + 0.5 < W[2], name + ': the light comes last')
+  assert(exit.length === 4 && exit.every(n => stages[3].has(n) && !stages[2].has(n)) && maze.light[1] < W[2], name + ': the exit comes last')
+  assert(maze.seeds[0].parts.some((v, k, p) => k % 8 === 0 && data.strings[v].endsWith('/pinkzone-tile-flat.glb') && Math.hypot(p[k + 1] - maze.light[0], p[k + 2] + 0.5 - maze.light[1], p[k + 3] - maze.light[2]) < 0.1), name + ': the exit podium has no platform')
+  assert(!nets[0].nodes.some(m => m.y > maze.light[1] + 0.5 && Math.abs(m.cx - maze.light[0]) < 42 && Math.abs(m.cz - maze.light[2]) < 42), name + ': the exit is covered')
   // Small at first, larger with every drop of the water, in every seed; the last walk is long.
   const size = stages.map(s => s.size)
   assert(size[0] <= 12 && size[1] <= 60 && size[2] >= size[1] * 3 && size[2] <= 260 && size[3] >= size[2] * 1.25, `${name}: reachable tiles ${size.join(' ')}`)
