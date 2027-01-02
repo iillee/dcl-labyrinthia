@@ -63,6 +63,11 @@ function placeTris(flat: number[], ex: number, ey: number, ez: number, rot: numb
     else { wx = ex + CELL - V; wz = ez + U }
     return [wx, ey + y * s, wz]
   }
+  return solidMesh(flat, toWorld, tile)
+}
+
+/** A solid from local collider triangles (9 numbers each). */
+export function solidMesh(flat: ArrayLike<number>, toWorld: (u: number, y: number, v: number) => [number, number, number], tile: Placed): SolidMesh {
   const tris: SolidTri[] = []
   const m: SolidMesh = { tris, minx: Infinity, maxx: -Infinity, miny: Infinity, maxy: -Infinity, minz: Infinity, maxz: -Infinity, tile }
   for (let i = 0; i < flat.length; i += 9) {

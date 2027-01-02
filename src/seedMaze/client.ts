@@ -21,6 +21,7 @@ import { getRestartNonce, onLevelBuilt, setupDaily } from '../level/daily'
 import { reportSpawnTeleport, setOtherRespawn } from '../level/session'
 import { info } from '../level/state'
 import { finishOtherRun } from '../level/winGate'
+import { enterSeed, plantSeed, SEED_THEMES, setupLife } from './life'
 import { holdAgain, orbsSeated, orbSystem, resetOrbs, setupOrbs, show } from './orb'
 import {
   BOWL_SRC, BOWLS, clearOfGate, D20_HOVER, fallY, floorUnder, Gate, GATES, jumpsIntoGate, LIGHT, ORBS, otherSeed, PAD_STEPS, PAD_TOP,
@@ -30,8 +31,7 @@ import { EXPIRE_MS, HEARTBEAT_S, room } from './net'
 import { mazeState } from './state'
 
 const PARKED_Y = -5000
-/** Luke: the three original act gradients (orange, yellow, pink) and a blue one for S4. d20s use the original act colours. */
-const GRADIENTS: Record<SeedId, string> = { 1: 'default', 2: 'sunset', 3: 'neon', 4: 'blue' }
+/** d20s use the original act colours. */
 const COLORS: Record<SeedId, readonly [number, number, number]> = { 1: D20_ACT_COLORS.A, 2: D20_ACT_COLORS.C, 3: D20_ACT_COLORS.B, 4: [0.15, 0.5, 1] }
 /** A tile that never reports as loaded gets its collider after this long anyway. */
 const LOAD_MAX_S = 20
@@ -66,7 +66,7 @@ let holdWait = 0
 function seedMaterial(seed: SeedId, y: number): PBMaterial {
   const { minY, maxY, uvSpan } = CONFIG.heightGradient, span = maxY - minY
   const texture = Material.Texture.Common({
-    src: 'assets/textures/height-gradient-' + GRADIENTS[seed] + '.png',
+    src: 'assets/textures/height-gradient-' + SEED_THEMES[seed] + '.png',
     wrapMode: TextureWrapMode.TWM_CLAMP,
     filterMode: TextureFilterMode.TFM_BILINEAR,
     offset: Vector2.create(0, (y - minY) / span),
@@ -85,6 +85,7 @@ function buildSeed(seed: SeedId): void {
   const root = engine.addEntity()
   Transform.create(root, { position: Vector3.create(0, seed === active ? 0 : PARKED_Y, 0) })
   roots[seed] = root
+  const ents: Entity[] = []
   for (const t of partsFor(seed)) {
     const e = engine.addEntity()
     Transform.create(e, {
@@ -94,6 +95,7 @@ function buildSeed(seed: SeedId): void {
       scale: Vector3.create(t.scale, t.scale, t.scale),
     })
     GltfContainer.create(e, { src: t.src, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
+    ents.push(e)
     const body = { path: CONFIG.tileNodePath, material: seedMaterial(seed, t.y) }
     GltfNodeModifiers.create(e, { modifiers: t.src === BOWL_SRC ? [body, { path: 'bowl', material: bowlMaterial(t.x, t.z) }] : [body] })
     for (let i = 0; i < t.boxes.length; i += 6) {
@@ -103,6 +105,7 @@ function buildSeed(seed: SeedId): void {
     }
     if (t.solid) loading.push({ e, seed, writes: 0, age: 0 })
   }
+  plantSeed(seed, root, ents)
   // Cistern water as in level/cisterns.ts: surface, lower planes, and an invisible floor to swim on.
   for (const p of poolsFor(seed)) {
     for (const e of [spawnStillWater(p.x, p.y, p.z, p.sx, p.sz), ...spawnPoolLayers(p.x, p.y, p.z, p.sx, p.sz)]) Transform.getMutable(e).parent = root
@@ -191,6 +194,7 @@ function showSeed(next: SeedId): void {
   active = next
   mazeState.seed = next
   setPoolSurfaces(poolsFor(next))
+  enterSeed(next)
   showGates()
   reportSeed()
   updateHiddenPlayers()
@@ -358,6 +362,7 @@ export function setupSeedMaze(): void {
   showGates()
   fillWater()
   setPoolSurfaces(poolsFor(active))
+  setupLife()
   limitJumps()
   setupDaily()
   restartSeen = getRestartNonce()

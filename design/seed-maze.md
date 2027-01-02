@@ -73,6 +73,21 @@ Luke after playing the one-orb puzzle: could not see the bowl or the ball, and i
 
 Cost: about 1,170 to 1,240 models per maze, was 853 in maze 1.
 
+### Life and throwing (2027-01-01)
+
+Luke: every level its own water colour, plants and lily pads, "just reference what we had in the base game"; fish, dragonflies, birds and audio back; throwing back.
+
+| Seed | Blocks | Water | Plants and pads |
+|---|---|---|---|
+| S1 | orange | blue | green |
+| S2 | yellow | purple | mint |
+| S3 | pink | cyan | gold |
+| S4 | blue | pink | lime [agent-decided] |
+
+S1 to S3 are the daily game's three themes. S4's theme is `blue` in `src/client/themeState.ts`; `node scripts/make-blue-theme.cjs` makes its models. `src/seedMaze/life.ts` handles all of it, koi, dragonflies, gulls and wind included.
+
+Throwing is the daily game's (`CONFIG.key.throw`): tap F drops, hold F charges, too long fumbles. `src/seedMaze/ball.ts` flies and rolls the orb against every model in the seed. A thrown orb stays in the seed it was thrown in; out of the water it comes back to the last deck it passed.
+
 ### What to watch in the playtest
 
 - Is the first orb and bowl obvious within a few seconds?

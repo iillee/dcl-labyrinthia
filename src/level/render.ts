@@ -221,6 +221,7 @@ const HEIGHT_GRADIENT_TEX: Record<Theme, string> = {
   default: 'assets/textures/height-gradient-default.png',
   neon: 'assets/textures/height-gradient-neon.png',
   sunset: 'assets/textures/height-gradient-sunset.png',
+  blue: 'assets/textures/height-gradient-blue.png',
 }
 const HEIGHT_GRADIENT_STOPS: Record<Theme, readonly [number, number, number, number][]> = {
   default: [
@@ -239,6 +240,11 @@ const HEIGHT_GRADIENT_STOPS: Record<Theme, readonly [number, number, number, num
     [0.00, 184 / 255,  41 / 255,  94 / 255],
     [0.52, 255 / 255, 122 / 255,  47 / 255],
     [1.00, 255 / 255, 224 / 255,   0 / 255],
+  ],
+  blue: [
+    [0.00,  12 / 255,  36 / 255, 102 / 255],
+    [0.50,  31 / 255, 124 / 255, 240 / 255],
+    [1.00, 116 / 255, 220 / 255, 255 / 255],
   ],
 }
 /** Evaluates the active theme's height gradient at worldY (used for plain pier extension boxes). */

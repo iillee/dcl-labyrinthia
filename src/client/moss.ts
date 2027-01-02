@@ -69,7 +69,7 @@ const MODEL_HANG: Record<Model, number> = {
   'corner': 3.0,
 }
 
-const SRC: Record<Theme, Record<Model, string>> = {
+export const MOSS_SRC: Record<Theme, Record<Model, string>> = {
   default: {
     'drape-a': 'assets/models/props/moss-drape-a.glb',
     'drape-b': 'assets/models/props/moss-drape-b.glb',
@@ -87,6 +87,12 @@ const SRC: Record<Theme, Record<Model, string>> = {
     'drape-b': 'assets/models/props/moss-drape-b-mint.glb',
     'tuft-a': 'assets/models/props/moss-tuft-a-mint.glb',
     'corner': 'assets/models/props/moss-corner-mint.glb',
+  },
+  blue: {
+    'drape-a': 'assets/models/props/moss-drape-a-lime.glb',
+    'drape-b': 'assets/models/props/moss-drape-b-lime.glb',
+    'tuft-a': 'assets/models/props/moss-tuft-a-lime.glb',
+    'corner': 'assets/models/props/moss-corner-lime.glb',
   },
 }
 
@@ -647,7 +653,7 @@ function spawnOneMoss(s: MossSpot): void {
     rotation: Quaternion.fromEulerDegrees(0, s.yaw, 0),
     scale: Vector3.create(s.sx, groundTrimMossScaleY(s.model, s.y, s.sy), s.sz),
   })
-  GltfContainer.create(e, { src: SRC[getTheme()][s.model], visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
+  GltfContainer.create(e, { src: MOSS_SRC[getTheme()][s.model], visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
   spawned.push({ e, model: s.model })
 }
 
@@ -720,6 +726,6 @@ export function clearMoss(): void {
 onThemeChange((theme) => {
   for (const s of spawned) {
     const g = GltfContainer.getMutableOrNull(s.e)
-    if (g) deferThemePaint(s.e, () => { const gg = GltfContainer.getMutableOrNull(s.e); if (gg) gg.src = SRC[getTheme()][s.model] })
+    if (g) deferThemePaint(s.e, () => { const gg = GltfContainer.getMutableOrNull(s.e); if (gg) gg.src = MOSS_SRC[getTheme()][s.model] })
   }
 })

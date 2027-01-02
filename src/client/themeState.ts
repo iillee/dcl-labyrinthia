@@ -9,7 +9,8 @@ import { beginThemeRipple } from './themeRipple'
  *   -> 'default' ...
  * Kept free of imports so any module can read the theme without import cycles.
  */
-export type Theme = 'default' | 'neon' | 'sunset'
+/** 'blue' is the fourth level of the seed maze; the daily game never uses it. */
+export type Theme = 'default' | 'neon' | 'sunset' | 'blue'
 
 export const SCHEMES: Record<Exclude<Theme, 'default'>, {
   blocks: [number, number, number]
@@ -31,6 +32,13 @@ export const SCHEMES: Record<Exclude<Theme, 'default'>, {
     water: { r: 67 / 255, g: 22 / 255, b: 143 / 255 },
     /** Lily pads: mint teal #2EE8B6 (LilyPad_01-mint.glb / PiratesPack_TX-mint.png). */
     lilyHex: '#2EE8B6',
+  },
+  blue: {
+    blocks: [0.15, 0.5, 1],
+    /** Water #FF5FA8, pink against the blue blocks. */
+    water: { r: 1, g: 95 / 255, b: 168 / 255 },
+    /** Lily pads and hanging plants: lime (scripts/make-blue-theme.cjs). */
+    lilyHex: '#A6F03C',
   },
 }
 

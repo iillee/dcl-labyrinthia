@@ -12,7 +12,7 @@
     "gen-test": "tsx scripts/gen-test.ts",
     "shift-test": "tsx scripts/shift-test.ts 1 200",
     "make-seed-mazes": "tsx scripts/make-seed-mazes.ts",
-    "seed-maze-test": "tsx scripts/seed-maze-test.ts && node scripts/seed-maze-smoke.cjs",
+    "seed-maze-test": "tsx scripts/seed-maze-test.ts && tsx scripts/seed-maze-ball-test.ts && node scripts/seed-maze-smoke.cjs",
     "typecheck": "tsc --noEmit",
     "smoke": "node scripts/run-bundle.cjs client",
     "upgrade-sdk": "npm install --save-dev @dcl/sdk@auth-server",

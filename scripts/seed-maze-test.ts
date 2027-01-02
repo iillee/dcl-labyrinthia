@@ -6,10 +6,12 @@ import { DeckNetwork, DeckNode } from '../src/level/deckEnds'
 import { CELL, MAZE_ORIGIN } from '../src/level/generator'
 import { auditPathWalls } from '../src/level/pathDoors'
 import { PrebuiltDay } from '../src/level/prebuiltTypes'
+import { auditVegetation } from '../src/level/vegetationSupport'
 import type { SeedMazeTable } from '../src/seedMaze/layout'
 
 const data = JSON.parse(readFileSync('src/data/seedMazes.json', 'utf8')) as SeedMazeTable
-for (const s of data.strings) assert(existsSync(s), s)
+for (const s of data.strings) for (const f of s.includes('/') ? [s] : ['', '-mint', '-gold', '-lime'].map(c => 'assets/models/props/moss-' + s + c + '.glb')) assert(existsSync(f), f)
+let plants = 0
 let joins = 0, tiles = 0, props = 0, shifts = 0, under = 0, walls = 0, doors = 0, pools = 0, farGate = 0, farBowl = 0
 const DX = [0, 1, 0, -1], DZ = [1, 0, -1, 0]
 /** 1 = on the grid shifted by half a tile. */
@@ -42,6 +44,10 @@ data.mazes.forEach((maze, mi) => {
     assert.deepEqual(contacts.filter(c => c.status === 'closed').map(c => [c.wall.src, c.wall.x, c.wall.y, c.wall.z]), [], at + ': wall across a path')
     assert.deepEqual(auditCisterns(day, data.strings), [], at + ': open cistern')
     assert(water.length, at + ': no cistern')
+    // Every plant hangs from something in its own seed.
+    const q = maze.seeds[si].plants, ms = Array.from({ length: q.length / 8 }, (_, k) => [...q.slice(k * 8, k * 8 + 8), 0]).flat()
+    assert.deepEqual(auditVegetation({ ...day, ms }, data.strings), [], at + ': loose plants')
+    plants += q.length / 8
     for (let i = 0; i < cb.length; i += 10) {
       walls++
       if (!data.strings[cb[i + 1]].includes('-door')) continue
@@ -138,4 +144,5 @@ data.mazes.forEach((maze, mi) => {
 console.log(`${data.mazes.length} mazes, ${tiles} tiles, ${joins} joins, ${props} walls and roofs attached, ${shifts} grid-shift connectors, ${under} places where a walkway passes under one on the other grid, no walkway cut, every gate reachable both ways`)
 console.log(`${walls} walls of which ${doors} with a doorway, each on a path; ${pools} cistern pools, all closed in`)
 console.log(`puzzles: in every maze each orb and bowl can be reached at its own water level and not before; first gate at most ${Math.round(farGate)} m from bowl 1 and ${Math.round(farBowl)} m from bowl 2`)
+console.log(`${plants} hanging plants, all attached`)
 console.log('[SeedMazeTest] passed')

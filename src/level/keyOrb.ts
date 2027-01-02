@@ -1357,21 +1357,22 @@ let throwFloorFromMesh = false
 
 /** Current throw charge fraction 0..1 (0 if not charging). */
 export function getKeyChargeFraction(): number {
-  if (!charging || chargeStartMs === 0) return 0
-  const elapsed = (Date.now() - chargeStartMs) / 1000
+  const start = charging ? chargeStartMs : mazeState.chargeStart
+  if (!start) return 0
+  const elapsed = (Date.now() - start) / 1000
   return Math.max(0, Math.min(1, elapsed / CONFIG.key.throw.chargeTimeSec))
 }
 
 /** True while holding F to charge an orb throw. */
-export function isKeyCharging(): boolean { return charging }
+export function isKeyCharging(): boolean { return charging || mazeState.chargeStart > 0 }
 
 /** True during the Flagtag-style red burnout flash after holding past max charge. */
-export function isKeyBurnoutFlash(): boolean { return Date.now() < burnoutFlashUntil }
+export function isKeyBurnoutFlash(): boolean { return Date.now() < Math.max(burnoutFlashUntil, mazeState.burntUntil) }
 
 /** Current charge/burnout phase for UI rendering. */
 export function getKeyChargePhase(): 'none' | 'charging' | 'peak' | 'burnout' {
   if (isKeyBurnoutFlash()) return 'burnout'
-  if (!charging) return 'none'
+  if (!isKeyCharging()) return 'none'
   return getKeyChargeFraction() >= CONFIG.key.throw.peakFraction ? 'peak' : 'charging'
 }
 

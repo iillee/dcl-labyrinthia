@@ -179,6 +179,12 @@ const MOSS_SRC: Record<Theme, Record<string, string>> = {
     'tuft-a': 'assets/models/props/moss-tuft-a-mint.glb',
     'corner': 'assets/models/props/moss-corner-mint.glb',
   },
+  blue: {
+    'drape-a': 'assets/models/props/moss-drape-a-lime.glb',
+    'drape-b': 'assets/models/props/moss-drape-b-lime.glb',
+    'tuft-a': 'assets/models/props/moss-tuft-a-lime.glb',
+    'corner': 'assets/models/props/moss-corner-lime.glb',
+  },
 }
 
 export interface PrebuiltSpawnResult {

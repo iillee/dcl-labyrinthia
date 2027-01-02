@@ -7,6 +7,8 @@
  */
 import { CONFIG } from '../config'
 import data from '../data/seedMazes.json'
+import type { Placed } from '../level/generator'
+import { readTiles } from './tileRows'
 
 export type SeedId = 1 | 2 | 3 | 4
 export const SEED_IDS: readonly SeedId[] = [1, 2, 3, 4]
@@ -29,8 +31,9 @@ export interface SeedMazeTable {
     bowls: Spot[]
     gates: { id: string; at: Spot }[]
     /** parts: rows of 8 [src, x, y, z, yaw, scale, solid, boxSet]. floors: deck centres of the flat tiles.
-     *  pools: cistern water, rows of 5 [x, z, sizeX, sizeZ, y]. */
-    seeds: { parts: number[]; floors: number[]; pools: number[] }[]
+     *  pools: cistern water, rows of 5 [x, z, sizeX, sizeZ, y]. plants: rows of 8 [model, x, y, z, yaw, sx, sy, sz].
+     *  tiles: see tileRows.ts. flies: open water for dragonflies, [x, z]. */
+    seeds: { parts: number[]; floors: number[]; pools: number[]; plants: number[]; tiles: number[]; flies: number[] }[]
   }[]
 }
 export const MAZE_COUNT = data.mazes.length
@@ -72,11 +75,28 @@ export function poolsFor(seed: SeedId): Pool[] {
   for (let i = 0; i < p.length; i += 5) out.push({ x: p[i], z: p[i + 1], sx: p[i + 2], sz: p[i + 3], y: p[i + 4] })
   return out
 }
+export const tilesFor = (seed: SeedId): Placed[] => readTiles(maze.seeds[seed - 1].tiles)
+export const fliesFor = (seed: SeedId): number[] => maze.seeds[seed - 1].flies
+export interface Plant { model: string; x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number }
+/** Hanging plants. */
+export function plantsFor(seed: SeedId): Plant[] {
+  const p = maze.seeds[seed - 1].plants, out: Plant[] = []
+  for (let i = 0; i < p.length; i += 8) out.push({ model: data.strings[p[i]], x: p[i + 1], y: p[i + 2], z: p[i + 3], yaw: p[i + 4], sx: p[i + 5], sy: p[i + 6], sz: p[i + 7] })
+  return out
+}
 /** Centre of the flat tile under a player who stands at this point, if any. */
 export function floorUnder(seed: SeedId, x: number, y: number, z: number): { x: number; y: number; z: number } | null {
   const f = maze.seeds[seed - 1].floors
   for (let i = 0; i < f.length; i += 3) if (Math.abs(y - f[i + 1]) < 0.3 && Math.abs(x - f[i]) < 30 && Math.abs(z - f[i + 2]) < 30) return { x: f[i], y: f[i + 1], z: f[i + 2] }
   return null
+}
+
+/** Centre of the nearest dry flat tile below a point, for an orb that fell in the water. */
+export function deckBelow(seed: SeedId, x: number, y: number, z: number, water: number): { x: number; y: number; z: number } | null {
+  const f = maze.seeds[seed - 1].floors
+  let best: { x: number; y: number; z: number } | null = null
+  for (let i = 0; i < f.length; i += 3) if (f[i + 1] <= y && f[i + 1] > water + 0.1 && Math.abs(x - f[i]) < 32 && Math.abs(z - f[i + 2]) < 32 && (!best || f[i + 1] > best.y)) best = { x: f[i], y: f[i + 1], z: f[i + 2] }
+  return best
 }
 
 // Gate shape and jump trigger. The pad has two low steps an avatar can walk up.

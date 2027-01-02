@@ -14,6 +14,8 @@ const code = esbuild.buildSync({
     export * as win from './src/level/winGate'
     export * as session from './src/level/session'
     export * as water from './src/client/water'
+    export * as pads from './src/client/lilypads'
+    export * as theme from './src/client/themeState'
     export * as mask from './src/client/screenMaskUi'
     export * as interact from './src/client/interact'
     export * as key from './src/level/keyOrb'
@@ -57,7 +59,7 @@ async function main() {
   const stand = async (c, id) => { const [x, y, z] = at(id); put(c, x, y, z); await step(c, 2) }
   const jump = async (c, id) => { await stand(c, id); const [x, y, z] = at(id); put(c, x, y + 0.9, z); await step(c, 4) }
   const visible = c => [...c.ecs.engine.getEntitiesWith(c.ecs.AvatarModifierArea)].map(([, v]) => v.excludeIds)[0]
-  const tiles = c => [...c.ecs.engine.getEntitiesWith(c.ecs.GltfContainer, c.ecs.Transform)].filter(([, g]) => !/\/d20-|key-orb|\/water-/.test(g.src))
+  const tiles = c => [...c.ecs.engine.getEntitiesWith(c.ecs.GltfContainer, c.ecs.Transform)].filter(([, g]) => !/\/d20-|key-orb|\/water-|\/Lily|\/props\//.test(g.src))
   const worldY = (c, e) => { let y = 0; for (let t = c.ecs.Transform.getOrNull(e); t; t = t.parent ? c.ecs.Transform.getOrNull(t.parent) : null) y += t.position.y; return y }
   const shown = c => tiles(c).filter(([e]) => worldY(c, e) > 0).length
   const loaded = (c, ok) => { for (const [e] of tiles(c)) if (ok(e)) c.ecs.GltfContainerLoadingState.createOrReplace(e, { currentState: c.ecs.LoadingState.FINISHED, nodePaths: [],meshNames: [],materialNames: [], skinNames: [], animationNames: [] }) }
@@ -65,7 +67,7 @@ async function main() {
   for (const c of [a, b]) {
     if (c === a) { c.setupUi(); await step(c, 2) }
     // From the scene's own spawn point the player is brought to the maze, once.
-    c.water.setupWater(); c.setupSeedMaze(); put(c, 736, 249.5, 736); await step(c, 3)
+    c.water.setupWater(); c.pads.setupLilypads(); c.setupSeedMaze(); put(c, 736, 249.5, 736); await step(c, 3)
     assert.equal(c.moves.length, 1); assert.equal(c.moves[0].x, L.SPAWN.x); c.moves.length = 0
     start(c); await step(c, 30); assert.equal(c.moves.length, 0)
   }
@@ -92,9 +94,10 @@ async function main() {
   /** Beams that can be seen in the seed that is showing: 'x,z' of each. */
   const beams = () => [...new Set(find(a, a.ecs.Billboard, T).map(([e]) => where(a, e)).filter(p => p.y > 0 && p.k > 0).map(p => [p.x, p.z].map(Math.round).join()))].sort()
   const spot = (...ps) => ps.map(p => [p.x, p.z].map(Math.round).join()).sort()
-  const pressF = async (c = a) => { const o = c.interact.getInteract(); assert(o, 'F has something to do'); assert.equal(o.label, 'Drop'); o.action(); await step(c, 6) }
+  const pressF = async (c = a) => { const o = c.interact.getInteract(); assert(o, 'F has something to do'); assert.equal(o.label, 'Drop'); o.action(); o.onRelease(); await step(c, 2) }
+  const until = async (c, ok, what, n = 400) => { for (let i = 0; i < n; i++) { if (ok()) return; await step(c, 1) } assert.fail('waited for: ' + what) }
   const take = async (c, i) => { const o = L.ORBS[i]; put(c, o.x + 1, o.y, o.z); await step(c, 20); assert(c.mazeState.carrying, 'walking over orb ' + (i + 1) + ' picks it up') }
-  const seat = async (c, i) => { const w = L.BOWLS[i]; put(c, w.x + 6, w.y - 1, w.z); await step(c, 4); await pressF(c); await step(c, 15); assert(!c.mazeState.carrying) }
+  const seat = async (c, i) => { const w = L.BOWLS[i]; put(c, w.x + 6, w.y - 1, w.z); await step(c, 4); const was = c.water.getWaterLevel(); await pressF(c); assert(!c.mazeState.carrying); await until(c, () => c.water.isWaterDraining() || c.water.getWaterLevel() !== was, 'orb ' + (i + 1) + ' in its bowl'); await step(c, 6) }
   const drained = async (c, i) => { await step(c, 400); assert(Math.abs(c.water.getWaterLevel() - L.WATERS[i]) < 0.01, 'water level ' + i) }
   for (const c of [a, b]) assert.equal(c.water.getWaterLevel(), L.WATERS[0], 'the water starts high')
   assert.deepEqual(beams(), spot(L.ORBS[0]), 'only the orb has a beam')
@@ -136,9 +139,20 @@ async function main() {
   put(a, O.x + 9, O.y, O.z); await step(a, 2); await take(a, 1)
   // Carried through gates; a drop in the air waits for the ground; drowning and falling keep it.
   await go([['1-2', 1]]); assert(a.mazeState.carrying && T.get(orb).parent === hand, 'a swap does not touch the carried orb'); assert.deepEqual(beams(), [])
-  { const [x, y, z] = at('1-2'); await step(a, 2); a.interact.getInteract().action(); for (let i = 1; i < 6; i++) { put(a, x + 5, y + 4 - i * 0.5, z); await step(a, 1); assert(a.mazeState.carrying, 'not dropped in the air') } put(a, x + 5, y - 0.6, z); await step(a, 8); assert(!a.mazeState.carrying, 'dropped on landing'); assert(Math.abs(where(a, orb).y - y + 0.6 - 0.4) < 0.01)
-    await go([['1-2', 2]]); assert(where(a, orb).y < 0, 'left in S1'); await go([['1-2', 1]]); put(a, x + 15, y - 0.6, z); await step(a, 2); put(a, x + 5, y - 0.6, z); await step(a, 20); assert(a.mazeState.carrying) }
+  { const [x, y, z] = at('1-2'); await step(a, 2); put(a, x + 12, y + 3, z); await step(a, 1); await pressF(); assert(!a.mazeState.carrying, 'let go in the air'); await step(a, 60); assert(Math.abs(where(a, orb).y - gate('1-2').y - 0.43) < 0.1, 'it falls to the deck'); const o = where(a, orb); put(a, o.x + 9, y, o.z); await step(a, 2)
+    await go([['1-2', 2]]); assert(where(a, orb).y < 0, 'left in S1'); await go([['1-2', 1]]); put(a, o.x + 9, y, o.z); await step(a, 2); put(a, o.x, o.y - 0.4, o.z); await step(a, 20); assert(a.mazeState.carrying, 'picked up where it came to rest') }
   await stand(a, '1-2'); await step(a, 30); a.session.teleportPlayerToSpawn(); await step(a, 40); assert(a.mazeState.carrying, 'kept after drowning'); assert(a.emotes.slice(-1)[0].includes('key_hold'), 'holds it up again'); a.moves.length = 0
+  // Charging slows the player and fills the bar; letting go throws; the sea gives the orb back.
+  { const o = L.ORBS[1], lim = () => a.ecs.InputModifier.getOrNull(a.ecs.engine.PlayerEntity)?.mode.standard, now = Date.now
+    const hold = async ms => { a.interact.getInteract().action(); await step(a, 1); assert(a.key.isKeyCharging() && lim().disableRun, 'charging'); const t = now(); Date.now = () => now() + ms; await step(a, 1); return t }
+    await go([['1-2', 2]]); put(a, o.x, o.y, o.z); await step(a, 3)
+    let rel = a.interact.getInteract().onRelease; await hold(800); assert(a.key.getKeyChargeFraction() > 0.3); rel(); Date.now = now; await step(a, 2)
+    assert(!a.mazeState.carrying && !a.key.isKeyCharging() && !lim()?.disableRun, 'thrown')
+    const d = where(a, orb); assert(d.z - o.z > 1, 'it flies ahead'); put(a, o.x, o.y, o.z + 200); await until(a, () => { const t = T.get(orb); return t.scale.x > 0 && beams().length === 1 }, 'the orb to lie still or come back'); await step(a, 5)
+    const r = where(a, orb); assert(r.y > a.water.getWaterLevel(), 'never lost in the water'); put(a, r.x, r.y, r.z); await step(a, 20); assert(a.mazeState.carrying)
+    await hold(1600); await step(a, 1); assert(!a.mazeState.carrying, 'held too long: fumbled'); assert(a.key.isKeyBurnoutFlash() && lim().disableWalk); Date.now = now
+    Date.now = () => now() + 4000; await step(a, 3); assert(!lim()?.disableWalk, 'moves again'); Date.now = now
+    await step(a, 60); const q = where(a, orb); put(a, q.x + 9, q.y, q.z); await step(a, 2); put(a, q.x, q.y, q.z); await step(a, 20); assert(a.mazeState.carrying); await go([['1-2', 1]]) }
   // The wrong bowl does not take it.
   put(a, L.BOWLS[0].x + 6, L.BOWLS[0].y - 1, L.BOWLS[0].z); await step(a, 4); await pressF(); await step(a, 15); assert.equal(level(), L.WATERS[1], 'orb 2 in bowl 1 does nothing')
   put(a, L.BOWLS[0].x + 10, L.BOWLS[0].y - 1, L.BOWLS[0].z); await step(a, 2); put(a, L.BOWLS[0].x + 6, L.BOWLS[0].y - 1, L.BOWLS[0].z); await step(a, 20); assert(a.mazeState.carrying)
@@ -168,6 +182,16 @@ async function main() {
   a.daily.toggleDailyLeaderboard(); await step(a, 2)
   for (const t of ['LEADERBOARD', 'MAZE 1', 'Reach the white light to claim #1!']) assert(texts().includes(t), t)
   assert(!texts().some(t => t.startsWith('Seed 1')), 'label makes room'); a.daily.closeDailyLeaderboard()
+  // Every seed has its own water, plants and lily pads; what hangs in a seed moves with it.
+  const shownSrc = re => [...a.ecs.engine.getEntitiesWith(a.ecs.GltfContainer, a.ecs.Transform)].filter(([e, g, t]) => re.test(g.src) && worldY(a, e) > 0 && t.scale.x > 0).map(([, g]) => g.src)
+  const look = async (theme, suffix) => {
+    await step(a, 40); assert.equal(a.theme.getTheme(), theme)
+    const moss = shownSrc(/\/props\/moss/), pads = shownSrc(/\/Lily/)
+    assert.equal(moss.length, L.plantsFor(a.mazeState.seed).length, 'plants of S' + a.mazeState.seed); assert(pads.length > 50, 'lily pads')
+    for (const s of moss.concat(pads)) assert(suffix ? s.endsWith(suffix + '.glb') : !/-(gold|mint|lime)\.glb$/.test(s), theme + ' has ' + s)
+    assert(shownSrc(/koi/i).length > 0, 'koi in S' + a.mazeState.seed); assert(shownSrc(/gull/i).length > 0, 'gulls in S' + a.mazeState.seed)
+  }
+  await look('default', ''); await jump(a, '1-2'); await look('sunset', '-mint'); await jump(a, '2-3'); await look('neon', '-gold'); await jump(a, '3-4'); await look('blue', '-lime'); await jump(a, '3-4'); await jump(a, '1-3'); await look('default', '')
   // Cistern water belongs to the seed that is showing.
   for (const s of [1, 2]) {
     if (a.mazeState.seed !== s) await jump(a, '1-2')
@@ -206,6 +230,6 @@ async function main() {
   // Bad seeds are ignored by the server.
   handlers[SERVER].seedMazeAt({ seed: 9 }, { from: '0xcc' }); handlers[SERVER].seedMazeAt({ seed: 1 }, undefined)
   assert.equal(a.mazeState.here + a.mazeState.elsewhere, 0)
-  console.log('[SeedMazeSmoke] passed: in-place swaps, two-way gates, hidden players, fall rescue, UI, cistern water, three orbs that lower the water, finish and retry')
+  console.log('[SeedMazeSmoke] passed: in-place swaps, two-way gates, hidden players, fall rescue, UI, cistern water, colours and wildlife per seed, three orbs that lower the water, throwing, finish and retry')
 }
 main().catch(e => { console.error(e); process.exit(1) })

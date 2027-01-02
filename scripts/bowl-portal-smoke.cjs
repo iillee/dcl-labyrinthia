@@ -5,7 +5,7 @@ const path = require('path')
 const ts = require(path.join(__dirname, '..', 'node_modules', 'typescript'))
 
 module.exports = function runBowlPortalSmoke() {
-  const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'level', 'bowlPortalState.ts'), 'utf8')
+  const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'level', 'bowlPortalState.ts'), 'utf8').replace(/\r\n/g, '\n')
   const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText
   const m = { exports: {} }
   new Function('module', 'exports', 'require', 'console', js)(m, m.exports, require, { log() {} })
@@ -187,8 +187,8 @@ module.exports = function runBowlPortalSmoke() {
   assert.deepEqual(bBotToAPeak.dest, slots.A.top)
 
   // Source wiring checks for ToggleState implementation
-  const prebuiltSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'level', 'prebuiltSpawn.ts'), 'utf8')
-  const portalSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'level', 'bowlPortal.ts'), 'utf8')
+  const prebuiltSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'level', 'prebuiltSpawn.ts'), 'utf8').replace(/\r\n/g, '\n')
+  const portalSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'level', 'bowlPortal.ts'), 'utf8').replace(/\r\n/g, '\n')
   assert.ok(prebuiltSrc.includes("STATE_B_THEME: Theme = 'neon'"), 'prebuiltSpawn.ts must configure State B neon theme')
   assert.ok(prebuiltSrc.includes('INACTIVE_ROOT_Y = -5000'), 'prebuiltSpawn.ts must park inactive slot root at y=-5000')
   assert.ok(prebuiltSrc.includes('setTheme(targetTheme, true)'), 'prebuiltSpawn.ts must switch theme instantly on swap')
@@ -196,11 +196,11 @@ module.exports = function runBowlPortalSmoke() {
   assert.ok(!portalSrc.includes('onPortalUpReset'), 'LAB-151 in-place reset callback must be removed from bowlPortal.ts')
 
     // d20 portal endpoints: the white bowl tiles are gone, court d20 colour swappers are gone, bottom d20 locks until drained.
-  const d20Src = fs.readFileSync(path.join(__dirname, '..', 'src', 'level', 'd20Switch.ts'), 'utf8')
-  const winSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'level', 'winGate.ts'), 'utf8')
-  const peakSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'level', 'peakTower.ts'), 'utf8')
-  const liveSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'level', 'prototypeLayout.ts'), 'utf8')
-  const citySrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'level', 'cityBuildings.ts'), 'utf8')
+  const d20Src = fs.readFileSync(path.join(__dirname, '..', 'src', 'level', 'd20Switch.ts'), 'utf8').replace(/\r\n/g, '\n')
+  const winSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'level', 'winGate.ts'), 'utf8').replace(/\r\n/g, '\n')
+  const peakSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'level', 'peakTower.ts'), 'utf8').replace(/\r\n/g, '\n')
+  const liveSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'level', 'prototypeLayout.ts'), 'utf8').replace(/\r\n/g, '\n')
+  const citySrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'level', 'cityBuildings.ts'), 'utf8').replace(/\r\n/g, '\n')
   assert.ok(portalSrc.includes('placePeakPortalD20'), 'peak endpoint must be a d20')
   assert.ok(portalSrc.includes(D20_GOLD), 'portal must use the d20 model')
   assert.ok(!portalSrc.includes('pinkzone-tile-white'), 'peak white bowl tile must be removed')
@@ -426,17 +426,17 @@ module.exports = function runBowlPortalSmoke() {
     assert.ok(prebuiltSrc.includes("STATE_C_THEME: Theme = 'sunset'"), 'prebuiltSpawn.ts must configure Act 3 yellow/sunset theme')
     assert.ok(prebuiltSrc.includes("} else if (landAt === 'top')"), 'arriving at B or C peak must reset the act fresh')
     assert.ok(prebuiltSrc.includes("BG_ORDER"), 'background preload must trickle B then C')
-    const sessionSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'level', 'session.ts'), 'utf8')
+    const sessionSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'level', 'session.ts'), 'utf8').replace(/\r\n/g, '\n')
     assert.ok(sessionSrc.includes('(idxA + 2) % allKeys.length'), 'session.ts must pick Act 3 as (idx+2) % days')
     assert.ok(fs.existsSync(path.join(__dirname, '..', 'assets', 'textures', 'height-gradient-sunset.png')), 'sunset height gradient texture must exist')
     assert.ok(!prebuiltSrc.includes('treasure(') && !liveSrc.includes('treasure('), 'old court pedestals must not be spawned in prebuilt or live levels')
-    const keyOrbSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'level', 'keyOrb.ts'), 'utf8')
+    const keyOrbSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'level', 'keyOrb.ts'), 'utf8').replace(/\r\n/g, '\n')
     assert.ok(!keyOrbSrc.includes('...steps.map('), 'removed court pedestals must not leave phantom step colliders in keyOrb.ts')
     assert.ok(portalSrc.includes('controller.arrivedNow'), 'peak reveal must follow confirmed arrival')
 
 
     // Execute the real water drain functions against a small harness.
-    const waterSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'client', 'water.ts'), 'utf8')
+    const waterSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'client', 'water.ts'), 'utf8').replace(/\r\n/g, '\n')
     const extract = (name) => {
       const match = new RegExp('(?:export )?function ' + name + '\\(').exec(waterSrc)
       assert.ok(match, 'missing water function ' + name)
@@ -851,7 +851,7 @@ module.exports = function runBowlPortalSmoke() {
 
   // Full-screen d20 transition: defer the teleport until covered and clear after arrival.
   {
-    const transitionSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'level', 'd20TransitionState.ts'), 'utf8')
+    const transitionSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'level', 'd20TransitionState.ts'), 'utf8').replace(/\r\n/g, '\n')
     const tm = { exports: {} }
     const compiled = ts.transpileModule(transitionSrc, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText
     new Function('module', 'exports', 'console', compiled)(tm, tm.exports, { log() {}, error() {} })

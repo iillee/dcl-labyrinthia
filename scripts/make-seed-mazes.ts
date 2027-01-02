@@ -7,7 +7,7 @@
  * Gates go on those tiles.
  *
  * Walls, doors and cisterns are fitted again with the daily rules (seedArchitecture.ts), because the cut can take away
- * the walkway a door was made for.
+ * the walkway a door was made for. Hanging plants are the daily level's own, as far as they still have an edge to hang from.
  *
  *   water 0  S1's top: start, orb 1 and bowl 1, no gate.
  *   water 1  bowl 2 in S1 and gate 1-2, both close to bowl 1. Orb 2 is in S2, close to the gate.
@@ -17,6 +17,9 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { DeckNetwork, DeckNode } from '../src/level/deckEnds'
 import { auditPathWalls } from '../src/level/pathDoors'
+import { filterMoss } from '../src/level/mossFilter'
+import { fixVegetationSupport } from '../src/level/vegetationSupport'
+import { TILE_TYPES } from '../src/seedMaze/tileRows'
 import { CB_KIND_ROOF, CB_KIND_TILE, CB_KIND_WALL, PrebuiltDay, PrebuiltTable } from '../src/level/prebuiltTypes'
 import { CONFIG } from '../src/config'
 import { buildingsOf, finishSeed, placedOf, planWalls, WallSpot, wallKey } from './seedArchitecture'
@@ -109,7 +112,7 @@ const WATERS = days[0].w.slice(0, 4)
 if (days.some(d => d.w.slice(0, 4).join() !== WATERS.join())) throw new Error('daily levels differ in water heights')
 const dry = (n: DeckNode, stage: number) => n.y + 0.5 > WATERS[stage]
 
-interface Seed { day: PrebuiltDay; net: DeckNetwork; cisterns: number; filled: number; near: Map<DeckNode, Set<DeckNode>>; spots: Map<string, DeckNode>; from: PrebuiltDay }
+interface Seed { plants: number[]; day: PrebuiltDay; net: DeckNetwork; cisterns: number; filled: number; near: Map<DeckNode, Set<DeckNode>>; spots: Map<string, DeckNode>; from: PrebuiltDay }
 /** The part of a daily level that is above the water at this stage, with walls, doors and cisterns fitted. */
 function makeSeed(day: PrebuiltDay, stage: number): Seed | null {
   const nodes = new DeckNetwork(day, table.strings, table.boxSets).nodes.filter(n => !n.removed)
@@ -126,11 +129,12 @@ function makeSeed(day: PrebuiltDay, stage: number): Seed | null {
   // No doorway without a path through it.
   const contacts = auditPathWalls(done.day, table.strings, table.boxSets, done.net), cb = done.day.cb
   for (let i = 0; i < cb.length; i += 10) if (cb[i] === CB_KIND_WALL && /-door/.test(table.strings[cb[i + 1]]) && !contacts.some(c => c.wall.index === i)) return null
+  const plants = fixVegetationSupport(filterMoss({ ...done.day, ms: day.ms.map((v, i) => i % 9 === 8 ? 0 : v) }, table.strings), table.strings).ms
   const all = done.net.nodes, near = new Map<DeckNode, Set<DeckNode>>(all.map(n => [n, new Set()]))
   for (const n of all) for (const m of walk(done.net)(n)) { near.get(n)!.add(m); near.get(m)!.add(n) }
   // Plain tiles with nothing low above them: room for a gate.
   const spots = new Map(all.filter(n => n.kind === 'flat' && PLAIN.test(n.src) && !over(all, n, 43)).map(n => [spotKey(n), n]))
-  return { ...done, near, spots, from: day }
+  return { ...done, plants, near, spots, from: day }
 }
 const over = (all: DeckNode[], n: DeckNode, rise: number) => all.some(m => Math.abs(m.cx - n.cx) < 42 && Math.abs(m.cz - n.cz) < 42 && m.y > n.y + 1 && m.y < n.y + rise)
 /** Steps on foot within a seed, over tiles above the water at this stage. A tile is 64 m. */
@@ -158,6 +162,13 @@ function partsOf(day: PrebuiltDay): number[] {
   for (let i = 0; i < day.cw.length; i += 7) row(day.cw[i], day.cw.slice(i + 1, i + 6), 1, -1)
   return out
 }
+
+/** Rows of 8 [model, x, y, z, yaw, sx, sy, sz]; model = index into this file's strings. */
+const plantsOf = (s: Seed) => Array.from({ length: s.plants.length / 9 }, (_, i) => { const m = s.plants.slice(i * 9, i * 9 + 9); return [intern(table.strings[m[0]]), ...m.slice(1, 8)] }).flat()
+/** Rows of 6 [type, r, x, z, y, flags], for pads, fish and birds (src/seedMaze/tileRows.ts). */
+const tilesOf = (s: Seed) => placedOf(s.net.nodes).flatMap(t => [TILE_TYPES.indexOf(t.type), t.r, t.x, t.z, t.y, (t.lat ? 1 : 0) + (t.kind ? 2 : 0)])
+/** Open water where dragonflies may hover: the daily level's points, which are clear of all its tiles. Every second one is plenty. */
+const fliesOf = (s: Seed) => s.from.fp.filter((_, i) => i % 4 < 2).map(v => Math.round(v))
 
 const t0 = Date.now()
 // Only levels that start on the very top deck can be S1.
@@ -252,10 +263,11 @@ for (const { seeds, gates, orbs, bowls, light, cost, note } of builtMazes.slice(
     gates: gates.map(([id, n]) => ({ id, at: at(n) })), orbs: orbs.map(([s, n]) => [s, ...at(n)]), bowls: bowls.map(([x, z, t]) => [x, t, z]), light: at(light),
     seeds: seeds.map(s => ({
       parts: partsOf(s.day), floors: s.net.nodes.filter(n => n.kind === 'flat').flatMap(at),
+      plants: plantsOf(s), tiles: tilesOf(s), flies: fliesOf(s),
       pools: Array.from({ length: s.day.cp.length / 6 }, (_, i) => s.day.cp.slice(i * 6, i * 6 + 5)).flat(),
     })),
   })
-  console.log(`maze ${mazes.length}: tiles ${seeds.map(s => s.net.nodes.length).join('/')}, cisterns ${seeds.map(s => s.cisterns).join('/')}, filled holes ${seeds.map(s => s.filled).join('/')}, models ${seeds.reduce((n, s) => n + partsOf(s.day).length / 8, 0)}, ${note}, cost ${cost.toFixed(0)}`)
+  console.log(`maze ${mazes.length}: tiles ${seeds.map(s => s.net.nodes.length).join('/')}, cisterns ${seeds.map(s => s.cisterns).join('/')}, filled holes ${seeds.map(s => s.filled).join('/')}, models ${seeds.reduce((n, s) => n + partsOf(s.day).length / 8, 0)}, ${note}, plants ${seeds.map(s => s.plants.length / 9).join('/')}, cost ${cost.toFixed(0)}`)
 }
 if (mazes.length < MAZES) throw new Error(`only ${mazes.length} of ${MAZES} mazes found`)
 const json = JSON.stringify({ strings, boxSets, mazes })

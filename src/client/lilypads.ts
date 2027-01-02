@@ -304,7 +304,9 @@ const PAD_GOLD_SRC = 'assets/models/LilyPad_01/LilyPad_01-gold.glb'
 /** Sunset scheme lily pads (Luke, Dec 23): same GLB again, atlas copy recolours the pad greens to mint teal #2EE8B6
  *  (assets/models/LilyPad_01/PiratesPack_TX-mint.png). */
 const PAD_MINT_SRC = 'assets/models/LilyPad_01/LilyPad_01-mint.glb'
-const padSrc = () => { const t = getTheme(); return t === 'neon' ? PAD_GOLD_SRC : t === 'sunset' ? PAD_MINT_SRC : PAD_SRC }
+/** Blue level of the seed maze. */
+const PAD_LIME_SRC = 'assets/models/LilyPad_01/LilyPad_01-lime.glb'
+const padSrc = () => { const t = getTheme(); return t === 'neon' ? PAD_GOLD_SRC : t === 'sunset' ? PAD_MINT_SRC : t === 'blue' ? PAD_LIME_SRC : PAD_SRC }
 const padMask = () => CONFIG.lilypads.colliders ? 3 : 0
 /** Pads whose gold/default GLB is still loading after a theme swap: the collider mask is rewritten once it is in. */
 let padReloads: Entity[] = []
@@ -400,7 +402,7 @@ function playHopSound(power: number): void {
 
 function updateLandings(dt: number): void {
   if (hopCool > 0) hopCool -= dt
-  if (driftContacts.length) for (const p of driftContacts) if (p.cool > 0) p.cool -= dt
+  for (const list of [driftContacts, poolContacts]) for (const p of list) if (p.cool > 0) p.cool -= dt
   for (let i=dips.length-1; i>=0; i--) {
     const d = dips[i]
     d.age += dt
@@ -555,7 +557,7 @@ function circleInRects(x: number, z: number, r: number, rects: Rect[]): boolean 
  * Deterministic decorative cluster layout: cistern pools first (filled by area), then sea clusters biased toward
  * pier / wall shorelines and big stepping pads. Every pad circle is checked against piers, walls and city boxes.
  */
-export function planLilyClusters(seed: number, singles?: LilyPad[]): { clusters: LilyCluster[]; stats: Record<string, number> } {
+export function planLilyClusters(seed: number, singles?: LilyPad[], poolsOnly = false): { clusters: LilyCluster[]; stats: Record<string, number> } {
   const C = CONFIG.lilypads.clusters
   const out: LilyCluster[] = []
   const stats: Record<string, number> = { cistern: 0, shore: 0, pads: 0, open: 0, pools: cisternPools.length, poolsCovered: 0 }
@@ -644,6 +646,8 @@ export function planLilyClusters(seed: number, singles?: LilyPad[]): { clusters:
     if (placed > 0) stats.poolsCovered++
   })
 
+  if (poolsOnly) return { clusters: out, stats }
+
   // 2. Sea clusters.
   const seaWant = Math.max(0, target - out.length)
   const bigPads = (singles ?? []).filter(p => p.poolY === undefined && p.s * 2 * PAD_RADIUS >= 8)
@@ -727,12 +731,30 @@ type DriftContact = {
   cool: number
 }
 const driftContacts: DriftContact[] = []
+/** Drifts in the cisterns of the seed maze level that is showing. Their entities belong to that level (src/seedMaze/life.ts). */
+let poolContacts: DriftContact[] = []
+export function setPoolDrifts(clusters: LilyCluster[]): void { poolContacts = clusters.flatMap(driftContactsOf) }
+/** Height of a drift's origin above its water. */
+export const DRIFT_ABOVE = PAD_ABOVE * 0.6
+/** Drifts for the cisterns of one seed maze level. Leaves the level in use alone. */
+export function planPoolDrifts(tiles: Placed[], plan: VerticalPrototypePlan, seed: number): LilyCluster[] {
+  const was = { cisternPools, clusterSolids }
+  storeClusterLevel(tiles, plan)
+  const out = CONFIG.lilypads.clusters.enabled ? planLilyClusters(seed, undefined, true).clusters : []
+  cisternPools = was.cisternPools; clusterSolids = was.clusterSolids
+  return out
+}
+/** Seed maze: another level now stands in the same sea. The pads stay where they are; those inside its tiles are hidden. */
+export function setLilypadSolids(tiles: Placed[], plan: VerticalPrototypePlan, city: ReturnType<typeof planCityBuildings>): void {
+  levelTiles = tiles; levelPlan = plan; cachedCity = city
+  updateLilypadVisibilityForWater(getWaterLevel())
+}
 
-function registerDriftContacts(c: LilyCluster): void {
+function registerDriftContacts(c: LilyCluster): void { driftContacts.push(...driftContactsOf(c)) }
+function driftContactsOf(c: LilyCluster): DriftContact[] {
   const a = c.yaw * Math.PI / 180, cs = Math.cos(a), sn = Math.sin(a)
   const sy = Math.min(c.s, 1)
-  for (const [lx, lz, r, top] of CLUSTER_LANDING[c.kind]) {
-    driftContacts.push({
+  return CLUSTER_LANDING[c.kind].map(([lx, lz, r, top]) => ({
       x: c.x + (lx * cs + lz * sn) * c.s,
       z: c.z + (-lx * sn + lz * cs) * c.s,
       r: r * c.s,
@@ -744,13 +766,12 @@ function registerDriftContacts(c: LilyCluster): void {
       cx: c.x, cz: c.z, bound: clusterBound(c.kind, c.s),
       cool: 0,
       drift: c.pool < 0 && c.poolY === undefined ? seaDriftVis.find(v => v.x === c.x && v.z === c.z && v.kind === c.kind) : undefined,
-    })
-  }
+  }))
 }
 
 /** Same landing test as single pads, per pad inside a drift: ripple centred on that pad, no dip (a drift is one mesh). */
 function updateDriftLandings(feet: Vector3, incoming: number, dt: number): void {
-  for (const p of driftContacts) {
+  for (const list of [driftContacts, poolContacts]) for (const p of list) {
     if (p.hidden) continue
     if (Math.abs(feet.x - p.cx) > p.bound + 1 || Math.abs(feet.z - p.cz) > p.bound + 1) continue
     const top = Math.max(getWaterLevel(), p.poolY ?? -Infinity) + p.top
@@ -766,9 +787,8 @@ function updateDriftLandings(feet: Vector3, incoming: number, dt: number): void 
 
 const CLUSTER_DIR = 'assets/models/LilyPad_01/'
 const clusterMask = () => CONFIG.lilypads.colliders ? ColliderLayer.CL_PHYSICS : ColliderLayer.CL_NONE
-const clusterSrc = (kind: ClusterKind) => {
-  const t = getTheme()
-  return `${CLUSTER_DIR}LilyCluster_${kind}${t === 'neon' ? '-gold' : t === 'sunset' ? '-mint' : ''}.glb`
+export const clusterSrc = (kind: ClusterKind, t = getTheme()) => {
+  return `${CLUSTER_DIR}LilyCluster_${kind}${t === 'neon' ? '-gold' : t === 'sunset' ? '-mint' : t === 'blue' ? '-lime' : ''}.glb`
 }
 let spawnedClusters: Array<{ e: Entity; kind: ClusterKind }> = []
 let lilyStreamMinY = -Infinity
@@ -1152,6 +1172,23 @@ function hitsActive(x: number, z: number, r: number, solidsNow: Rect[]): boolean
   return false
 }
 
+/** hitsActive for many circles: the solids are sorted into 64 m squares first. */
+function activeTest(solidsNow: Rect[]): (x: number, z: number, r: number) => boolean {
+  const squares = new Map<number, Rect[]>(), sq = (v: number) => Math.floor(v / 64) + 64, gap = CONFIG.lilypads.pierGap
+  for (const o of solidsNow) for (let i = sq(o.x0); i <= sq(o.x1); i++) for (let j = sq(o.z0); j <= sq(o.z1); j++) {
+    const k = i * 1024 + j, list = squares.get(k)
+    if (list) list.push(o); else squares.set(k, [o])
+  }
+  return (x, z, r) => {
+    const rr = r + gap
+    for (let i = sq(x - rr); i <= sq(x + rr); i++) for (let j = sq(z - rr); j <= sq(z + rr); j++) {
+      const list = squares.get(i * 1024 + j)
+      if (list) for (const o of list) if (circleHitsRect(x, z, rr, o)) return true
+    }
+    return false
+  }
+}
+
 function setPadBob(v: SeaPadVis, on: boolean): void {
   if (!CONFIG.lilypads.bob) return
   if (!on) {
@@ -1212,10 +1249,10 @@ function applyDriftHidden(v: SeaDriftVis, hidden: boolean): void {
 
 /** Hide sea pads and sea drifts that would be half-covered by solids at the current water height. */
 export function updateLilypadVisibilityForWater(waterY: number): void {
-  const solidsNow = activeSolids(waterY)
-  for (const v of seaPadVis) applyPadHidden(v, hitsActive(v.x, v.z, v.r, solidsNow))
+  const hits = activeTest(activeSolids(waterY))
+  for (const v of seaPadVis) applyPadHidden(v, hits(v.x, v.z, v.r))
   for (const v of seaDriftVis) {
-    const hit = v.circles.some(([x, z, r]) => hitsActive(x, z, r, solidsNow))
+    const hit = v.circles.some(([x, z, r]) => hits(x, z, r))
     applyDriftHidden(v, hit)
   }
   lastVisY = waterY
