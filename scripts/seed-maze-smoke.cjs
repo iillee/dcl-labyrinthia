@@ -119,7 +119,7 @@ async function main() {
   await openBoard(); await step(a, 80)
   await take(a, 0); assert.equal(a.key.getHeldKeyColor(), 'magenta'); assert.deepEqual(beams(), [])
   await seat(a, 0); assert(a.water.isWaterDraining(), 'the water goes down')
-  assert.match(a.board.boardNote(), /^Depth 1  ·  \d+:\d\d  ·  you are 1st$/); assert(words().includes(a.board.boardNote()), 'the message is on screen')
+  assert.equal(a.board.boardNote(), 'Level 1 complete'); assert(words().includes(a.board.boardNote()), 'the message is on screen')
   await drained(a, 1); assert(Math.abs(where(a, orbs[0]).x - L.BOWLS[0].x) < 0.01 && Math.abs(where(a, orbs[0]).y - L.BOWLS[0].y + 1.2) < 0.01, 'orb 1 stays in its bowl')
   await take(b, 0); await seat(b, 0); await drained(b, 1)
   // Lesson 2: bowl 2 is there, its orb is not.
@@ -231,15 +231,15 @@ async function main() {
   assert.equal(m.x, gx); assert(m.y >= gy && m.y < gy + 0.3)
   put(a, m.x, m.y, m.z); await step(a, 10); assert.equal(a.mazeState.seed, 1, 'rescue does not swap')
 
-  // The original UI: label under the top bar, leaderboard, finish, retry.
+  // The original UI: leaderboard, finish, retry.
   const texts = () => [...a.ecs.engine.getEntitiesWith(a.ecs.UiText)].map(([, t]) => t.value)
   const sleep = async s => { for (let i = 0; i < s * 20; i++) { await new Promise(r => setTimeout(r, 50)); await step(a, 1) } }
   await sleep(2.5)
   assert(!a.mask.isScreenMaskActive(), 'the loading mask has lifted')
-  assert(texts().some(t => t.startsWith('Seed 1')), 'seed label'); assert(texts().length > 2, 'hotbar is drawn')
+  assert(!texts().some(t => /^Seed \d|other players/.test(t)), 'no seed line (Luke)'); assert(texts().includes('<b>4</b>'), 'hotbar is drawn')
   a.daily.toggleDailyLeaderboard(); await step(a, 2)
   for (const t of ['LEADERBOARD', 'MAZE 1', 'Depth', '1 of 5', 'P0xaa']) assert(texts().includes(t), t)
-  assert(!texts().some(t => t.startsWith('Seed 1')), 'label makes room'); a.daily.closeDailyLeaderboard()
+  a.daily.closeDailyLeaderboard()
   // Every seed has its own water, plants and lily pads; what hangs in a seed moves with it.
   const shownSrc = re => [...a.ecs.engine.getEntitiesWith(a.ecs.GltfContainer, a.ecs.Transform)].filter(([e, g, t]) => re.test(g.src) && worldY(a, e) > 0 && t.scale.x > 0).map(([, g]) => g.src)
   const counts = []
@@ -318,13 +318,13 @@ async function main() {
   // A retry fills the water again and puts every orb back.
   assert.equal(level(), L.WATERS[0], 'the water is high again'); assert.deepEqual(beams(), spot(L.ORBS[0]))
   L.ORBS.forEach((o, i) => { const s = T.get(orbs[i]); assert(Math.abs(s.position.x - o.x) < 0.01 && Math.abs(s.position.y - o.y - 0.4) < 0.01, 'orb ' + (i + 1) + ' is back') })
-  await take(a, 0); await seat(a, 0); assert.match(a.board.boardNote(), /^Depth 1 .* you are still 1st$/); await drained(a, 1)
+  await take(a, 0); await seat(a, 0); assert.equal(a.board.boardNote(), 'Level 1 complete'); await drained(a, 1)
   assert.equal(a.board.boardNote(), null, 'the message goes away'); assert.equal(a.board.boardRows().rows[0].depth, 'Finished', 'a worse run changes nothing')
   // Another player sees the same board, without having played.
   b.daily.toggleDailyLeaderboard(); await step(b, 2); { const { rows, saved } = b.board.boardRows(), top = rows[0]; assert(saved); assert.deepEqual([top.name, top.depth, top.mine], ['P0xaa', 'Finished', false]) } b.daily.closeDailyLeaderboard()
   // The server restarts during a run: the player is told that this run is not saved.
   await openBoard(); await go([['1-2', 2]]); await take(a, 1); await go([['1-2', 1]]); await seat(a, 1)
-  assert.match(a.board.boardNote(), /^Depth 2 .* this run is not saved$/)
+  assert.equal(a.board.boardNote(), 'Level 2 complete')
 
   // Someone who leaves is forgotten.
   const real = Date.now; Date.now = () => real() + 60000

@@ -11,20 +11,19 @@ import { keepBest, ordinal, Score } from './score'
 
 const DRAINS = CONFIG.seedMaze.orbs.length
 /** Ask again when no answer came; how often an open panel is refreshed; how long the message after a drain stays. */
-const RESEND_S = 3, REFRESH_S = 5, NOTE_S = 6
+const RESEND_S = 3, REFRESH_S = 5, NOTE_S = 4
 
 /** What the server has still to confirm, oldest first. Only the first one is under way. */
 const queue: { run: number; step: number }[] = []
 let run = 0, nonce = -1, sinceSend = 0, sinceAsk = RESEND_S, asking = true, wasOpen = false, counts = true
 let server: { rows: Score[]; mine: Score | null; place: number; total: number } | null = null
 const local = new Map<string, Score>()
-let note: { step: number; text: string; rest: string; left: number } | null = null
+let note: { text: string; left: number } | null = null
 let finishPlace = ''
+const NOT_SAVED = 'This run was not saved'
 
 const me = () => getPlayer()?.userId?.toLowerCase() ?? 'me'
 const myName = () => getPlayer()?.name?.trim() || 'You'
-/** 9:12 */
-const clock = (ms: number) => Math.floor(ms / 60000) + ':' + String(Math.floor(ms / 1000) % 60).padStart(2, '0')
 
 function send(): void {
   const q = queue[0]
@@ -48,7 +47,7 @@ export function boardDrain(count: number): void {
   if (getTimerState() !== 'running') return
   begin()
   keepLocal(count, false)
-  note = { step: count, text: 'Depth ' + count + '  ·  ' + clock(getRunElapsedMs()), rest: counts ? '' : '  ·  this run is not saved', left: NOTE_S }
+  if (CONFIG.seedMaze.board.note) note = { text: 'Level ' + count + ' complete', left: NOTE_S }
   push(count)
 }
 /** The white d20 was reached. The timer has just stopped. */
@@ -56,6 +55,7 @@ export function boardFinish(): void {
   if (!run || getTimerState() !== 'finished') return
   note = null
   keepLocal(DRAINS, true)
+  if (!counts) finishPlace = NOT_SAVED
   push(DRAINS + 1)
   run = 0
 }
@@ -96,17 +96,15 @@ export function setupBoard(): void {
       console.log('[SeedMaze] the server does not know this run: it is not saved')
       for (let i = queue.length; i--;) if (queue[i].run === d.run) queue.splice(i, 1)
       if (run === d.run) counts = false
-      if (note) note.rest = '  ·  this run is not saved'
-      if (d.step > DRAINS) finishPlace = 'This run was not saved'
+      if (d.step > DRAINS) finishPlace = NOT_SAVED
       send()
       return
     }
     queue.shift()
     if (d.step > 0) {
-      const place = d.place ? (d.best ? 'you are ' : 'you are still ') + ordinal(d.place) : ''
-      if (note?.step === d.step && place) { note.rest = '  ·  ' + place; note.left = NOTE_S }
+      const place = d.place ? (d.best ? 'You are ' : 'You are still ') + ordinal(d.place) : ''
       // The last answer may come after a restart.
-      if (d.step > DRAINS && getTimerState() === 'finished' && nonce === getRestartNonce()) { settleRun(d.ms); finishPlace = place && place[0].toUpperCase() + place.slice(1) }
+      if (d.step > DRAINS && getTimerState() === 'finished' && nonce === getRestartNonce()) { settleRun(d.ms); finishPlace = place }
       asking = true
       sinceAsk = RESEND_S
     }
@@ -114,8 +112,8 @@ export function setupBoard(): void {
   })
 }
 
-/** The message after a drain: 'Depth 3 · 9:12 · you are 4th'. */
-export function boardNote(): string | null { return note && note.text + note.rest }
+/** The message after a drain: 'Level 3 complete'. */
+export function boardNote(): string | null { return note && note.text }
 /** For the win screen: 'You are 4th'. */
 export function boardFinishPlace(): string { return finishPlace }
 export interface BoardRow { place: number; name: string; depth: string; ms: number; mine: boolean }
