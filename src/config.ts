@@ -876,18 +876,20 @@ export const CONFIG = {
    *  true = play the test instead of the daily game. Keep false for any deploy of the daily game. */
   seedMaze: {
     enabled: true,
-    /** Which maze of src/data/seedMazes.json, 1 to 12. Each is made of pieces of four finished daily levels. */
+    /** Which maze of src/data/seedMazes.json, 1 to 12. Each is made of the upper parts of four finished daily levels. */
     maze: 1,
     /** Glow of a gate's d20 and of its edges. Above about 1 the colour washes out to white and no longer shows which seed it is. */
     d20Glow: 0.25,
     d20EdgeGlow: 0.8,
-    /** Double jump and gliding. Gliding can skip parts of the maze. */
+    /** Gliding cannot skip a lesson: what is not open yet is under water, or in another seed. */
     doubleJump: true,
-    gliding: false,
-    /** One-orb puzzle: the gate back to S1 stays dark until the orb from S2 lies in the bowl in S4. false = every gate open, no orb to carry. */
-    puzzle: true,
-    /** Colour of the orb, its bowl and their beams. The hotbar icon is the cyan one. */
-    orbColor: [0, 0.85, 1] as number[],
+    gliding: true,
+    /** The three orbs in order, each with its bowl: id = the hotbar icon, color = the daily orb's. */
+    orbs: [
+      { id: 'magenta', color: [1, 0, 0.565] },
+      { id: 'cyan', color: [0, 0.85, 1] },
+      { id: 'violet', color: [0.66, 0.33, 0.97] },
+    ] as { id: 'magenta' | 'cyan' | 'violet'; color: number[] }[],
   },
 
   // ─── Hand-placed puzzle prototype (LAB-74, Luke Dec 18) ──────────────────────

@@ -31,6 +31,8 @@ Diagram gates: 1-2, 1-3, 1-4, 2-3, 2-4, 2-5, 3-6, 4-7, 4-8, 5-7, 5-8, 5-9, 6-9.
 
 ## Built: swap test (2027-01-01)
 
+The swap, the colours, the UI and the wall, door and cistern rules below still hold. The choice of pieces, the gates and the route were replaced by "the water teaches".
+
 Turn on with `seedMaze.enabled` in `src/config.ts`; `seedMaze.maze` picks one of 12. Code in `src/seedMaze/`, checks: `npm run seed-maze-test`.
 
 - Luke: use the established level generation, do not rebuild it. Seeds are walkable pieces cut from the finished daily levels (`prebuiltLevels.json`), with their towers, buildings and roofs. `scripts/make-seed-mazes.ts` picks them.
@@ -45,35 +47,38 @@ Turn on with `seedMaze.enabled` in `src/config.ts`; `seedMaze.maze` picks one of
 - Two cisterns per seed [agent-decided]: the daily level's own where the whole rim was kept, then new one-hole ones. They may be at any deck height; the daily level uses two fixed heights.
 - Luke: all the original UI. Overview, restart, leaderboard, dash and action slots, air bar, loading mask and win screen are in. The seed and player count sit under the top bar.
 - The run [agent-decided]: touching the white light finishes it. Times are kept per maze for the session and never count as daily times. Restart and retry go back to the start in S1. Drowning returns you to the last deck, like a fall, and keeps the seed.
-- Left out for now: the daily orbs and bowls (plain platforms instead), draining, moss, lily pads, koi. Dash and double jump are on, gliding is off.
+- Left out for now: the daily orbs and bowls (plain platforms instead), draining, moss, lily pads, koi. Dash and double jump are on.
 - Colours (Luke): the three original act gradients, S1 orange, S2 yellow, S3 pink, and a new blue one for S4 (`scripts/make-seed-gradients.cjs`).
 - Look at a maze without the game: `npx tsx scripts/seed-maze-render.ts out.png 1`.
 - Tried and dropped: plain blocks, hand-placed tiles with one-way ledges (looked like missing ramps), a separate small generator.
 
-## Built: one-orb puzzle (2027-01-01)
+## Built: the water teaches (2027-01-01)
 
-Luke approved the plan: one orb, one bowl, one dark gate. Question it tests: does carrying something between worlds feel clever, or just confusing?
+Luke after playing the one-orb puzzle: could not see the bowl or the ball, and it took far too long to work out what to do. In the daily game the high water did that job: the level starts small, so the orb and its bowl are obvious. So the water is back, and it keeps the maze small until the player is ready. This replaces the one-orb puzzle and its dark gate.
 
-- Gate 1-4, the only way to the white light, is dark and does nothing. Its bowl is right beside it in S4.
-- The orb lies in S2's second piece, about 6 tiles from gate 2-4 [agent-decided]. That gate is the only way in, so the lock is always found before the key. Its beam can be seen from the rest of S2 on the first visit.
-- Way through: S1 > S2 > S3 > S4 (bowl) > S2 (orb) > S4 (bowl, gate lights up) > S1 (light). Six swaps.
-- Walk over the orb to pick it up, F to drop it, as in the daily game. It survives swaps, falls and drowning. Dropped, it stays in the seed it was dropped in. No throwing. Restart puts it back.
-- Orb, bowl and beams are cyan [agent-decided], so they do not look like one of the four seeds. Each player has their own orb; nobody else sees it.
-- `seedMaze.puzzle` in `src/config.ts` turns it off. Code: `src/seedMaze/orb.ts`. `npm run seed-maze-test` proves for all 12 mazes that the orb and bowl can be reached and that the light cannot be reached without them.
-- Water no longer locks gates: in maze 1 the gates out of the start are the lowest, so rising water would flood those first.
+- One water height for all seeds. Every daily level already uses the same heights, so a seed is now the upper part of one daily level instead of cut-out pieces.
+- The start is the top deck of a small island, 7 m behind orb 1, looking over the orb to its bowl. The high city districts of the daily level can be seen from there, as in the daily game.
+- Gliding is back on (Luke). It cannot skip a lesson: what is not open yet is under water or in another seed.
+- Only the balls have beacons (Luke). Bowls, gates and the white light have none; the light is a short column.
+- All three bowls are in S1. Walk over an orb to pick it up, F to drop it. It survives swaps, falls and drowning. Each player has their own orbs and water.
+
+| Water | What opens | Lesson |
+|---|---|---|
+| 225 m | S1's top: orb 1 and bowl 1, no gate | an orb in its bowl lowers the water |
+| 182 m | bowl 2 and gate 1-2 side by side, at most 143 m from bowl 1; orb 2 is in S2, two or three tiles from the gate | orbs can be in another seed |
+| 139 m | bowl 3 and gates 1-3, 2-3, 2-4, 3-4; orb 3 is in S4, which S1 has no gate to [agent-decided] | find your own way through the seeds |
+| 96 m | the white light in S1: finish | |
+
+`scripts/make-seed-mazes.ts` picks the levels, `src/seedMaze/orb.ts` runs the orbs, `npm run seed-maze-test` proves for all 12 mazes that each orb and bowl can be reached at its own water level and not before. To see a stage: `npx tsx scripts/seed-maze-render.ts out.png 1 0` (maze 1, water stage 0 to 3).
+
+Cost: about 1,170 to 1,240 models per maze, was 853 in maze 1.
 
 ### What to watch in the playtest
 
-- After two or three swaps, can you say which seed you are in and how to get back?
-- At the dark gate, do you understand that something belongs in the bowl?
-- Do you remember the beam in yellow, or do you search everywhere?
-- Is the swap comfortable while carrying, with no falling and no flash?
-
-If the first two fail, change the gates or add a map before building more seeds.
-
-### Later
-
-Draining a seed (pink, S3) to uncover lower paths, then chains of two or three orbs, then the nine-seed diagram.
+- Is the first orb and bowl obvious within a few seconds?
+- After the first drop, do you find the gate beside bowl 2 without a beacon?
+- In S2, do you understand that the orb belongs in the bowl you just left?
+- Is the third step a search or a slog?
 
 ## Full version: 9 seeds on the diagram [agent-decided]
 

@@ -1,5 +1,5 @@
 /** Draws the four seeds with the real tile models, so a layout can be looked at without the game:
- *  npx tsx scripts/seed-maze-render.ts <out.png> [maze number] */
+ *  npx tsx scripts/seed-maze-render.ts <out.png> [maze number] [water stage 0-3] */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { deflateSync } from 'node:zlib'
 import { CONFIG } from '../src/config'
@@ -33,6 +33,9 @@ function model(src: string): V[][] {
   return out
 }
 const W = 1400, H = 1300, px = Buffer.alloc(W * H * 3, 235), zb = new Float32Array(W * H).fill(-1e9)
+/** Stage of the water to draw: process.argv[4], 0 to 3. */
+const STAGE = Number(process.argv[4] ?? 3)
+const ORB: V[] = [[255, 0, 144], [0, 217, 255], [168, 84, 247]]
 const COL: V[] = [[], [214, 107, 71], [255, 184, 21], [219, 41, 180], [45, 140, 245]]
 function tri(a: V, b: V, c: V, rgb: V): void {
   const d = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
@@ -70,6 +73,9 @@ for (const s of L.SEED_IDS) {
       draw(w.map(p => [p[0], Math.max(p[1], t.y - 40), p[2]]), COL[s])
     }
   }
+  // The sea: hides everything below it.
+  { const y = L.WATERS[STAGE], x0 = mx - 560, x1 = mx + 560, z0 = mz - 560, z1 = mz + 560, sea = [150, 200, 225]
+    for (const f of [[[x0, y, z0], [x1, y, z0], [x1, y, z1]], [[x0, y, z0], [x1, y, z1], [x0, y, z1]]]) tri(view(f[0]), view(f[1]), view(f[2]), sea) }
   for (const p of L.poolsFor(s)) {
     const [x0, x1, z0, z1] = [p.x - p.sx / 2, p.x + p.sx / 2, p.z - p.sz / 2, p.z + p.sz / 2]
     for (const f of [[[x0, p.y, z0], [x1, p.y, z0], [x1, p.y, z1]], [[x0, p.y, z0], [x1, p.y, z1], [x0, p.y, z1]]]) tri(view(f[0]), view(f[1]), view(f[2]), [70, 130, 230])
@@ -79,6 +85,9 @@ for (const s of L.SEED_IDS) {
     for (const f of [[c[0], c[1], c[2]], [c[0], c[2], c[3]]]) tri(view(f[0]), view(f[1]), view(f[2]), rgb)
   }
   for (const g of L.GATES) if (g.seeds.includes(s)) { mark(g.x, g.y + 1, g.z, 10, [20, 20, 20]); mark(g.x, g.y + 2, g.z, 7, COL[L.otherSeed(g, s)]) }
+  for (const [i, o] of L.ORBS.entries()) if (o.seed === s) mark(o.x, o.y + 2, o.z, 9, ORB[i])
+  if (s === 1) for (const [i, w] of L.BOWLS.entries()) mark(w.x, w.y + 1, w.z, 16, ORB[i])
+  if (s === 1) mark(L.LIGHT.x, L.LIGHT.y + 2, L.LIGHT.z, 12, [255, 255, 255])
   if (s === 1) mark(L.SPAWN.x, L.SPAWN.y + 1, L.SPAWN.z, 8, [255, 255, 255])
 }
 const crc = (b: Buffer) => { let c = ~0; for (const x of b) { c ^= x; for (let i = 0; i < 8; i++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1 } return ~c >>> 0 }

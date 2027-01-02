@@ -4,6 +4,8 @@
  *
  * Swap: each seed is one root entity, parked far below while hidden. A swap moves two roots and the gates that differ.
  * The player is never moved. The pad of the gate in use belongs to both seeds and is not touched.
+ *
+ * Water: one height for all seeds. It hides what the player is not ready for, and each orb in its bowl lowers it (orb.ts).
  */
 import {
   engine, Entity, Transform, MeshRenderer, MeshCollider, Material, ColliderLayer, GltfContainer, GltfNodeModifiers,
@@ -13,16 +15,16 @@ import { Color3, Color4, Quaternion, Vector2, Vector3 } from '@dcl/sdk/math'
 import { getPlayer } from '@dcl/sdk/players'
 import { movePlayerTo } from '~system/RestrictedActions'
 import { CONFIG } from '../config'
-import { setPoolSurfaces, setWaterLevel, spawnPoolLayers, spawnStillWater, SWIM_DEPTH } from '../client/water'
+import { setPoolSurfaces, setWaterDrainStage, setWaterLevel, setWaterStageTargets, spawnPoolLayers, spawnStillWater, SWIM_DEPTH } from '../client/water'
 import { D20_ACT_COLORS } from '../level/d20Colors'
 import { getRestartNonce, onLevelBuilt, setupDaily } from '../level/daily'
 import { reportSpawnTeleport, setOtherRespawn } from '../level/session'
 import { info } from '../level/state'
 import { finishOtherRun } from '../level/winGate'
-import { holdAgain, isGateOpen, orbSystem, resetOrb, setupOrb } from './orb'
+import { holdAgain, orbsSeated, orbSystem, resetOrbs, setupOrbs, show } from './orb'
 import {
-  BOWL_SRC, clearOfGate, D20_HOVER, fallY, floorUnder, Gate, GATES, jumpsIntoGate, LIGHT, LOCKED_GATE, otherSeed, PAD_STEPS, PAD_TOP, partsFor,
-  poolsFor, SEED_IDS, SeedId, SPAWN, touchesLight, WATER_Y,
+  BOWL_SRC, BOWLS, clearOfGate, D20_HOVER, fallY, floorUnder, Gate, GATES, jumpsIntoGate, LIGHT, ORBS, otherSeed, PAD_STEPS, PAD_TOP,
+  partsFor, poolsFor, SEED_IDS, SeedId, SPAWN, touchesLight, WATERS,
 } from './layout'
 import { EXPIRE_MS, HEARTBEAT_S, room } from './net'
 import { mazeState } from './state'
@@ -73,9 +75,9 @@ function seedMaterial(seed: SeedId, y: number): PBMaterial {
   return { material: { $case: 'pbr', pbr: { texture, albedoColor: Color4.White(), roughness: 0.85, metallic: 0, specularIntensity: 0.3 } } }
 }
 
-/** The bowl has the orb's colour. */
-function bowlMaterial(): PBMaterial {
-  const [r, g, b] = CONFIG.seedMaze.orbColor
+/** A bowl has its orb's colour. */
+function bowlMaterial(x: number, z: number): PBMaterial {
+  const [r, g, b] = CONFIG.seedMaze.orbs[BOWLS.findIndex(w => Math.hypot(w.x - x, w.z - z) < 1)].color
   return { material: { $case: 'pbr', pbr: { albedoColor: Color4.create(r, g, b, 1), emissiveColor: Color3.create(r, g, b), emissiveIntensity: CONFIG.key.glow, roughness: 1, metallic: 0, specularIntensity: 0 } } }
 }
 
@@ -93,7 +95,7 @@ function buildSeed(seed: SeedId): void {
     })
     GltfContainer.create(e, { src: t.src, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
     const body = { path: CONFIG.tileNodePath, material: seedMaterial(seed, t.y) }
-    GltfNodeModifiers.create(e, { modifiers: t.src === BOWL_SRC ? [body, { path: 'bowl', material: bowlMaterial() }] : [body] })
+    GltfNodeModifiers.create(e, { modifiers: t.src === BOWL_SRC ? [body, { path: 'bowl', material: bowlMaterial(t.x, t.z) }] : [body] })
     for (let i = 0; i < t.boxes.length; i += 6) {
       const b = engine.addEntity()
       Transform.create(b, { parent: e, position: Vector3.create(t.boxes[i], t.boxes[i + 1], t.boxes[i + 2]), scale: Vector3.create(t.boxes[i + 3], t.boxes[i + 4], t.boxes[i + 5]) })
@@ -130,10 +132,14 @@ function loadSystem(dt: number): void {
 }
 function seedReady(seed: SeedId): boolean { return !loading.some(t => t.seed === seed) }
 
-/** White light over S1's second piece: visible from the start, reachable only through other seeds. Touching it finishes the run. */
+/** White light in S1, short: only the orbs have tall beams (Luke). It appears with the last drop of the water; touching it finishes the run. */
+let landmark: Entity
+const allSeated = () => orbsSeated() >= ORBS.length
 function buildLandmark(): void {
-  const e = engine.addEntity()
-  Transform.create(e, { parent: roots[1], position: Vector3.create(LIGHT.x, LIGHT.y + 20, LIGHT.z), scale: Vector3.create(1, 40, 1) })
+  landmark = engine.addEntity()
+  Transform.create(landmark, { parent: roots[1], position: Vector3.create(LIGHT.x, LIGHT.y, LIGHT.z), scale: Vector3.Zero() })
+  const e = engine.addEntity(), height = 12
+  Transform.create(e, { parent: landmark, position: Vector3.create(0, height / 2, 0), scale: Vector3.create(1, height, 1) })
   MeshRenderer.setCylinder(e)
   Material.setPbrMaterial(e, { albedoColor: Color4.White(), emissiveColor: Color3.White(), emissiveIntensity: 2, castShadows: false })
 }
@@ -160,19 +166,19 @@ function buildGate(gate: Gate, i: number): void {
   gates.push({ gate, root, orb, wire, x, y, z, pulse: 0, phase: i * 1.3, look: '' })
 }
 
-/** Show the gates of the current seed, coloured by where they lead, a locked one dark. Gates that stay put get no Transform write. */
+/** Show the gates of the current seed, coloured by where they lead. Gates that stay put get no Transform write. */
 function showGates(): void {
   for (const g of gates) {
     const on = g.gate.seeds.includes(active), y = on ? g.y : PARKED_Y
     if (Transform.get(g.root).position.y !== y) Transform.getMutable(g.root).position.y = y
     if (!on) continue
-    const to = otherSeed(g.gate, active), open = isGateOpen(g.gate.id), look = to + (open ? '' : ' dark')
+    const to = otherSeed(g.gate, active), look = String(to)
     if (g.look === look) continue
     g.look = look
-    const [r, gr, b] = COLORS[to].map(c => open ? c : c * 0.25)
+    const [r, gr, b] = COLORS[to]
     for (const [e, glow] of [[g.orb, CONFIG.seedMaze.d20Glow], [g.wire, CONFIG.seedMaze.d20EdgeGlow]] as const) {
       GltfNodeModifiers.createOrReplace(e, { modifiers: [{ path: '', material: { material: { $case: 'pbr', pbr: {
-        albedoColor: Color4.create(r, gr, b, 1), emissiveColor: Color3.create(r, gr, b), emissiveIntensity: open ? glow : 0, roughness: 0.6, metallic: 0, specularIntensity: 0.3, castShadows: false,
+        albedoColor: Color4.create(r, gr, b, 1), emissiveColor: Color3.create(r, gr, b), emissiveIntensity: glow, roughness: 0.6, metallic: 0, specularIntensity: 0.3, castShadows: false,
       } } } }] })
     }
   }
@@ -201,17 +207,21 @@ function swapTo(next: SeedId, via: GateView): void {
 }
 
 function playChime(): void { AudioSource.createOrReplace(chime, { audioClipUrl: 'assets/sounds/d20-trigger.wav', playing: true, loop: false, volume: 0.8, global: true, currentTime: 0 }) }
-/** The orb lies in its bowl: the dark gate lights up and spins once. */
-function gateOpened(): void {
-  showGates()
-  for (const g of gates) if (g.gate.id === LOCKED_GATE) g.pulse = PULSE_S
-  playChime()
+/** An orb lies in its bowl: the water goes down one step, in every seed. */
+function lowerWater(count: number): void {
+  setWaterDrainStage(count)
+  show(landmark, allSeated())
+}
+function fillWater(): void {
+  setWaterStageTargets(WATERS)
+  setWaterLevel(WATERS[0])
+  show(landmark, false)
 }
 
 function gateSystem(dt: number): void {
   clock += dt
   for (const g of gates) {
-    if (!g.gate.seeds.includes(active) || !isGateOpen(g.gate.id)) continue
+    if (!g.gate.seeds.includes(active)) continue
     g.pulse = Math.max(0, g.pulse - dt)
     const boost = g.pulse > 0 ? Math.sin(Math.PI * (1 - g.pulse / PULSE_S)) : 0
     g.phase += dt * (1 + 7 * boost)
@@ -228,7 +238,7 @@ function gateSystem(dt: number): void {
     waitFor = null
   }
   for (const g of gates) {
-    if (!g.gate.seeds.includes(active) || !isGateOpen(g.gate.id)) continue
+    if (!g.gate.seeds.includes(active)) continue
     if (jumpsIntoGate(p.x - g.x, p.z - g.z, p.y - g.y - PAD_TOP) && seedReady(otherSeed(g.gate, active))) { swapTo(otherSeed(g.gate, active), g); return }
   }
 }
@@ -243,7 +253,8 @@ function fallSystem(dt: number): void {
     if (!mustMove && Math.hypot(p.x - SPAWN.x, p.z - SPAWN.z) < 5 && Math.abs(p.y - SPAWN.y) < 3) { arrived = true; return }
     rescueWait = 1
     mustMove = false
-    void movePlayerTo({ newRelativePosition: Vector3.create(SPAWN.x, SPAWN.y + 0.15, SPAWN.z) }).catch(e => console.log('[SeedMaze] start move failed:', e))
+    // Facing the first orb and, below it, its bowl.
+    void movePlayerTo({ newRelativePosition: Vector3.create(SPAWN.x, SPAWN.y + 0.15, SPAWN.z), cameraTarget: Vector3.create(BOWLS[0].x, BOWLS[0].y, BOWLS[0].z) }).catch(e => console.log('[SeedMaze] start move failed:', e))
     return
   }
   const floor = floorUnder(active, p.x, p.y, p.z)
@@ -264,7 +275,8 @@ function runSystem(): void {
   if (!InputModifier.has(engine.PlayerEntity)) limitJumps()
   if (restartSeen !== getRestartNonce()) {
     restartSeen = getRestartNonce()
-    resetOrb()
+    resetOrbs()
+    fillWater()
     if (active !== 1) showSeed(1)
     else showGates()
     waitFor = null
@@ -284,7 +296,7 @@ function runSystem(): void {
     return
   }
   const p = Transform.getOrNull(engine.PlayerEntity)?.position
-  if (active === 1 && p && touchesLight(p.x, p.y, p.z)) finishOtherRun()
+  if (active === 1 && allSeated() && p && touchesLight(p.x, p.y, p.z)) finishOtherRun()
 }
 /** Jump stays on for the gates; the rest as set in the config. */
 function limitJumps(): void {
@@ -341,10 +353,10 @@ export function setupSeedMaze(): void {
   holdFloor = engine.addEntity()
   Transform.create(holdFloor, { position: Vector3.create(SPAWN.x, SPAWN.y - 0.5, SPAWN.z), scale: Vector3.create(20, 1, 20) })
   MeshCollider.setBox(holdFloor, ColliderLayer.CL_PHYSICS)
-  setupOrb(roots, gateOpened)
+  setupOrbs(roots, lowerWater)
   GATES.forEach(buildGate)
   showGates()
-  setWaterLevel(WATER_Y)
+  fillWater()
   setPoolSurfaces(poolsFor(active))
   limitJumps()
   setupDaily()

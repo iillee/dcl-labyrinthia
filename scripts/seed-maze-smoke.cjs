@@ -57,7 +57,7 @@ async function main() {
   const stand = async (c, id) => { const [x, y, z] = at(id); put(c, x, y, z); await step(c, 2) }
   const jump = async (c, id) => { await stand(c, id); const [x, y, z] = at(id); put(c, x, y + 0.9, z); await step(c, 4) }
   const visible = c => [...c.ecs.engine.getEntitiesWith(c.ecs.AvatarModifierArea)].map(([, v]) => v.excludeIds)[0]
-  const tiles = c => [...c.ecs.engine.getEntitiesWith(c.ecs.GltfContainer, c.ecs.Transform)].filter(([, g]) => !/\/d20-|key-orb/.test(g.src))
+  const tiles = c => [...c.ecs.engine.getEntitiesWith(c.ecs.GltfContainer, c.ecs.Transform)].filter(([, g]) => !/\/d20-|key-orb|\/water-/.test(g.src))
   const worldY = (c, e) => { let y = 0; for (let t = c.ecs.Transform.getOrNull(e); t; t = t.parent ? c.ecs.Transform.getOrNull(t.parent) : null) y += t.position.y; return y }
   const shown = c => tiles(c).filter(([e]) => worldY(c, e) > 0).length
   const loaded = (c, ok) => { for (const [e] of tiles(c)) if (ok(e)) c.ecs.GltfContainerLoadingState.createOrReplace(e, { currentState: c.ecs.LoadingState.FINISHED, nodePaths: [],meshNames: [],materialNames: [], skinNames: [], animationNames: [] }) }
@@ -65,7 +65,7 @@ async function main() {
   for (const c of [a, b]) {
     if (c === a) { c.setupUi(); await step(c, 2) }
     // From the scene's own spawn point the player is brought to the maze, once.
-    c.setupSeedMaze(); put(c, 736, 249.5, 736); await step(c, 3)
+    c.water.setupWater(); c.setupSeedMaze(); put(c, 736, 249.5, 736); await step(c, 3)
     assert.equal(c.moves.length, 1); assert.equal(c.moves[0].x, L.SPAWN.x); c.moves.length = 0
     start(c); await step(c, 30); assert.equal(c.moves.length, 0)
   }
@@ -83,10 +83,33 @@ async function main() {
   const floors = s => L.partsFor(s).length
   assert.equal(shown(a), floors(1), 'only S1 and its gates are in the world')
 
+  // Lesson 1, in S1 alone: the orb ahead of the start, its bowl beyond it. Nothing else is above the water.
+  const T = a.ecs.Transform, find = (c, ...parts) => [...c.ecs.engine.getEntitiesWith(...parts)]
+  const where = (c, e) => { let p = { x: 0, y: 0, z: 0 }, k = 1; for (let t = c.ecs.Transform.getOrNull(e); t; t = t.parent ? c.ecs.Transform.getOrNull(t.parent) : null) { p = { x: p.x + t.position.x, y: p.y + t.position.y, z: p.z + t.position.z }; k *= t.scale.x } return { ...p, k } }
+  const orbsOf = c => find(c, c.ecs.MeshRenderer, c.ecs.Transform).filter(([, m, t]) => m.mesh?.$case === 'sphere' && Math.abs(t.scale.x - 0.8) < 0.01).map(([e]) => e)
+  const orbs = orbsOf(a); assert.equal(orbs.length, 3)
+  const level = () => a.water.getWaterLevel()
+  /** Beams that can be seen in the seed that is showing: 'x,z' of each. */
+  const beams = () => [...new Set(find(a, a.ecs.Billboard, T).map(([e]) => where(a, e)).filter(p => p.y > 0 && p.k > 0).map(p => [p.x, p.z].map(Math.round).join()))].sort()
+  const spot = (...ps) => ps.map(p => [p.x, p.z].map(Math.round).join()).sort()
+  const pressF = async (c = a) => { const o = c.interact.getInteract(); assert(o, 'F has something to do'); assert.equal(o.label, 'Drop'); o.action(); await step(c, 6) }
+  const take = async (c, i) => { const o = L.ORBS[i]; put(c, o.x + 1, o.y, o.z); await step(c, 20); assert(c.mazeState.carrying, 'walking over orb ' + (i + 1) + ' picks it up') }
+  const seat = async (c, i) => { const w = L.BOWLS[i]; put(c, w.x + 6, w.y - 1, w.z); await step(c, 4); await pressF(c); await step(c, 15); assert(!c.mazeState.carrying) }
+  const drained = async (c, i) => { await step(c, 400); assert(Math.abs(c.water.getWaterLevel() - L.WATERS[i]) < 0.01, 'water level ' + i) }
+  for (const c of [a, b]) assert.equal(c.water.getWaterLevel(), L.WATERS[0], 'the water starts high')
+  assert.deepEqual(beams(), spot(L.ORBS[0]), 'only the orb has a beam')
+  await take(a, 0); assert.equal(a.key.getHeldKeyColor(), 'magenta'); assert.deepEqual(beams(), [])
+  await seat(a, 0); assert(a.water.isWaterDraining(), 'the water goes down')
+  await drained(a, 1); assert(Math.abs(where(a, orbs[0]).x - L.BOWLS[0].x) < 0.01 && Math.abs(where(a, orbs[0]).y - L.BOWLS[0].y + 1.2) < 0.01, 'orb 1 stays in its bowl')
+  await take(b, 0); await seat(b, 0); await drained(b, 1)
+  // Lesson 2: bowl 2 is there, its orb is not.
+  assert.deepEqual(beams(), [], 'orb 2 is in another seed')
+
   await jump(a, '1-2')
-  assert.equal(a.mazeState.seed, 2)
+  assert.equal(a.mazeState.seed, 2); assert.equal(level(), L.WATERS[1], 'the water is the same in S2')
   assert.equal(shown(a), floors(2), 'only S2 and its gates are in the world')
   assert.equal(a.moves.length, 0, 'the swap never moves the player')
+  assert.deepEqual(beams(), spot(L.ORBS[1]), 'in S2 only the orb has a beam')
   await step(b, 2)
   assert.deepEqual(visible(a), ['0xaa'], 'A no longer sees B'); assert.deepEqual(visible(b), ['0xbb'], 'B no longer sees A')
   assert.equal(b.mazeState.elsewhere, 1)
@@ -98,43 +121,38 @@ async function main() {
   await jump(a, '1-2')
   assert.equal(a.mazeState.seed, 1, 'two-way')
 
-  // The loop back to S1's high block, and a gate that is not part of the current seed.
+  // A gate that is not part of the current seed.
   await jump(a, '3-4'); assert.equal(a.mazeState.seed, 1, 'S1 has no 3-4 gate')
   const go = async route => { for (const [id, s] of route) { await jump(a, id); assert.equal(a.mazeState.seed, s, 'after ' + id) } }
-  const T = a.ecs.Transform, find = (...parts) => [...a.ecs.engine.getEntitiesWith(...parts)]
-  const orb = find(a.ecs.MeshRenderer, T).find(([, m, t]) => m.mesh?.$case === 'sphere' && Math.abs(t.scale.x - 0.8) < 0.01)[0]
-  const where = e => { let p = { x: 0, y: 0, z: 0 }, s = 1; for (let t = T.getOrNull(e); t; t = t.parent ? T.getOrNull(t.parent) : null) p = { x: p.x + t.position.x, y: p.y + t.position.y, z: p.z + t.position.z }; return p }
-  const lampOf = id => { const g = gate(id); return find(a.ecs.GltfNodeModifiers, a.ecs.GltfContainer).filter(([e, , c]) => c.src.includes('/d20-') && Math.abs(where(e).x - g.x) < 1 && Math.abs(where(e).z - g.z) < 1 && Math.abs(where(e).y - g.y) < 6).map(([, m]) => m.modifiers[0].material.material.pbr.emissiveIntensity) }
-  const pressF = async () => { const o = a.interact.getInteract(); assert(o, 'F has something to do'); assert.equal(o.label, 'Drop'); o.action(); await step(a, 6) }
-
-  // The puzzle. Gate 1-4 is dark and does nothing.
-  await go([['1-2', 2], ['2-3', 3], ['3-4', 4]])
-  await jump(a, '1-4'); assert.equal(a.mazeState.seed, 4, 'the dark gate does nothing'); assert.deepEqual(lampOf('1-4'), [0, 0]); assert(lampOf('3-4').every(v => v > 0))
-  // The orb lies in S2: standing on its spot in another seed finds nothing.
-  put(a, L.ORB.x, L.ORB.y, L.ORB.z); await step(a, 20); assert(!a.mazeState.carrying, 'no orb in S4')
-  assert(where(orb).y < 0, 'the orb is hidden with its seed')
-  await go([['2-4', 2]]); assert(Math.abs(where(orb).y - L.ORB.y - 0.4) < 0.01, 'the orb lies on its deck')
-  put(a, L.ORB.x + 1, L.ORB.y, L.ORB.z); await step(a, 20)
-  assert(a.mazeState.carrying && a.key.isCarryingKey(), 'walking over the orb picks it up'); assert.equal(a.key.getHeldKeyColor(), 'cyan')
+  // Orb 2 lies in S2: standing on its spot in S1 finds nothing.
+  const O = L.ORBS[1], orb = orbs[1]
+  put(a, O.x, O.y, O.z); await step(a, 20); assert(!a.mazeState.carrying, 'no orb in S1'); assert(where(a, orb).y < 0, 'the orb is hidden with its seed')
+  await go([['1-2', 2]]); assert(Math.abs(where(a, orb).y - O.y - 0.4) < 0.01, 'the orb lies on its deck')
+  await take(a, 1); assert(a.key.isCarryingKey()); assert.equal(a.key.getHeldKeyColor(), 'cyan'); assert.deepEqual(beams(), [])
   const hand = T.get(orb).parent; assert(a.ecs.AvatarAttach.has(hand), 'held over the head')
   // Put down and left behind: it stays in this seed.
-  await pressF(); assert(!a.mazeState.carrying); assert(Math.abs(where(orb).x - L.ORB.x - 1) < 0.01)
+  await pressF(); assert(!a.mazeState.carrying); assert(Math.abs(where(a, orb).x - O.x - 1) < 0.01)
   await step(a, 20); assert(!a.mazeState.carrying, 'not picked up again at once')
-  put(a, L.ORB.x + 9, L.ORB.y, L.ORB.z); await step(a, 2); put(a, L.ORB.x, L.ORB.y, L.ORB.z); await step(a, 20); assert(a.mazeState.carrying, 'picked up again')
+  put(a, O.x + 9, O.y, O.z); await step(a, 2); await take(a, 1)
   // Carried through gates; a drop in the air waits for the ground; drowning and falling keep it.
-  await go([['2-4', 4]]); assert(a.mazeState.carrying && T.get(orb).parent === hand, 'a swap does not touch the carried orb')
-  { const [x, y, z] = at('2-4'); await step(a, 2); a.interact.getInteract().action(); for (let i = 1; i < 6; i++) { put(a, x + 5, y + 4 - i * 0.5, z); await step(a, 1); assert(a.mazeState.carrying, 'not dropped in the air') } put(a, x + 5, y - 0.6, z); await step(a, 8); assert(!a.mazeState.carrying, 'dropped on landing'); assert(Math.abs(where(orb).y - y + 0.6 - 0.4) < 0.01)
-    await go([['2-4', 2]]); assert(where(orb).y < 0, 'left in S4'); await go([['2-4', 4]]); put(a, x + 15, y - 0.6, z); await step(a, 2); put(a, x + 5, y - 0.6, z); await step(a, 20); assert(a.mazeState.carrying) }
-  await stand(a, '2-4'); await step(a, 30); a.session.teleportPlayerToSpawn(); await step(a, 40); assert(a.mazeState.carrying, 'kept after drowning'); assert(a.emotes.slice(-1)[0].includes('key_hold'), 'holds it up again'); a.moves.length = 0
-  // Into the bowl: the gate lights up, and the orb stays.
-  put(a, L.BOWL.x + 6, L.BOWL.y - 1, L.BOWL.z); await step(a, 4); await pressF(); await step(a, 15)
-  assert.equal(a.emotes.slice(-1)[0], 'stop'); assert(!a.mazeState.carrying); assert(Math.abs(where(orb).x - L.BOWL.x) < 0.01 && Math.abs(where(orb).y - L.BOWL.y + 1.2) < 0.01, 'the orb lies in the bowl')
-  assert(lampOf('1-4').every(v => v > 0), 'the gate is lit')
-  put(a, L.BOWL.x, L.BOWL.y - 1.6, L.BOWL.z); await step(a, 20); assert(!a.mazeState.carrying, 'the orb stays in the bowl')
-  await go([['1-4', 1]])
+  await go([['1-2', 1]]); assert(a.mazeState.carrying && T.get(orb).parent === hand, 'a swap does not touch the carried orb'); assert.deepEqual(beams(), [])
+  { const [x, y, z] = at('1-2'); await step(a, 2); a.interact.getInteract().action(); for (let i = 1; i < 6; i++) { put(a, x + 5, y + 4 - i * 0.5, z); await step(a, 1); assert(a.mazeState.carrying, 'not dropped in the air') } put(a, x + 5, y - 0.6, z); await step(a, 8); assert(!a.mazeState.carrying, 'dropped on landing'); assert(Math.abs(where(a, orb).y - y + 0.6 - 0.4) < 0.01)
+    await go([['1-2', 2]]); assert(where(a, orb).y < 0, 'left in S1'); await go([['1-2', 1]]); put(a, x + 15, y - 0.6, z); await step(a, 2); put(a, x + 5, y - 0.6, z); await step(a, 20); assert(a.mazeState.carrying) }
+  await stand(a, '1-2'); await step(a, 30); a.session.teleportPlayerToSpawn(); await step(a, 40); assert(a.mazeState.carrying, 'kept after drowning'); assert(a.emotes.slice(-1)[0].includes('key_hold'), 'holds it up again'); a.moves.length = 0
+  // The wrong bowl does not take it.
+  put(a, L.BOWLS[0].x + 6, L.BOWLS[0].y - 1, L.BOWLS[0].z); await step(a, 4); await pressF(); await step(a, 15); assert.equal(level(), L.WATERS[1], 'orb 2 in bowl 1 does nothing')
+  put(a, L.BOWLS[0].x + 10, L.BOWLS[0].y - 1, L.BOWLS[0].z); await step(a, 2); put(a, L.BOWLS[0].x + 6, L.BOWLS[0].y - 1, L.BOWLS[0].z); await step(a, 20); assert(a.mazeState.carrying)
+  await seat(a, 1); assert.equal(a.emotes.slice(-1)[0], 'stop'); await drained(a, 2); assert.equal(b.water.getWaterLevel(), L.WATERS[1], 'each player has their own water')
+  put(a, L.BOWLS[1].x, L.BOWLS[1].y - 1.6, L.BOWLS[1].z); await step(a, 20); assert(!a.mazeState.carrying, 'the orb stays in the bowl')
+  // Lesson 3. The light is not there yet.
+  assert.deepEqual(beams(), [])
+  put(a, L.LIGHT.x, L.LIGHT.y, L.LIGHT.z); await step(a, 2); assert(!a.win.isWinModalOpen(), 'no finish before the last orb')
+  await go([['1-3', 3], ['3-4', 4]]); await take(a, 2); assert.equal(a.key.getHeldKeyColor(), 'violet')
+  await go([['2-4', 2], ['2-3', 3], ['1-3', 1]]); await seat(a, 2); await drained(a, 3); assert.deepEqual(beams(), [], 'all orbs are home')
 
   // Fall rescue: back onto the pad, low enough not to fire the gate.
-  const [gx, gy, gz] = at('1-4')
+  await stand(a, '1-2'); await step(a, 30); await go([['1-2', 2], ['1-2', 1]])
+  const [gx, gy, gz] = at('1-2')
   put(a, gx + 32, L.fallY(1) - 1, gz); await step(a, 2)
   assert.equal(a.moves.length, 1)
   const m = a.moves[0]
@@ -159,7 +177,7 @@ async function main() {
   // Dash, swimming and drowning drop the movement limits; they come back.
   a.ecs.InputModifier.deleteFrom(a.ecs.engine.PlayerEntity); await step(a, 2)
   const limits = a.ecs.InputModifier.get(a.ecs.engine.PlayerEntity).mode.standard
-  assert(limits.disableGliding && !limits.disableDoubleJump, 'double jump on, gliding off')
+  assert(!limits.disableGliding && !limits.disableDoubleJump, 'double jump and gliding on')
   // Every d20 in use has one colour per destination and a glow low enough to keep it.
   const glows = [...a.ecs.engine.getEntitiesWith(a.ecs.GltfNodeModifiers, a.ecs.GltfContainer)].filter(([, , g]) => g.src.includes('/d20-')).map(([, m]) => m.modifiers[0].material.material.pbr)
   assert(glows.length >= 6); assert(glows.every(m => m.emissiveIntensity <= 1 && m.emissiveColor.r === m.albedoColor.r))
@@ -169,16 +187,17 @@ async function main() {
   put(a, L.LIGHT.x, L.LIGHT.y, L.LIGHT.z); await step(a, 2)
   assert(a.win.isWinModalOpen()); assert(texts().includes('MAZE 1 COMPLETE!')); assert(texts().includes('Retry Maze 1?'))
   assert.equal(a.daily.getTimerState(), 'finished'); assert.equal(a.daily.getDailyLeaderboardEntries().length, 1)
-  await jump(a, '1-4'); assert.equal(a.mazeState.seed, 4, 'the lit gate works both ways')
+  await jump(a, '1-3'); assert.equal(a.mazeState.seed, 3)
   a.moves.length = 0; a.mask.requestMaskedReset('win'); await sleep(0.8)
   assert.equal(a.mazeState.seed, 1, 'retry starts in S1'); assert.equal(a.moves.length, 1); assert.equal(a.moves[0].x, L.SPAWN.x); assert(!a.win.isWinModalOpen())
   start(a); await sleep(3.5)
   assert.equal(a.daily.getTimerState(), 'armed', 'a new run is ready'); assert(!a.mask.isScreenMaskActive(), 'the mask lifts after a retry')
   assert.equal(a.session.getSpawnTeleportSerial(), 2)
 
-  // A retry resets the puzzle.
-  await go([['1-2', 2]]); assert(Math.abs(where(orb).x - L.ORB.x) < 0.01 && Math.abs(where(orb).y - L.ORB.y - 0.4) < 0.01, 'the orb is back'); await go([['2-3', 3], ['3-4', 4]])
-  await jump(a, '1-4'); assert.equal(a.mazeState.seed, 4, 'dark again')
+  // A retry fills the water again and puts every orb back.
+  assert.equal(level(), L.WATERS[0], 'the water is high again'); assert.deepEqual(beams(), spot(L.ORBS[0]))
+  L.ORBS.forEach((o, i) => { const s = T.get(orbs[i]); assert(Math.abs(s.position.x - o.x) < 0.01 && Math.abs(s.position.y - o.y - 0.4) < 0.01, 'orb ' + (i + 1) + ' is back') })
+  await take(a, 0); await seat(a, 0); await drained(a, 1)
 
   // Someone who leaves is forgotten.
   const real = Date.now; Date.now = () => real() + 60000
@@ -187,6 +206,6 @@ async function main() {
   // Bad seeds are ignored by the server.
   handlers[SERVER].seedMazeAt({ seed: 9 }, { from: '0xcc' }); handlers[SERVER].seedMazeAt({ seed: 1 }, undefined)
   assert.equal(a.mazeState.here + a.mazeState.elsewhere, 0)
-  console.log('[SeedMazeSmoke] passed: in-place swaps, two-way gates, hidden players, fall rescue, UI, cistern water, one-orb puzzle, finish and retry')
+  console.log('[SeedMazeSmoke] passed: in-place swaps, two-way gates, hidden players, fall rescue, UI, cistern water, three orbs that lower the water, finish and retry')
 }
 main().catch(e => { console.error(e); process.exit(1) })

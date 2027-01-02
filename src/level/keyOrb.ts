@@ -2762,7 +2762,7 @@ function updateLayer2(_dt: number): void {
 /** Which orb is currently carried / picked up ('magenta' | 'yellow' | 'green'), or null when none is held. Used by the hotbar
  *  to show the matching orb icon. */
 export function getHeldKeyColor(): OrbId | null {
-  if (mazeState.carrying) return 'cyan'
+  if (mazeState.carrying) return mazeState.orb
   if (!(held || picking)) return null
   return U.id
 }
