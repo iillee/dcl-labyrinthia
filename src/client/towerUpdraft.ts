@@ -14,7 +14,7 @@
  *  - The upward speed is governed. Unity explorer physics: a continuous vertical force changes gravity as
  *    a = F / mass - g (mass 1, g = 10, x JumpGravityFactor 4 = 40 while rising). So holding F = 40 + gain * error holds a
  *    target climb speed, and the speed at the roof is the exit speed.
- *  - Every tower launches you about 6 m above its roof (Luke, Jan 1: some launched way too high). The climb slows down early,
+ *  - Every tower launches you about 10 m above its roof (Luke, Jan 1: some launched way too high; 6 m was a little low). The climb slows down early,
  *    and a player who is still too fast above the roof is held back. The numbers are in level/updraftLift.ts;
  *    scripts/updraft-test.ts flies it through the Explorer's physics at low frame rates too.
  *  - Above the roof the beam stops pushing, so the player coasts over the top and can glide / fall / land normally.

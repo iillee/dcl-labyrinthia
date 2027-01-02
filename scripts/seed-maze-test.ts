@@ -6,6 +6,7 @@ import { auditCisterns } from '../src/level/cisternEnclosure'
 import { DeckNetwork, DeckNode } from '../src/level/deckEnds'
 import { CELL, MAZE_ORIGIN } from '../src/level/generator'
 import { meshFloorBelow, solidMesh, sphereContact } from '../src/level/orbSolids'
+import { LIFT } from '../src/level/updraftLift'
 import { highestNear, placedOf, ROOF_OVER, roofOver } from './seedArchitecture'
 import { tileWalkBoxes } from '../src/level/walkBoxes'
 import { auditPathWalls } from '../src/level/pathDoors'
@@ -225,7 +226,7 @@ data.mazes.forEach((maze, mi) => {
     const l = Array.from({ length: s.lifts.length / 4 }, (_, k) => s.lifts.slice(k * 4, k * 4 + 4)), towers = new Set(nets[i].nodes.filter(n => n.kind === 'tower').map(n => [n.hutX, n.hutZ, n.y + 0.5].map(Math.round).join()))
     assert.deepEqual(new Set(l.map(([x, z, y]) => [x, z, y].map(Math.round).join())), towers, `${name} S${i + 1}: an updraft in every tower`)
     for (const [x, z, y, h] of l) {
-      assert(y + h + 6 <= 330, `${name} S${i + 1}: tower too high`)
+      assert(y + h + LIFT.rise <= 330, `${name} S${i + 1}: tower too high`)
       // Not far above everything around it, unless it is the lowest tower there is (Luke: some launched way too high).
       const over = y + h - highestNear(nets[i].nodes, { x, z }); overs.push(over)
       assert(over <= ROOF_OVER + 0.1 || h < 85, `${name} S${i + 1}: roof ${Math.round(over)} m above the decks around it`)

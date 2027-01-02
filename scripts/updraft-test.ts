@@ -38,4 +38,4 @@ for (const height of [84, 108, 132, 156, 179]) for (const fps of [60, 30, 15, 10
 }
 console.log(`[Updraft] ${n} flights: ${least.now.toFixed(1)} to ${worst.now.toFixed(1)} m above the roof, aim ${LIFT.rise} (before: up to ${worst.before.toFixed(1)}), at most ${slowest.toFixed(1)} s`)
 assert(least.now > 1.5, 'does not clear the roof'); // Only at 10 frames a second with two frames of lag does it get this far.
-assert(worst.now < 18, 'launched too high')
+assert(worst.now < LIFT.rise + 12, 'launched too high')
