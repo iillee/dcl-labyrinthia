@@ -147,10 +147,14 @@ export function planFills(tiles: Placed[], buildings: Building[], picks: Cistern
   return all.slice(0, Math.round(all.length * FILL))
 }
 
+/** The highest deck a glide from a tower could be meant for. */
+export const highestNear = (nodes: { cx: number; cz: number; y: number }[], h: { x: number; z: number }): number => Math.max(...nodes.filter(n => Math.hypot(n.cx - h.x, n.cz - h.z) <= GLIDE_REACH).map(n => n.y + 0.5))
 /** Towers and huts to add. avoid: gates, orbs, bowls and the exit, which are never inside a building (Luke). */
 export interface Raise { towers: number; /** So many of the towers are tall ones on a low deck: their updraft is the way back up. */ lifts: number; huts: number; avoid: Building[] }
 /** Nothing is built above this height, as in the daily levels (cityPlan.ts). */
 const LIFT_DECK = 120, LIFT_HEIGHT = 108
+/** An updraft takes you to the roof, so a roof is at most this far above the highest deck within reach of a glide (Luke: some launch you way too high). */
+export const ROOF_OVER = 30, GLIDE_REACH = 250, FEW_TOWERS = 3
 const CEILING = 329.5, TOWER_RISE = 6.05
 /** A hut is this high above its deck; a tower or hut reaches this far from the middle of its hole. */
 const HUT_HEIGHT = 59.3, RAISED_HALF = 42.5
@@ -195,18 +199,32 @@ function raiseBuildings(day: PrebuiltDay, strings: string[], boxSets: number[][]
   }
   const near = (h: Building) => raised.some(o => same(o, h) && Math.abs(o.x - h.x) <= 2 * CELL + 0.01 && Math.abs(o.z - h.z) <= 2 * CELL + 0.01)
   const inUse = (h: Building) => plan.avoid.some(p => Math.abs(p.top - h.top) < 8 && Math.abs(p.x - h.x) < RAISED_HALF + 12 && Math.abs(p.z - h.z) < RAISED_HALF + 12)
+  // The daily level's own towers keep their place, but not a roof far above everything around them.
+  for (const n of nodes) {
+    const shape = n.kind === 'tower' && /tower05-(turn|fork-a|fork-b|cross)(?:-([cs]\d+))?/.exec(n.src)
+    if (!shape) continue
+    const limit = highestNear(nodes, { x: n.hutX, z: n.hutZ }) + ROOF_OVER - n.y - 0.5, own = TOWER_HEIGHT_VARIANTS.find(v => v.id === (shape[2] ?? 'tower05'))!
+    if (own.height <= limit) continue
+    const low = [...TOWER_HEIGHT_VARIANTS].sort((a, b) => b.height - a.height), fits = low.find(v => v.height <= limit) ?? low[low.length - 1]
+    lt[rowOf.get(n.row.slice(0, 5).join())!] = intern(towerModelSrc(shape[1], fits.id))
+  }
+
   const hash = (h: Building, k: number) => { const v = Math.sin(seed * 0.61 + h.x * 12.9898 + h.z * 78.233 + h.top * 3.7 + k * 17.17) * 43758.5453; return v - Math.floor(v) }
   const used = new Map<string, number>(), capped: Building[] = []
   const holes = fillSites(tiles, standing, [], seed).sort((a, b) => hash(a, 0) - hash(b, 0))
   const roofBeside = (h: Building) => flats.some(o => same(o, h) && Math.hypot(o.x - h.x, o.z - h.z) > 1 && Math.abs(o.x - h.x) + Math.abs(o.z - h.z) <= CELL + 1)
   const huts: Building[] = []
-  const addHuts = () => { for (const h of holes) if (huts.length < plan.huts && quarters(h).every(Boolean) && !near(h) && !inUse(h) && !roofBeside(h) && clear(h, HUT_HEIGHT)) { put(h, v => 'assets/models/infill/orb-hut-peak-' + v + '.glb'); huts.push(h) } }
-  for (const lift of [true, false]) for (const h of holes) {
-    if (capped.length >= (lift ? plan.lifts : plan.towers)) break
+  const addHuts = () => { for (const h of holes) if (huts.length < plan.huts && quarters(h).every(Boolean) && !near(h) && !inUse(h) && !roofBeside(h) && clear(h, HUT_HEIGHT) && ![...flats, ...plan.avoid].some(p => roofOver(p, h))) { put(h, v => 'assets/models/infill/orb-hut-peak-' + v + '.glb'); huts.push(h) } }
+  // The ways back up first, then towers that suit their surroundings, and ones that stand above everything only if there are few.
+  for (const turn of ['lift', 'fit', 'rest']) for (const h of holes) {
+    const lift = turn === 'lift'
+    if (capped.length >= (lift ? plan.lifts : turn === 'fit' ? plan.towers : Math.min(plan.towers, FEW_TOWERS))) break
     if (lift && h.top > LIFT_DECK) continue
     if (!quarters(h).every(Boolean) || near(h)) continue
     if (inUse(h) || roofBeside(h)) continue
-    const fits = TOWER_HEIGHT_VARIANTS.filter(v => (!lift || v.height >= LIFT_HEIGHT) && h.top + v.height + TOWER_RISE <= CEILING && clear(h, v.height)).sort((a, b) => (used.get(a.id) ?? 0) - (used.get(b.id) ?? 0) || hash(h, a.height) - hash(h, b.height))[0]
+    const room = TOWER_HEIGHT_VARIANTS.filter(v => (!lift || v.height >= LIFT_HEIGHT) && h.top + v.height + TOWER_RISE <= CEILING && clear(h, v.height)), limit = highestNear(nodes, h) + ROOF_OVER
+    // As varied as the decks around it allow; where even the lowest tower is above them all, the lowest.
+    const fits = room.filter(v => h.top + v.height <= limit).sort((a, b) => (used.get(a.id) ?? 0) - (used.get(b.id) ?? 0) || hash(h, a.height) - hash(h, b.height))[0] ?? (turn !== 'rest' ? undefined : room.sort((a, b) => a.height - b.height)[0])
     if (!fits) continue
     used.set(fits.id, (used.get(fits.id) ?? 0) + 1)
     put(h, v => towerModelSrc(v, fits.id)); capped.push(h)

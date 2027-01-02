@@ -6,7 +6,7 @@ import { auditCisterns } from '../src/level/cisternEnclosure'
 import { DeckNetwork, DeckNode } from '../src/level/deckEnds'
 import { CELL, MAZE_ORIGIN } from '../src/level/generator'
 import { meshFloorBelow, solidMesh, sphereContact } from '../src/level/orbSolids'
-import { placedOf, roofOver } from './seedArchitecture'
+import { highestNear, placedOf, ROOF_OVER, roofOver } from './seedArchitecture'
 import { tileWalkBoxes } from '../src/level/walkBoxes'
 import { auditPathWalls } from '../src/level/pathDoors'
 import { PrebuiltDay } from '../src/level/prebuiltTypes'
@@ -83,7 +83,7 @@ function pillarsOnWalkways(net: DeckNetwork, parts: number[]): string[] {
   return out
 }
 const count = { towers: 0, huts: 0, roofs: 0 }, heights = new Set<string>()
-const rises: number[] = [], liftSeeds: number[] = []
+const overs: number[] = [], rises: number[] = [], liftSeeds: number[] = []
 let fewest = Infinity, most = 0
 
 data.mazes.forEach((maze, mi) => {
@@ -226,6 +226,9 @@ data.mazes.forEach((maze, mi) => {
     assert.deepEqual(new Set(l.map(([x, z, y]) => [x, z, y].map(Math.round).join())), towers, `${name} S${i + 1}: an updraft in every tower`)
     for (const [x, z, y, h] of l) {
       assert(y + h + 6 <= 330, `${name} S${i + 1}: tower too high`)
+      // Not far above everything around it, unless it is the lowest tower there is (Luke: some launched way too high).
+      const over = y + h - highestNear(nets[i].nodes, { x, z }); overs.push(over)
+      assert(over <= ROOF_OVER + 0.1 || h < 85, `${name} S${i + 1}: roof ${Math.round(over)} m above the decks around it`)
       // Out of the roof you glide 6 m ahead for every metre down: a deck well above the tower's floor must be that near.
       const up = Math.max(...nets[i].nodes.filter(n => n.kind !== 'ramp' && Math.hypot(n.cx - x, n.cz - z) / 6 < y + h - n.y - 5).map(n => n.y + 0.5 - y))
       rises.push(up)
@@ -248,6 +251,7 @@ console.log(`buildings: ${count.towers} towers in ${heights.size} heights, ${cou
 console.log('pillars: none comes down on a tile or ramp (real meshes)')
 console.log(`puzzles: in every maze each orb and bowl can be reached at its own water level and not before; first gate at most ${Math.round(farGate)} m from bowl 1 and ${Math.round(farBowl)} m from bowl 2`)
 console.log(`reachable tiles per stage: ${sizes.map(s => s.join(' > ')).join(', ')}`)
+console.log(`tower roofs: at most ${Math.round(Math.max(...overs))} m above the highest deck within a glide, ${overs.filter(v => v > ROOF_OVER).length} of ${overs.length} more than ${ROOF_OVER} m`)
 console.log(`updrafts: ${rises.length}, each takes you to a deck ${Math.round(Math.min(...rises))} to ${Math.round(Math.max(...rises))} m higher; seeds by number of tall towers on a low deck: ${[0, 1, 2, 3, 4].map(k => k + ': ' + liftSeeds.filter(v => v === k).length).join(', ')}`)
 console.log(`${plants} hanging plants, all attached`)
 console.log('[SeedMazeTest] passed')

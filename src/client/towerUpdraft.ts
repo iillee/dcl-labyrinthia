@@ -14,8 +14,9 @@
  *  - The upward speed is governed. Unity explorer physics: a continuous vertical force changes gravity as
  *    a = F / mass - g (mass 1, g = 10, x JumpGravityFactor 4 = 40 while rising). So holding F = 40 + gain * error holds a
  *    target climb speed, and the speed at the roof is the exit speed.
- *  - Exit speed is chosen per tower layer so the ballistic apex (rise = v^2 / (2 * 40)) clears the roof by a margin but
- *    stays under 330 m even if the player holds jump (long-jump gravity is halved for up to 0.5 s).
+ *  - Every tower launches you about 6 m above its roof (Luke, Jan 1: some launched way too high). The climb slows down early,
+ *    and a player who is still too fast above the roof is held back. The numbers are in level/updraftLift.ts;
+ *    scripts/updraft-test.ts flies it through the Explorer's physics at low frame rates too.
  *  - Above the roof the beam stops pushing, so the player coasts over the top and can glide / fall / land normally.
  *  - The beam only works once the water has drained below the tower deck (the chamber floor hole). While the deck is
  *    submerged the beacon is hidden and no lift is applied.
@@ -32,6 +33,7 @@ import { Color3, Color4 } from '@dcl/sdk/math'
 import { CONFIG, BEVY_TEST_Y_OFFSET } from '../config'
 import { getWaterLevel } from './water'
 import { swimState } from './swim'
+import { liftForce } from '../level/updraftLift'
 
 export const TOWER_UPDRAFT = {
   enabled: true,
@@ -41,24 +43,10 @@ export const TOWER_UPDRAFT = {
   radius: 9,
   /** How far below the deck the column still catches a player who dropped through the floor hole. */
   catchBelowDeck: 45,
-  /** Lift stops this far below the roof top, so the push ends inside the oculus and the player coasts out. */
-  liftEndBelowTop: 1.0,
   /** Above the roof the column keeps tracking the player up to this height (only to know when they left). */
   trackAboveTop: 40,
-  /** Target climb speed inside the shaft, m/s (also capped by the exit speed). */
-  climbSpeed: 32,
-  /** Speed governor gain, 1/s. */
-  governorGain: 3,
-  /** Upward force limits (mass 1). 40 holds speed while rising (g 10 x 4). */
-  maxForce: 110,
-  minForce: 0,
   /** Entry kick, m/s (Flagtag UPDRAFT_KICK = 25). */
   entryKick: 15,
-  /** Exit speed at the roof per tower layer, m/s. Layer is inferred from the deck height. */
-  exitSpeedLayer4: 22,
-  exitSpeedLayer5: 34,
-  /** Deck height split between Layer 4 (132.58 m) and Layer 5 (89.52 m). */
-  layerSplitDeckY: 111 - 35 + BEVY_TEST_Y_OFFSET,
   /** Beam visual: metres past the roof top, and widths (the orb beacons are 0.3 / 1.0 m wide). */
   beamAboveTop: 8,
   beamMaxTopY: 326 + BEVY_TEST_Y_OFFSET,
@@ -78,7 +66,6 @@ interface TowerBeam {
   z: number
   deck: number
   top: number
-  exitSpeed: number
   root: Entity
   inner: Entity
   outer: Entity
@@ -127,25 +114,6 @@ function makePlane(parent: Entity, inner: boolean, height: number): Entity {
   return e
 }
 
-/** Predicted apex above the roof for an exit speed, using upward gravity 40 (10 x JumpGravityFactor 4). */
-export function predictApexRise(exitSpeed: number, upwardGravity = 40): number {
-  return (exitSpeed * exitSpeed) / (2 * upwardGravity)
-}
-
-/** Minimum ballistic rise above a tower roof, metres. */
-const MIN_APEX_RISE = 6
-
-export function exitSpeedForDeck(deck: number, height = TOWER_UPDRAFT.towerHeight): number {
-  const base = deck >= TOWER_UPDRAFT.layerSplitDeckY ? TOWER_UPDRAFT.exitSpeedLayer4 : TOWER_UPDRAFT.exitSpeedLayer5
-  if (height >= TOWER_UPDRAFT.towerHeight - 0.01) return base
-  // Shorter towers: scale the full tower's clearance above the roof down with height, so the launch
-  // stays proportional, but never below the minimum clearance.
-  const fullRise = predictApexRise(base)
-  const ratio = Math.sqrt(Math.max(0.35, height / TOWER_UPDRAFT.towerHeight))
-  const rise = Math.max(MIN_APEX_RISE, fullRise * ratio)
-  return Math.sqrt(2 * 40 * rise)
-}
-
 /** Register the tower centres (hole centre x/z, chamber floor deck top). Replaces any previous set.
  *  beamAbove: metres the light reaches past the roof. */
 export function setTowerUpdrafts(list: Array<{ x: number; z: number; deck: number; height?: number }>, beamAbove = TOWER_UPDRAFT.beamAboveTop): void {
@@ -160,9 +128,9 @@ export function setTowerUpdrafts(list: Array<{ x: number; z: number; deck: numbe
     Transform.create(root, { position: { x: t.x, y: HIDDEN_Y, z: t.z } })
     const inner = makePlane(root, true, h)
     const outer = makePlane(root, false, h)
-    towers.push({ x: t.x, z: t.z, deck: t.deck, top, exitSpeed: exitSpeedForDeck(t.deck, height), root, inner, outer, shown: false })
+    towers.push({ x: t.x, z: t.z, deck: t.deck, top, root, inner, outer, shown: false })
   }
-  if (towers.length) console.log('[TowerUpdraft] beams registered: ' + towers.length + ' (' + towers.map(t => 'deck ' + t.deck.toFixed(2) + ' exit ' + t.exitSpeed + ' m/s').join(', ') + ')')
+  if (towers.length) console.log('[TowerUpdraft] beams registered: ' + towers.length + ' (' + towers.map(t => 'deck ' + t.deck.toFixed(2) + ' roof ' + t.top.toFixed(0)).join(', ') + ')')
   if (!systemOn) {
     systemOn = true
     engine.addSystem(towerUpdraftSystem, 5, 'tower-updraft')
@@ -265,17 +233,8 @@ function towerUpdraftSystem(dt: number): void {
     try { Physics.applyImpulseToPlayer({ x: 0, y: U.entryKick, z: 0 }) } catch (err) { console.log('[TowerUpdraft] kick failed:', err) }
   }
 
-  // Past the lift end (inside / above the oculus): stop pushing and let the player coast out.
-  if (p.y >= hit.top - U.liftEndBelowTop) { stopLift(); return }
-
-  const target = Math.min(U.climbSpeed, hit.exitSpeed)
-  // Near the top, ease toward the exit speed so the governor has settled before the lift ends.
-  const distToEnd = hit.top - U.liftEndBelowTop - p.y
-  const wanted = distToEnd < 25 ? hit.exitSpeed : target
-  let force = 40 + U.governorGain * (wanted - vy) * 4
-  if (vy <= 0.5) force = Math.max(force, 60) // falling in or standing: overcome gravity (10) quickly
-  if (force > U.maxForce) force = U.maxForce
-  if (force < U.minForce) force = U.minForce
+  const force = liftForce(p.y, vy, hit.top)
+  if (force === 0) { stopLift(); return }
   applyLift(force)
 }
 

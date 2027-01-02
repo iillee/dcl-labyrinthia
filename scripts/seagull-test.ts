@@ -58,6 +58,7 @@ for (const seed of SEED_IDS) for (const water of [WATERS[0], WATERS[3]]) {
   console.log(`${name}: ${world.roofs.length} roofs, gap ${median(gaps).toFixed(1)} m, half the group within ${median(spread).toFixed(0)} m, same heading ${(median(heading) * 100).toFixed(0)}%, landings ${sit.roof} on roofs ${sit.deck} on decks by ${landed.size} birds, flapping ${Math.round(flapping / air * 100)}%, ${(air * DT / bursts).toFixed(1)} s per burst, inside ${inside}${flush}`)
   assert(median(gaps) > 3 && median(spread) < 26 && median(heading) > 0.6, name + ': no flock')
   // At first the sea covers every roof; then they sit on the walkways.
+  if (!world.perches.some(p => p.y > water + 4)) { assert.equal(sit.roof + sit.deck, 0, name + ': nothing is dry yet'); continue }
   if (world.roofs.filter(r => r.y > water + 4).length >= 4) assert(sit.roof > sit.deck && sit.roof >= 8, name + ': they land on roofs')
   else assert(sit.roof + sit.deck >= 8, name + ': they land')
 }
