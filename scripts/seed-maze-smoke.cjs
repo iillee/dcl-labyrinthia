@@ -21,6 +21,7 @@ const code = esbuild.buildSync({
     export * as interact from './src/client/interact'
     export * as key from './src/level/keyOrb'
     export { info } from './src/level/state'
+    export { setupSwim } from './src/client/swim'
     export { setupUi } from './src/ui'` },
   bundle: true, write: false, platform: 'node', format: 'cjs', logLevel: 'error', external: ['~system/*', '@dcl/sdk/network', '@dcl/sdk/players'],
 }).outputFiles[0].text
@@ -143,15 +144,15 @@ async function main() {
   { const [x, y, z] = at('1-2'); await step(a, 2); put(a, x + 12, y + 3, z); await step(a, 1); await pressF(); assert(!a.mazeState.carrying, 'let go in the air'); await step(a, 60); assert(Math.abs(where(a, orb).y - gate('1-2').y - 0.43) < 0.1, 'it falls to the deck'); const o = where(a, orb); put(a, o.x + 9, y, o.z); await step(a, 2)
     await go([['1-2', 2]]); assert(where(a, orb).y < 0, 'left in S1'); await go([['1-2', 1]]); put(a, o.x + 9, y, o.z); await step(a, 2); put(a, o.x, o.y - 0.4, o.z); await step(a, 20); assert(a.mazeState.carrying, 'picked up where it came to rest') }
   await stand(a, '1-2'); await step(a, 30); a.session.teleportPlayerToSpawn(); await step(a, 40); assert(a.mazeState.carrying, 'kept after drowning'); assert(a.emotes.slice(-1)[0].includes('key_hold'), 'holds it up again'); a.moves.length = 0
-  // Charging slows the player and fills the bar; letting go throws; the sea gives the orb back.
+  // Charging fills the bar and leaves movement alone; letting go throws; the sea gives the orb back.
   { const o = L.ORBS[1], lim = () => a.ecs.InputModifier.getOrNull(a.ecs.engine.PlayerEntity)?.mode.standard, now = Date.now
-    const hold = async ms => { a.interact.getInteract().action(); await step(a, 1); assert(a.key.isKeyCharging() && lim().disableRun, 'charging'); const t = now(); Date.now = () => now() + ms; await step(a, 1); return t }
+    const hold = async ms => { a.interact.getInteract().action(); await step(a, 1); assert(a.key.isKeyCharging() && !lim(), 'charging does not slow the player'); const t = now(); Date.now = () => now() + ms; await step(a, 1); return t }
     await go([['1-2', 2]]); put(a, o.x, o.y, o.z); await step(a, 3)
     let rel = a.interact.getInteract().onRelease; await hold(800); assert(a.key.getKeyChargeFraction() > 0.3); rel(); Date.now = now; await step(a, 2)
     assert(!a.mazeState.carrying && !a.key.isKeyCharging() && !lim()?.disableRun, 'thrown')
     const d = where(a, orb); assert(d.z - o.z > 1, 'it flies ahead'); put(a, o.x, o.y, o.z + 200); await until(a, () => { const t = T.get(orb); return t.scale.x > 0 && beams().length === 1 }, 'the orb to lie still or come back'); await step(a, 5)
     const r = where(a, orb); assert(r.y > a.water.getWaterLevel(), 'never lost in the water'); put(a, r.x, r.y, r.z); await step(a, 20); assert(a.mazeState.carrying)
-    await hold(1600); await step(a, 1); assert(!a.mazeState.carrying, 'held too long: fumbled'); assert(a.key.isKeyBurnoutFlash() && lim().disableWalk); Date.now = now
+    await hold(1600); await step(a, 1); assert(!a.mazeState.carrying, 'held too long: fumbled'); assert(a.key.isKeyBurnoutFlash() && !lim()); Date.now = now
     Date.now = () => now() + 4000; await step(a, 3); assert(!lim()?.disableWalk, 'moves again'); Date.now = now
     await step(a, 60); const q = where(a, orb); put(a, q.x + 9, q.y, q.z); await step(a, 2); put(a, q.x, q.y, q.z); await step(a, 20); assert(a.mazeState.carrying); await go([['1-2', 1]]) }
   // The wrong bowl does not take it.
@@ -210,10 +211,13 @@ async function main() {
     for (const q of L.poolsFor(s)) assert.equal(a.water.waterAt(q.x, q.z), q.y, 'pool of S' + s)
   }
   await jump(a, '1-2'); assert.equal(a.mazeState.seed, 1)
-  // Dash, swimming and drowning drop the movement limits; they come back.
-  a.ecs.InputModifier.deleteFrom(a.ecs.engine.PlayerEntity); await step(a, 2)
-  const limits = a.ecs.InputModifier.get(a.ecs.engine.PlayerEntity).mode.standard
-  assert(!limits.disableGliding && !limits.disableDoubleJump, 'double jump and gliding on')
+  // Default movement on land, also after a swim; nothing is switched off.
+  const speed = () => a.ecs.AvatarLocomotionSettings.get(a.ecs.engine.PlayerEntity), normal = { walkSpeed: 1.5, jogSpeed: 8, runSpeed: 10, jumpHeight: 1, runJumpHeight: 1.5, doubleJumpHeight: 2, glidingSpeed: 6, glidingFallingSpeed: 1, hardLandingCooldown: 0.75 }
+  const same = () => Object.entries(normal).forEach(([k, v]) => assert.equal(speed()[k], v, k))
+  await step(a, 30); same(); assert(!a.ecs.InputModifier.has(a.ecs.engine.PlayerEntity), 'no movement limit')
+  { const q = L.poolsFor(1)[0]
+    a.setupSwim(); put(a, q.x, q.y - 1.45, q.z); await step(a, 3); assert.equal(speed().runSpeed, 4, 'slower while swimming')
+    await stand(a, '1-2'); await step(a, 20); same(); assert.equal(a.mazeState.seed, 1); assert(!a.ecs.InputModifier.has(a.ecs.engine.PlayerEntity), 'no limit after a swim') }
   // Every d20 in use has one colour per destination and a glow low enough to keep it.
   const glows = [...a.ecs.engine.getEntitiesWith(a.ecs.GltfNodeModifiers, a.ecs.GltfContainer)].filter(([, , g]) => g.src.includes('/d20-')).map(([, m]) => m.modifiers[0].material.material.pbr)
   assert(glows.length >= 6); assert(glows.every(m => m.emissiveIntensity <= 1 && m.emissiveColor.r === m.albedoColor.r))

@@ -136,6 +136,10 @@ Luke: a pillar goes through a ramp and the one next to it lands on another tile.
 - Cause: two tiles on the same grid, one right above the other. The daily levels have this in a few places (20 in 46 levels checked), and the mazes inherited them: 7 in the earlier set, 4 of them in S4 of maze 1.
 - Now a seed never keeps two stacked tiles (`stacked` in `scripts/make-seed-mazes.ts`), and `npm run seed-maze-test` checks every tile, wall and roof with the real meshes. The daily levels themselves are unchanged.
 
+### Default movement (2027-01-01)
+
+Luke: return the run speed and movement to default. On land the maze now sets Decentraland's default speeds and jump heights itself (`CONFIG.seedMaze.movement`). Charging or fumbling a throw no longer slows or freezes the player (`throwSlows: false`). Swimming (4 m/s) and the dash keep their own movement.
+
 ### What to watch in the playtest
 
 - Is the first orb and bowl obvious within a few seconds?

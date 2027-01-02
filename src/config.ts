@@ -887,6 +887,10 @@ export const CONFIG = {
     /** Gliding cannot skip a lesson: what is not open yet is under water, or in another seed. */
     doubleJump: true,
     gliding: true,
+    /** Decentraland's own movement values, set on land so that nothing else (a smart wearable, a swim) changes them. */
+    movement: { walkSpeed: 1.5, jogSpeed: 8, runSpeed: 10, jumpHeight: 1, runJumpHeight: 1.5, doubleJumpHeight: 2, glidingSpeed: 6, glidingFallingSpeed: 1, hardLandingCooldown: 0.75 },
+    /** true = charging a throw stops running and jumping, and a fumble freezes the player for a moment, as in the daily game. */
+    throwSlows: false,
     /** The three orbs in order, each with its bowl: id = the hotbar icon, color = the daily orb's. */
     orbs: [
       { id: 'magenta', color: [1, 0, 0.565] },

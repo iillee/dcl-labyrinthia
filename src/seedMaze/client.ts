@@ -9,7 +9,7 @@
  */
 import {
   engine, Entity, Transform, MeshRenderer, MeshCollider, Material, ColliderLayer, GltfContainer, GltfNodeModifiers,
-  GltfContainerLoadingState, LoadingState, PBMaterial, TextureFilterMode, TextureWrapMode, InputModifier, AudioSource, AvatarModifierArea, AvatarModifierType,
+  GltfContainerLoadingState, LoadingState, PBMaterial, TextureFilterMode, TextureWrapMode, InputModifier, AvatarLocomotionSettings, AudioSource, AvatarModifierArea, AvatarModifierType,
 } from '@dcl/sdk/ecs'
 import { Color3, Color4, Quaternion, Vector2, Vector3 } from '@dcl/sdk/math'
 import { getPlayer } from '@dcl/sdk/players'
@@ -284,6 +284,8 @@ function rescue(): void {
 function runSystem(): void {
   // Dash, swimming and drowning remove the player's modifier when they are done with theirs.
   if (!InputModifier.has(engine.PlayerEntity)) limitJumps()
+  // Swimming has its own speed and removes it on leaving the water.
+  if (!AvatarLocomotionSettings.has(engine.PlayerEntity)) AvatarLocomotionSettings.create(engine.PlayerEntity, { ...CONFIG.seedMaze.movement })
   if (restartSeen !== getRestartNonce()) {
     restartSeen = getRestartNonce()
     resetOrbs()
@@ -311,6 +313,7 @@ function runSystem(): void {
 }
 /** Jump stays on for the gates; the rest as set in the config. */
 function limitJumps(): void {
+  if (CONFIG.seedMaze.doubleJump && CONFIG.seedMaze.gliding) return
   InputModifier.createOrReplace(engine.PlayerEntity, { mode: InputModifier.Mode.Standard({ disableDoubleJump: !CONFIG.seedMaze.doubleJump, disableGliding: !CONFIG.seedMaze.gliding }) })
 }
 

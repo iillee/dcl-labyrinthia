@@ -124,11 +124,14 @@ export function resetOrbs(): void {
 export function holdAgain(): void { stopCharge(); if (mazeState.carrying) emoteIn = 1.2 }
 
 // ─── F: drop, charge, throw ──────────────────────────────────────────────────
-/** While charging the player walks; after a fumble they stand still for a moment. client.ts restores the maze's own limits. */
+/** With throwSlows: while charging the player walks; after a fumble they stand still for a moment. client.ts restores the maze's own limits. */
+let slowed = false
 function slow(stop: boolean): void {
+  if (!CONFIG.seedMaze.throwSlows) return
+  slowed = true
   InputModifier.createOrReplace(engine.PlayerEntity, { mode: InputModifier.Mode.Standard({ disableRun: true, disableJump: true, disableDoubleJump: true, disableGliding: true, disableWalk: stop, disableJog: stop }) })
 }
-const free = () => { if (InputModifier.has(engine.PlayerEntity)) InputModifier.deleteFrom(engine.PlayerEntity) }
+const free = () => { if (!slowed) return; slowed = false; if (InputModifier.has(engine.PlayerEntity)) InputModifier.deleteFrom(engine.PlayerEntity) }
 let staggerUntil = 0
 function beginCharge(): void {
   if (phase !== 'held' || mazeState.chargeStart || Date.now() < staggerUntil || swimState.swimming) return
