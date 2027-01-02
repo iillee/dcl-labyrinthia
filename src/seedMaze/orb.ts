@@ -32,7 +32,7 @@ const TC = K.throw
 
 let roots: Record<SeedId, Entity>
 let onSeated: (count: number) => void
-/** One per orb. Only orbs have a beam (Luke), and only the one in play. */
+/** One per orb. Only the orb in play has a beam, and at the end the exit (Luke). */
 const units: { orb: Entity; mark: Entity; beams: Entity[] }[] = []
 let hand: Entity, sound: Entity
 /** The orb in play = how many lie in their bowls. Past the last one: all done. */
@@ -48,7 +48,7 @@ let ball: Ball | null = null, back: Point = ORBS[0]
 /** Orbs in their bowls. */
 export function orbsSeated(): number { return now }
 
-function beam(parent: Entity, height: number, [cr, cg, cb]: readonly number[]): Entity[] {
+export function beam(parent: Entity, height: number, [cr, cg, cb]: readonly number[]): Entity[] {
   const b = K.beacon
   return [true, false].map(inner => {
     const e = engine.addEntity(), glow = inner ? b.innerEmissive : b.outerEmissive
@@ -62,6 +62,11 @@ function beam(parent: Entity, height: number, [cr, cg, cb]: readonly number[]): 
     })
     return e
   })
+}
+/** The daily orbs' beacon pulse. */
+export function pulseBeam([inner, outer]: Entity[], time: number): void {
+  const b = K.beacon, pulse = 1 + b.pulseRange * Math.sin(time * b.pulseSpeed)
+  Transform.getMutable(inner).scale.x = b.innerWidth * pulse; Transform.getMutable(outer).scale.x = b.outerWidth * (2 - pulse)
 }
 export const show = (e: Entity, on: boolean) => { const v = on ? 1 : 0; if (Transform.get(e).scale.x !== v) Transform.getMutable(e).scale = Vector3.create(v, v, v) }
 
@@ -215,9 +220,7 @@ export function orbSystem(dt: number, active: SeedId): void {
   units.forEach((u, i) => show(u.mark, i === now && phase === 'lying'))
   if (now >= ORBS.length) return
   const { orb, beams } = units[now]
-  const b = K.beacon, pulse = 1 + b.pulseRange * Math.sin(clock * b.pulseSpeed)
-  const [inner, outer] = beams
-  Transform.getMutable(inner).scale.x = b.innerWidth * pulse; Transform.getMutable(outer).scale.x = b.outerWidth * (2 - pulse)
+  pulseBeam(beams, clock)
   if (phase === 'seating') {
     const bowl = BOWLS[now]
     if (!fly({ x: bowl.x, y: bowl.y - 1.6 + R, z: bowl.z }, SEAT_S, 1, dt)) return

@@ -163,7 +163,12 @@ async function main() {
   assert.deepEqual(beams(), [])
   put(a, L.LIGHT.x, L.LIGHT.y, L.LIGHT.z); await step(a, 2); assert(!a.win.isWinModalOpen(), 'no finish before the last orb')
   await go([['1-3', 3], ['3-4', 4]]); await take(a, 2); assert.equal(a.key.getHeldKeyColor(), 'violet')
-  await go([['2-4', 2], ['2-3', 3], ['1-3', 1]]); await seat(a, 2); await drained(a, 3); assert.deepEqual(beams(), [], 'all orbs are home')
+  await go([['2-4', 2], ['2-3', 3], ['1-3', 1]]); await seat(a, 2); await drained(a, 3); assert.deepEqual(beams(), spot(L.LIGHT), 'all orbs are home: only the exit has a beacon')
+  { // The exit is a white d20 with a white beacon, near the top of the sky.
+    const near = (e, r) => { const p = where(a, e); return Math.hypot(p.x - L.LIGHT.x, p.z - L.LIGHT.z) < r && p.y > 0 && p.k > 0 }
+    const d20 = find(a, a.ecs.GltfContainer, a.ecs.GltfNodeModifiers).filter(([e, g]) => g.src.includes('/d20-') && near(e, 1)).map(([, , m]) => m.modifiers[0].material.material.pbr.albedoColor)
+    const light = find(a, a.ecs.Billboard, a.ecs.Material).filter(([e]) => near(e, 1)).map(([, , m]) => m.material.pbr.albedoColor)
+    assert.equal(d20.length, 2); assert.equal(light.length, 2); for (const c of d20.concat(light)) assert(c.r === 1 && c.g === 1 && c.b === 1, 'white') }
 
   // Fall rescue: back onto the pad, low enough not to fire the gate.
   await stand(a, '1-2'); await step(a, 30); await go([['1-2', 2], ['1-2', 1]])
@@ -181,7 +186,7 @@ async function main() {
   assert(!a.mask.isScreenMaskActive(), 'the loading mask has lifted')
   assert(texts().some(t => t.startsWith('Seed 1')), 'seed label'); assert(texts().length > 2, 'hotbar is drawn')
   a.daily.toggleDailyLeaderboard(); await step(a, 2)
-  for (const t of ['LEADERBOARD', 'MAZE 1', 'Reach the white light to claim #1!']) assert(texts().includes(t), t)
+  for (const t of ['LEADERBOARD', 'MAZE 1', 'Reach the white d20 to claim #1!']) assert(texts().includes(t), t)
   assert(!texts().some(t => t.startsWith('Seed 1')), 'label makes room'); a.daily.closeDailyLeaderboard()
   // Every seed has its own water, plants and lily pads; what hangs in a seed moves with it.
   const shownSrc = re => [...a.ecs.engine.getEntitiesWith(a.ecs.GltfContainer, a.ecs.Transform)].filter(([e, g, t]) => re.test(g.src) && worldY(a, e) > 0 && t.scale.x > 0).map(([, g]) => g.src)

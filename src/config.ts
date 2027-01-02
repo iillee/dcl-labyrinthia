@@ -881,6 +881,9 @@ export const CONFIG = {
     /** Glow of a gate's d20 and of its edges. Above about 1 the colour washes out to white and no longer shows which seed it is. */
     d20Glow: 0.25,
     d20EdgeGlow: 0.8,
+    /** The exit: a white d20 with a white beacon. */
+    exitGlow: 0.35,
+    exitEdgeGlow: 1,
     /** Gliding cannot skip a lesson: what is not open yet is under water, or in another seed. */
     doubleJump: true,
     gliding: true,

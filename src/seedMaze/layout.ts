@@ -42,7 +42,7 @@ export const MAZE_COUNT = data.mazes.length
 const maze = data.mazes[(((Math.round(CONFIG.seedMaze.maze) - 1) % MAZE_COUNT) + MAZE_COUNT) % MAZE_COUNT]
 
 export const SPAWN = { x: maze.spawn[0], y: maze.spawn[1], z: maze.spawn[2] }
-/** White light in S1: the finish. Under water until the last orb is in its bowl. */
+/** The exit in S1: a white d20 with a white beacon. Under water until the last orb is in its bowl. */
 export const LIGHT = { x: maze.light[0], y: maze.light[1], z: maze.light[2] }
 export function touchesLight(x: number, y: number, z: number): boolean { return Math.hypot(x - LIGHT.x, z - LIGHT.z) < 2 && y > LIGHT.y - 1 && y < LIGHT.y + 4 }
 export const ORBS = maze.orbs.map(([seed, x, y, z]) => ({ seed: seed as SeedId, x, y, z }))

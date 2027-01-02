@@ -23,7 +23,7 @@ import { reportSpawnTeleport, setOtherRespawn } from '../level/session'
 import { info } from '../level/state'
 import { finishOtherRun } from '../level/winGate'
 import { enterSeed, plantSeed, SEED_THEMES, setupLife } from './life'
-import { holdAgain, orbsSeated, orbSystem, resetOrbs, setupOrbs, show } from './orb'
+import { beam, holdAgain, orbsSeated, orbSystem, pulseBeam, resetOrbs, setupOrbs, show } from './orb'
 import {
   BOWL_SRC, BOWLS, clearOfGate, D20_HOVER, fallY, floorUnder, Gate, GATES, jumpsIntoGate, LIGHT, ORBS, otherSeed, PAD_TOP,
   partsFor, poolsFor, SEED_IDS, SeedId, SPAWN, touchesLight, WATERS,
@@ -136,16 +136,32 @@ function loadSystem(dt: number): void {
 }
 function seedReady(seed: SeedId): boolean { return !loading.some(t => t.seed === seed) }
 
-/** White light in S1, short: only the orbs have tall beams (Luke). It appears with the last drop of the water; touching it finishes the run. */
-let landmark: Entity
+/** The exit in S1: a white d20 with a white beacon (Luke). It appears with the last drop of the water; touching it finishes the run. */
+let landmark: Entity, exitOrb: Entity, exitBeam: Entity[]
 const allSeated = () => orbsSeated() >= ORBS.length
 function buildLandmark(): void {
   landmark = engine.addEntity()
   Transform.create(landmark, { parent: roots[1], position: Vector3.create(LIGHT.x, LIGHT.y, LIGHT.z), scale: Vector3.Zero() })
-  const e = engine.addEntity(), height = 12
-  Transform.create(e, { parent: landmark, position: Vector3.create(0, height / 2, 0), scale: Vector3.create(1, height, 1) })
-  MeshRenderer.setCylinder(e)
-  Material.setPbrMaterial(e, { albedoColor: Color4.White(), emissiveColor: Color3.White(), emissiveIntensity: 2, castShadows: false })
+  const d20 = makeD20(landmark, 0, D20_HOVER, 0)
+  exitOrb = d20.orb
+  paintD20(d20, [1, 1, 1], CONFIG.seedMaze.exitGlow, CONFIG.seedMaze.exitEdgeGlow)
+  exitBeam = beam(landmark, CONFIG.key.beacon.topY - LIGHT.y, [1, 1, 1])
+}
+
+function makeD20(parent: Entity, x: number, y: number, z: number): { orb: Entity; wire: Entity } {
+  const orb = engine.addEntity(), wire = engine.addEntity()
+  Transform.create(orb, { parent, position: Vector3.create(x, y, z), scale: Vector3.create(D20_SCALE, D20_SCALE, D20_SCALE) })
+  GltfContainer.create(orb, { src: 'assets/models/d20-gold.glb', visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
+  Transform.create(wire, { parent: orb, scale: Vector3.create(1.02, 1.02, 1.02) })
+  GltfContainer.create(wire, { src: 'assets/models/d20-wire-gold.glb', visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
+  return { orb, wire }
+}
+function paintD20(d20: { orb: Entity; wire: Entity }, [r, g, b]: readonly number[], body: number, edges: number): void {
+  for (const [e, glow] of [[d20.orb, body], [d20.wire, edges]] as const) {
+    GltfNodeModifiers.createOrReplace(e, { modifiers: [{ path: '', material: { material: { $case: 'pbr', pbr: {
+      albedoColor: Color4.create(r, g, b, 1), emissiveColor: Color3.create(r, g, b), emissiveIntensity: glow, roughness: 0.6, metallic: 0, specularIntensity: 0.3, castShadows: false,
+    } } } }] })
+  }
 }
 
 function buildGate(gate: Gate, i: number): void {
@@ -155,11 +171,7 @@ function buildGate(gate: Gate, i: number): void {
   // The daily game's podium. It takes the gradient of the level you are in, at its own height. Its colliders reach below
   // the roof, so the podium alone still holds a player while the buildings swap.
   treasure({ layer: 0, x, z, top: y, reward: null, approachM: 0 }, Color4.create(0.86, 0.45, 0.3, 1), root)
-  const orb = engine.addEntity(), wire = engine.addEntity()
-  Transform.create(orb, { parent: root, position: Vector3.create(x, y + PAD_TOP + D20_HOVER, z), scale: Vector3.create(D20_SCALE, D20_SCALE, D20_SCALE) })
-  GltfContainer.create(orb, { src: 'assets/models/d20-gold.glb', visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
-  Transform.create(wire, { parent: orb, scale: Vector3.create(1.02, 1.02, 1.02) })
-  GltfContainer.create(wire, { src: 'assets/models/d20-wire-gold.glb', visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
+  const { orb, wire } = makeD20(root, x, y + PAD_TOP + D20_HOVER, z)
   gates.push({ gate, root, orb, wire, x, y, z, pulse: 0, phase: i * 1.3, look: '' })
 }
 
@@ -172,12 +184,7 @@ function showGates(): void {
     const to = otherSeed(g.gate, active), look = String(to)
     if (g.look === look) continue
     g.look = look
-    const [r, gr, b] = COLORS[to]
-    for (const [e, glow] of [[g.orb, CONFIG.seedMaze.d20Glow], [g.wire, CONFIG.seedMaze.d20EdgeGlow]] as const) {
-      GltfNodeModifiers.createOrReplace(e, { modifiers: [{ path: '', material: { material: { $case: 'pbr', pbr: {
-        albedoColor: Color4.create(r, gr, b, 1), emissiveColor: Color3.create(r, gr, b), emissiveIntensity: glow, roughness: 0.6, metallic: 0, specularIntensity: 0.3, castShadows: false,
-      } } } }] })
-    }
+    paintD20(g, COLORS[to], CONFIG.seedMaze.d20Glow, CONFIG.seedMaze.d20EdgeGlow)
   }
 }
 
@@ -218,6 +225,12 @@ function fillWater(): void {
 
 function gateSystem(dt: number): void {
   clock += dt
+  if (active === 1 && allSeated()) {
+    const t = Transform.getMutable(exitOrb)
+    t.position.y = D20_HOVER + 0.075 * Math.sin(clock * 2)
+    t.rotation = Quaternion.fromEulerDegrees(clock * 17, clock * 29, 0)
+    pulseBeam(exitBeam, clock)
+  }
   for (const g of gates) {
     if (!g.gate.seeds.includes(active)) continue
     g.pulse = Math.max(0, g.pulse - dt)

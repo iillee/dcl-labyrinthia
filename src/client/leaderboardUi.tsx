@@ -107,7 +107,7 @@ export function DailyLeaderboardPanel() {
             <UiEntity key="ui_daily_lb_empty" uiTransform={{ width: '100%', flexDirection: 'column', alignItems: 'center', padding: { top: 14, bottom: 10, left: 8, right: 8 } }}>
               <Label value={maze ? 'No times recorded yet' : 'No times recorded yet today'} fontSize={mobile ? 22 : 18} color={WHITE} {...UI_FONT_BOLD}
                 textAlign="middle-center" uiTransform={{ width: '100%', height: mobile ? 30 : 26 }} />
-              <Label value={maze ? 'Reach the white light to claim #1!' : 'Finish the daily puzzle to claim #1!'} fontSize={mobile ? 19 : 15} color={DIM} {...UI_FONT_BODY}
+              <Label value={maze ? 'Reach the white d20 to claim #1!' : 'Finish the daily puzzle to claim #1!'} fontSize={mobile ? 19 : 15} color={DIM} {...UI_FONT_BODY}
                 textAlign="middle-center" uiTransform={{ width: '100%', height: mobile ? 28 : 22, margin: { top: 4 } }} />
             </UiEntity>
           )}
