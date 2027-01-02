@@ -60,7 +60,7 @@ Luke after playing the one-orb puzzle: could not see the bowl or the ball, and i
 - The start is the top deck of a small island, 7 m behind orb 1, looking over the orb to its bowl. The high city districts of the daily level can be seen from there, as in the daily game.
 - Gliding is back on (Luke). It cannot skip a lesson: what is not open yet is under water or in another seed.
 - Only the ball in play has a beacon (Luke). Bowls and gates have none. When the last ball is in its bowl, the exit appears: a white d20 with a white beacon, on a podium on a filled hole like the gates (Luke, 2027-01-01). Walking under it or jumping into it finishes the run.
-- All four bowls are in S1. Walk over an orb to pick it up, F to drop it. It survives swaps, falls and drowning. Each player has their own orbs and water.
+- All five bowls are in S1. Walk over an orb to pick it up, F to drop it. It survives swaps, falls and drowning. Each player has their own orbs and water.
 
 | Water | What opens | Lesson |
 |---|---|---|
@@ -68,9 +68,10 @@ Luke after playing the one-orb puzzle: could not see the bowl or the ball, and i
 | 182 m | bowl 2 and gate 1-2 side by side, at most 136 m from bowl 1; orb 2 is in S2, two or three tiles from the gate | orbs can be in another seed |
 | 139 m | bowl 3 and gates 1-3, 2-3, 2-4, 3-4; orb 3 is in S4, which S1 has no gate to [agent-decided] | find your own way through the seeds |
 | 96 m | bowl 4 in S1 and the low gate 1-4; orb 4 is in S4, a few tiles from that gate | a gate can be a shortcut |
-| 53 m | the exit in S1, on the lowest landing: finish | |
+| 53 m | bowl 5 in S1; orb 5 is in S3 | back to a seed you know, now much deeper |
+| 10 m | the exit in S1, on the lowest landing: finish | |
 
-`scripts/make-seed-mazes.ts` picks the levels, `src/seedMaze/orb.ts` runs the orbs, `npm run seed-maze-test` proves for all 12 mazes that each orb and bowl can be reached at its own water level and not before. To see a stage: `npx tsx scripts/seed-maze-render.ts out.png 1 0` (maze 1, water stage 0 to 4).
+`scripts/make-seed-mazes.ts` picks the levels, `src/seedMaze/orb.ts` runs the orbs, `npm run seed-maze-test` proves for all 12 mazes that each orb and bowl can be reached at its own water level and not before. To see a stage: `npx tsx scripts/seed-maze-render.ts out.png 1 0` (maze 1, water stage 0 to 5).
 
 ### Grows with depth (2027-01-01)
 
@@ -98,6 +99,23 @@ Luke: go deeper; part of the magic of the game is revealing the scale of it.
 - Cost: about 1,110 to 1,190 models per maze, was 780 to 860. One daily level has 413 to 522.
 - Rule (Luke): roof panels and infill panels do not overlap. A filled hole half a tile across from a roof 43 m above it is left open; where a gate, the exit, a bowl or the end of a walkway needs the lower one, the upper one goes. Checked by `npm run seed-maze-test`.
 - Next idea: chain mazes, so the white d20 leads to a fresh maze with high water instead of ending the run.
+
+### To the bottom (2027-01-01)
+
+Luke: add the last ball and go deeper.
+
+- 12 landings, 248 m down to 11 m, with a fifth ball (yellow, in S3) and a sixth water level, 10 m. Only the daily levels' landing at 270 m is unused.
+- Reachable tiles per stage: 8, about 60, about 225, about 360, about 475, about 600. S1 to S4 all grow at the last stages.
+- Bowl 5 lies 54 to 76 m up, the exit on the lowest landing.
+- Cost: about 1,240 to 1,290 models per maze, was 1,110 to 1,190.
+
+### Ripples, gulls, reload (2027-01-01)
+
+- Ripples: the daily game's `src/client/waterLap.ts`, along the edges of the seed that is showing. They go at a swap and come back one frame later.
+- Gulls: a new model (`node scripts/make-seagull.cjs`), one skinned body with a wingbeat of 0.39 s (was 0.58 s), longer down than up, with the outer wing trailing. Each bird has its own speed, beats harder in a climb, and glides between bursts.
+- Gulls fly in four groups (`CONFIG.seagulls.flocks`) that drift from tower roof to tower roof and settle on the rims. While the sea still covers the roofs they sit on walkways. They keep away from every player in the same seed; one startled bird takes its neighbours along. `npx tsx scripts/seagull-test.ts` flies them. The daily game uses the same gulls.
+- Plants: no change needed. Distance in OKLab (x 100) between plant and block at the worst height: S1 18, S2 21, S3 33, S4 23. S1 to S3 are the daily game's own colours, so S4 sits inside their range.
+- Reload: old tiles stayed behind, some of them in the water. Likely cause: models preloaded with `AssetLoad` and also recoloured with `GltfNodeModifiers` make the Explorer's clean-up stop halfway (error in its log). Such models are now loaded as hidden copies instead (`warmModels` in `src/level/d20Switch.ts`).
 
 ### Life and throwing (2027-01-01)
 

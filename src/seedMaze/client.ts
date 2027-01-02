@@ -23,6 +23,7 @@ import { getRestartNonce, onLevelBuilt, setupDaily } from '../level/daily'
 import { reportSpawnTeleport, setOtherRespawn } from '../level/session'
 import { info } from '../level/state'
 import { finishOtherRun } from '../level/winGate'
+import { setGullCrowd } from '../client/seagulls'
 import { enterSeed, plantSeed, SEED_THEMES, setupLife } from './life'
 import { beam, holdAgain, orbsSeated, orbSystem, pulseBeam, resetOrbs, setupOrbs, show } from './orb'
 import {
@@ -380,6 +381,8 @@ export function setupSeedMaze(): void {
   setPoolSurfaces(poolsFor(active))
   setLifts(active)
   setupLife()
+  // Gulls cannot see players in other seeds.
+  setGullCrowd(a => others.get(a.toLowerCase())?.seed === active)
   limitJumps()
   setupDaily()
   restartSeen = getRestartNonce()

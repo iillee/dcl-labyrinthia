@@ -893,13 +893,14 @@ export const CONFIG = {
     updrafts: true,
     /** true = charging a throw stops running and jumping, and a fumble freezes the player for a moment, as in the daily game. */
     throwSlows: false,
-    /** The four orbs in order, each with its bowl: id = the hotbar icon, color = the daily orb's. */
+    /** The five orbs in order, each with its bowl: id = the hotbar icon, color = the daily orb's. */
     orbs: [
       { id: 'magenta', color: [1, 0, 0.565] },
       { id: 'cyan', color: [0, 0.85, 1] },
       { id: 'violet', color: [0.66, 0.33, 0.97] },
       { id: 'green', color: [0, 0.901961, 0.356863] },
-    ] as { id: 'magenta' | 'cyan' | 'violet' | 'green'; color: number[] }[],
+      { id: 'yellow', color: [1, 0.878431, 0] },
+    ] as { id: 'magenta' | 'cyan' | 'violet' | 'green' | 'yellow'; color: number[] }[],
   },
 
   // ─── Hand-placed puzzle prototype (LAB-74, Luke Dec 18) ──────────────────────
@@ -1059,13 +1060,23 @@ export const CONFIG = {
     src: 'assets/models/props/seagull.glb',
     /** Modest flock spread across exposed layers: 16 gulls = ~10k tris worst-case, 3-6 visible nearby. */
     flockSize: 32, // more gulls (Luke, Dec 31)
+    /** They fly in this many groups, which drift from one tower roof to the next and settle there (Luke, Jan 1). */
+    flocks: 4,
+    /** Speed (m/s) at which a group's circle moves to the next roof. */
+    flockDrift: 5,
+    /** Airborne birds keep this far apart (m). */
+    separation: 7,
+    /** A group moves its circle away from anyone this close to its middle (m). */
+    flockAvoidRadius: 40,
+    /** A startled bird takes those within this distance (m) along. */
+    alarmRadius: 18,
     scaleMin: 1.84,
     scaleMax: 2.28, // 2x size (Luke, Dec 31)
     /** Grounded birds flush immediately when a player comes within this radius (m). */
-    fleeRadius: 5.5,
+    fleeRadius: 10,
     /** Airborne birds steer smoothly away when a player is within this radius (m). */
-    airAvoidRadius: 7.5,
-    flapSpeed: 8.5,
+    airAvoidRadius: 18,
+    flapSpeed: 10,
     glideSpeed: 10.5,
     fleeSpeed: 13.0,
     walkSpeed: 1.6,

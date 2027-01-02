@@ -1,5 +1,5 @@
 /** Draws the four seeds with the real tile models, so a layout can be looked at without the game:
- *  npx tsx scripts/seed-maze-render.ts <out.png> [maze number] [water stage 0-4] */
+ *  npx tsx scripts/seed-maze-render.ts <out.png> [maze number] [water stage 0-5] */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { deflateSync } from 'node:zlib'
 import { CONFIG } from '../src/config'
@@ -33,9 +33,9 @@ function model(src: string): V[][] {
   return out
 }
 const W = 1400, H = 1300, px = Buffer.alloc(W * H * 3, 235), zb = new Float32Array(W * H).fill(-1e9)
-/** Stage of the water to draw: process.argv[4], 0 to 4. */
-const STAGE = Number(process.argv[4] ?? 4)
-const ORB: V[] = [[255, 0, 144], [0, 217, 255], [168, 84, 247], [0, 230, 91]]
+/** Stage of the water to draw: process.argv[4], 0 to 5. */
+const STAGE = Number(process.argv[4] ?? 5)
+const ORB: V[] = [[255, 0, 144], [0, 217, 255], [168, 84, 247], [0, 230, 91], [255, 224, 0]]
 const COL: V[] = [[], [214, 107, 71], [255, 184, 21], [219, 41, 180], [45, 140, 245]]
 function tri(a: V, b: V, c: V, rgb: V): void {
   const d = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])

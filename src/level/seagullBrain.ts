@@ -137,6 +137,25 @@ export interface SeagullWorld {
   flightClear?: ((ax: number, ay: number, az: number, bx: number, by: number, bz: number) => boolean) | null
   renderedOnly: boolean
   perchGrid: Map<number, number[]>
+  /** All birds, and the groups they fly in. */
+  birds: GullAgent[]
+  flocks: GullFlock[]
+  /** Perches on tower roofs, by roof. */
+  roofs: { x: number; z: number; y: number; perches: number[] }[]
+}
+
+/** A group of gulls: circles a point that drifts from one tower roof to the next, and now and then settles there. */
+export interface GullFlock {
+  x: number; y: number; z: number
+  goalX: number; goalY: number; goalZ: number
+  /** Roof it is heading for, or -1. */
+  roof: number
+  dir: number
+  radius: number
+  timer: number
+  /** true = the birds come down on the roof and stay until the timer is out. */
+  resting: boolean
+  rng: number
 }
 
 export interface GullAgent {
@@ -172,6 +191,12 @@ export interface GullAgent {
   rng: number
   /** Set true on a tick where flee just fired (lets ECS prioritize animation change). */
   urgentAnim: boolean
+  /** Index of its group. */
+  flock: number
+  /** Seconds until it follows a startled neighbour into the air; 0 = calm. */
+  scare: number
+  /** Wingbeat speed of the current flapping, 1 = the clip's own. Differs per bird, and is higher in a climb. */
+  beat: number
   finalApproach?: boolean
   landing?: LandingPath
 }
@@ -243,6 +268,13 @@ function insertObstacle(grid: Map<number, number[]>, idx: number, box: ObstacleB
       bucket.push(idx)
     }
   }
+}
+
+/** One more solid for the gulls to fly around. */
+export function addObstacle(world: SeagullWorld, box: ObstacleBox): void {
+  world.obstacles.push(box)
+  insertObstacle(world.grid, world.obstacles.length - 1, box)
+  if (box.y1 > world.maxY) world.maxY = box.y1
 }
 
 /** Check if point (x, y, z) with horizontal pad `rad` and vertical span [y, y + h] hits any obstacle. */
@@ -405,6 +437,9 @@ export function extractSeagullWorld(
     surfaceClear: null,
     renderedOnly: !!input.renderedOnly,
     perchGrid: new Map<number, number[]>(),
+    birds: [],
+    flocks: [],
+    roofs: [],
   }
 
   if (!input.renderedOnly) {
@@ -432,9 +467,10 @@ export function addTilePerches(
   src: string,
   x: number, y: number, z: number,
   scale: number, qy: number, qw: number,
-  entity: number, parent: number
+  entity: number, parent: number,
+  roof?: { top: number; x: number; z: number; patches: ReadonlyArray<readonly number[]> }
 ): void {
-  const patches = TILE_MODELS.get(src)
+  const patches = roof ? roof.patches : TILE_MODELS.get(src)
   if (!patches || !(scale > 0)) return
   const c = 1 - 2 * qy * qy
   const sn = 2 * qy * qw
@@ -450,7 +486,7 @@ export function addTilePerches(
     const surface: SeagullSurface = {
       x0: Math.min(ax, bx), x1: Math.max(ax, bx),
       z0: Math.min(az, bz), z1: Math.max(az, bz),
-      y: y + 0.25 * scale,
+      y: y + (roof ? roof.top : 0.25) * scale,
       entity, src, parent, ox: x, oy: y, oz: z, scale, qy, qw,
     }
     const m = PERCH_EDGE_MARGIN
@@ -489,7 +525,7 @@ export function addTilePerches(
         blocked: false,
         x: px, y: surface.y, z: pz,
         radius: Math.min(2.5, px - wx0, wx1 - px, pz - wz0, wz1 - pz),
-        kind: 'deck',
+        kind: roof ? 'roof' : 'deck',
         claimedBy: -1,
       }
       // Exclude a patch if any of its walking area is covered by pool water.
@@ -508,6 +544,11 @@ export function addTilePerches(
       let bucket = world.perchGrid.get(key)
       if (!bucket) { bucket = []; world.perchGrid.set(key, bucket) }
       bucket.push(world.perches.length)
+      if (roof) {
+        let r = world.roofs.find(q => Math.abs(q.y - perch.y) < 1 && Math.hypot(q.x - roof.x, q.z - roof.z) < 1)
+        if (!r) { r = { x: roof.x, z: roof.z, y: perch.y, perches: [] }; world.roofs.push(r) }
+        r.perches.push(world.perches.length)
+      }
       world.perches.push(perch)
     }
   }
@@ -617,7 +658,7 @@ function releasePerch(world: SeagullWorld, g: GullAgent): void {
 }
 
 /** Spawn a deterministic flock spread across exposed height layers. */
-export function createFlock(world: SeagullWorld, seed: number, count: number): GullAgent[] {
+export function createFlock(world: SeagullWorld, seed: number, count: number, near?: { x: number; y: number; z: number }): GullAgent[] {
   const flock: GullAgent[] = []
   const cfg = CONFIG.seagulls
   const cx = 0.5 * (world.minX + world.maxX)
@@ -628,6 +669,19 @@ export function createFlock(world: SeagullWorld, seed: number, count: number): G
   // Compute altitude bands spanning exposed layers
   const lowAlt = Math.max(world.waterY + 14, world.minY + 14)
   const highAlt = Math.max(lowAlt + 28, world.maxY + 18)
+
+  // The roofs lie in tile order; spread the groups over them.
+  const groups = Math.max(1, Math.min(count, Math.round(cfg.flocks)))
+  world.birds = flock
+  world.flocks = []
+  for (let k = 0; k < groups; k++) {
+    const f: GullFlock = { x: cx, y: lowAlt, z: cz, goalX: cx, goalY: lowAlt, goalZ: cz, roof: -1, dir: k % 2 ? 1 : -1, radius: 20 + 3 * (k % 4), timer: 0, resting: false, rng: hashSeed(seed * 57 + k * 433 + 5) }
+    const a = (k + 0.5) / groups * Math.PI * 2
+    f.x = cx + Math.cos(a) * spanX * 0.5; f.z = cz + Math.sin(a) * spanZ * 0.5; f.y = lowAlt + (highAlt - lowAlt) * (k + 0.5) / groups
+    nextFlockGoal(world, f, near)
+    f.x = f.goalX; f.y = f.goalY; f.z = f.goalZ
+    world.flocks.push(f)
+  }
 
   for (let i = 0; i < count; i++) {
     const agent: GullAgent = {
@@ -656,21 +710,28 @@ export function createFlock(world: SeagullWorld, seed: number, count: number): G
       walkTargetZ: 0,
       rng: hashSeed(seed * 131 + i * 977 + 17),
       urgentAnim: false,
-    landing: createLandingPath(),
+      flock: Math.floor(i * groups / count),
+      scare: 0,
+      beat: 1,
+      landing: createLandingPath(),
     }
+    const group = world.flocks[agent.flock]
 
     const frac = count > 1 ? i / (count - 1) : 0.5
-    agent.layerY = lowAlt + frac * (highAlt - lowAlt)
+    // A little above or below the others.
+    agent.layerY = (i % 5 - 2) * 1.3
     agent.scale = cfg.scaleMin + nextRand(agent) * (cfg.scaleMax - cfg.scaleMin)
-    agent.orbitRadius = 22 + nextRand(agent) * 26
+    agent.orbitRadius = group.radius + (nextRand(agent) - 0.5) * 9
+    agent.circleDir = group.dir
 
     // Start ~35% of the flock perched on real surfaces if available, rest gliding/flapping in the air
     const tryPerch = world.perches.length > 0 && i % 3 === 0
     if (tryPerch) {
       const startIdx = Math.floor(frac * world.perches.length) % world.perches.length
       let picked = -1
-      for (let k = 0; k < world.perches.length; k++) {
-        const idx = (startIdx + k) % world.perches.length
+      const own = group.roof >= 0 ? world.roofs[group.roof].perches : NO_PERCHES
+      for (let k = 0; k < own.length + world.perches.length; k++) {
+        const idx = k < own.length ? own[(k * 3 + i) % own.length] : (startIdx + k - own.length) % world.perches.length
         const p = world.perches[idx]
         if (p.claimedBy === -1 && selectablePerch(world, p)) {
           picked = idx
@@ -698,10 +759,11 @@ export function createFlock(world: SeagullWorld, seed: number, count: number): G
     }
 
     // Airborne spawn in clear sky above/around the level
-    const ang = (i / Math.max(1, count)) * Math.PI * 2 + nextRand(agent) * 0.6
-    let sx = cx + Math.cos(ang) * spanX * (0.35 + 0.6 * nextRand(agent))
-    let sz = cz + Math.sin(ang) * spanZ * (0.35 + 0.6 * nextRand(agent))
-    let sy = agent.layerY
+    // The group flies close together, on one side of its circle.
+    const ang = agent.flock * 2.1 + nextRand(agent) * 1.3
+    const sx = group.x + Math.cos(ang) * agent.orbitRadius
+    const sz = group.z + Math.sin(ang) * agent.orbitRadius
+    let sy = group.y + agent.layerY
     // Guarantee clear spawn point outside every obstacle
     for (let tries = 0; tries < 12; tries++) {
       if (!hitsObstacle(world, sx, sy - 0.5, sz, 1.5, 2.5)) break
@@ -712,7 +774,8 @@ export function createFlock(world: SeagullWorld, seed: number, count: number): G
     agent.z = sz
     agent.orbitX = sx
     agent.orbitZ = sz
-    agent.yaw = ang + Math.PI * 0.5 * agent.circleDir
+    // Heading along the circle: see the tangent in stepGull.
+    agent.yaw = Math.atan2(-Math.sin(ang) * agent.circleDir, Math.cos(ang) * agent.circleDir)
     agent.vx = Math.sin(agent.yaw) * cfg.glideSpeed
     agent.vz = Math.cos(agent.yaw) * cfg.glideSpeed
     agent.state = (i & 1) === 0 ? 'glide' : 'flap'
@@ -723,6 +786,79 @@ export function createFlock(world: SeagullWorld, seed: number, count: number): G
 
   return flock
 }
+
+const NO_PERCHES: number[] = []
+
+function flockRand(f: GullFlock): number {
+  let x = (f.rng | 0) || 1
+  x ^= x << 13; x ^= x >>> 17; x ^= x << 5
+  f.rng = x
+  return ((x >>> 0) % 100000) / 100000
+}
+
+/** The next roof for a group: dry, not the one it is at, not taken by another group, and by preference in view of the player. */
+function nextFlockGoal(world: SeagullWorld, f: GullFlock, near?: { x: number; y: number; z: number }): void {
+  let best = -1, least = Infinity
+  const rate = (r: { x: number; y: number; z: number }): number => {
+    const score = Math.hypot(r.x - f.x, r.z - f.z) * 0.3 + flockRand(f) * 90
+    if (!near) return score
+    const d = Math.hypot(r.x - near.x, r.z - near.z)
+    return score + (d < 45 ? 120 : Math.max(0, d - 110) + Math.abs(r.y - near.y) * 0.4)
+  }
+  for (let i = 0; i < world.roofs.length; i++) {
+    const r = world.roofs[i]
+    if (i === f.roof || r.y < world.waterY + 4 || world.flocks.some(o => o !== f && o.roof === i)) continue
+    const score = rate(r)
+    if (score < least) { least = score; best = i }
+  }
+  f.roof = best
+  f.timer = 20 + flockRand(f) * 20
+  f.resting = false
+  if (best >= 0) {
+    const r = world.roofs[best]
+    f.goalX = r.x; f.goalZ = r.z; f.goalY = r.y + 9 + flockRand(f) * 7
+    return
+  }
+  // Every roof is under water or taken: a dry walkway will do.
+  let deck: PerchSpot | null = null
+  for (let i = 0; i < 40 && world.perches.length; i++) {
+    const p = world.perches[Math.floor(flockRand(f) * world.perches.length)]
+    if (p.kind === 'roof' || !dryPoint(world, p.x, p.y, p.z) || world.flocks.some(o => o !== f && Math.hypot(o.goalX - p.x, o.goalZ - p.z) < 60)) continue
+    const score = rate(p)
+    if (score < least) { least = score; deck = p }
+  }
+  f.goalX = deck ? deck.x : world.minX + flockRand(f) * (world.maxX - world.minX)
+  f.goalZ = deck ? deck.z : world.minZ + flockRand(f) * (world.maxZ - world.minZ)
+  f.goalY = Math.max(world.waterY + 14, (deck ? deck.y : f.y - 12) + 12 + flockRand(f) * 6)
+}
+
+/** Move the groups on. people = x, y, z of everyone in view, the first one being the player. */
+export function stepFlocks(world: SeagullWorld, dt: number, people: readonly number[]): void {
+  const cfg = CONFIG.seagulls
+  for (const f of world.flocks) {
+    f.timer -= dt
+    const dx = f.goalX - f.x, dy = f.goalY - f.y, dz = f.goalZ - f.z, d = Math.hypot(dx, dz)
+    // The circle drifts slower than the birds fly, so they keep circling on the way.
+    if (d > 0.5) { const s = Math.min(d, cfg.flockDrift * dt) / d; f.x += dx * s; f.z += dz * s }
+    f.y += clamp(dy, -1.6 * dt, 2.2 * dt)
+    let close = false
+    for (let i = 0; i < people.length; i += 3) {
+      const ax = f.x - people[i], az = f.z - people[i + 2], a = Math.hypot(ax, az)
+      if (a > cfg.flockAvoidRadius || Math.abs(f.y - people[i + 1]) > 30) continue
+      close = true
+      const s = (1 - a / cfg.flockAvoidRadius) * 9 * dt / Math.max(1, a)
+      f.x += ax * s; f.z += az * s
+    }
+    // Someone on their roof: they give it up and find another one.
+    if (close && f.timer > 4 && d < 30) { f.resting = false; f.timer = 4 }
+    if (f.timer > 0) continue
+    if (!f.resting && !close && d < 12 && flockRand(f) < 0.7) { f.resting = true; f.timer = 18 + flockRand(f) * 22; continue }
+    nextFlockGoal(world, f, people.length ? { x: people[0], y: people[1], z: people[2] } : undefined)
+  }
+}
+
+/** Room on the roof for a resting group. */
+const resting = (world: SeagullWorld, g: GullAgent): boolean => !!world.flocks[g.flock] && world.flocks[g.flock].resting
 
 const PICK_WIND: WindSample = { dirX: 1, dirZ: 0, angleRad: Math.PI / 2, speed: 0, gust: 0, strength: 0 }
 
@@ -741,11 +877,12 @@ function pickPerch(
   let best = -1
   let bestScore = Infinity
   // Bounded deterministic sampling; never scans the entire level.
-  const samples = n < 40 ? n : 40
+  const f = world.flocks[g.flock], own = f && f.roof >= 0 ? world.roofs[f.roof].perches : NO_PERCHES
+  const samples = own.length + (n < 40 ? n : 40)
   const start = Math.floor(nextRand(g) * n)
   const wind = sampleWind(g.y, PICK_WIND)
   for (let s = 0; s < samples; s++) {
-    const idx = (start + s * 7) % n
+    const idx = s < own.length ? own[s] : (start + s * 7) % n
     if (idx === exclude) continue
     const p = world.perches[idx]
     if (p.claimedBy !== -1) continue
@@ -768,7 +905,9 @@ function pickPerch(
     const forward = dist > 0.01 ? (dx * Math.sin(g.yaw) + dz * Math.cos(g.yaw)) / dist : 0
     const upwind = dist > 0.01 ? -(dx * wind.dirX + dz * wind.dirZ) / dist : 0
     const score = dist * 0.65 + shortfall * 2.0 + drop * 0.8 +
-      (1 - forward) * 12 + (1 - upwind) * 18 + (dist < 20 ? 80 : 0)
+      (1 - forward) * 12 + (1 - upwind) * 18 + (dist < 20 ? 80 : 0) -
+      // Roofs before decks, and the group's own roof first.
+      (p.kind === 'roof' ? 70 : 0) - (s < own.length ? 90 : 0) - (f && f.resting && Math.hypot(p.x - f.x, p.z - f.z) < 45 ? 60 : 0)
     if (score < bestScore && perchClear(world, p)) {
       bestScore = score
       best = idx
@@ -1378,12 +1517,22 @@ export function stepGull(
   const isGrounded = g.state === 'idle' || g.state === 'walk' || g.state === 'preen' || g.state === 'land'
 
   // ── Immediate FLEE trigger for grounded birds when player comes close ──
-  if (isGrounded && hasPlayer && pDistSq <= cfg.fleeRadius * cfg.fleeRadius) {
+  const startled = isGrounded && g.scare > 0 && (g.scare -= cdt) <= 0
+  if (!isGrounded) g.scare = 0
+  if (isGrounded && (startled || (hasPlayer && pDistSq <= cfg.fleeRadius * cfg.fleeRadius))) {
+    g.scare = 0
+    // The alarm passes from bird to bird, so the group goes up as a wave.
+    for (const o of world.birds) {
+      if (o === g || o.scare > 0 || !isGroundedGull(o)) continue
+      const d = Math.hypot(o.x - g.x, o.y - g.y, o.z - g.z)
+      if (d < cfg.alarmRadius) o.scare = 0.06 + d * 0.03
+    }
     releasePerch(world, g)
     g.state = 'flee'
     g.clip = 'Flap'
     g.stateTimer = 0
     g.stateDuration = 1.5 + nextRand(g) * 0.8
+    g.beat = 1.45 + nextRand(g) * 0.25
     // Launch away from player, biased slightly downwind for natural escape
     const fx = awayX * 0.82 + wind.dirX * 0.18
     const fz = awayZ * 0.82 + wind.dirZ * 0.18
@@ -1454,11 +1603,11 @@ export function stepGull(
           g.clip = 'Walk'
           g.stateTimer = 0
           g.stateDuration = 1.6 + nextRand(g) * 2.4
-        } else if (roll < 0.65) {
-          g.state = 'preen'
-          g.clip = 'Preen'
+        } else if (roll < 0.65 || (resting(world, g) && roll < 0.97)) {
+          g.state = roll < 0.75 ? 'preen' : 'idle'
+          g.clip = stateToClip(g.state)
           g.stateTimer = 0
-          g.stateDuration = 1.6 + nextRand(g) * 1.2
+          g.stateDuration = g.state === 'preen' ? 1.6 + nextRand(g) * 1.2 : 2 + nextRand(g) * 4
         } else {
           releasePerch(world, g)
           g.state = 'takeoff'
@@ -1470,7 +1619,7 @@ export function stepGull(
           g.vz = Math.cos(g.yaw) * 4.5
         }
       } else if (g.state === 'walk' || g.state === 'preen') {
-        if (roll < 0.55) {
+        if (roll < 0.55 || (resting(world, g) && roll < 0.97)) {
           g.state = 'idle'
           g.clip = 'Idle'
           g.stateTimer = 0
@@ -1567,6 +1716,18 @@ export function stepGull(
   const isGliding = g.state === 'glide'
   const baseSpeed = isGliding ? cfg.glideSpeed : cfg.flapSpeed
 
+  // The group's circle, then its three rules: keep apart, fly the same way, stay together.
+  const f = world.flocks[g.flock]
+  if (f) { g.orbitX = f.x; g.orbitZ = f.z; g.circleDir = f.dir }
+  let sepX = 0, sepY = 0, sepZ = 0, mateVx = 0, mateVz = 0, mateX = 0, mateZ = 0, mates = 0
+  for (const o of world.birds) {
+    if (o === g || (o.state !== 'flap' && o.state !== 'glide')) continue
+    const dx = g.x - o.x, dy = g.y - o.y, dz = g.z - o.z, d = Math.sqrt(dx * dx + dy * dy + dz * dz)
+    if (d < cfg.separation && d > 0.01) { const w = (1 - d / cfg.separation) / d; sepX += dx * w; sepY += dy * w; sepZ += dz * w }
+    if (o.flock !== g.flock || d > 45) continue
+    mateVx += o.vx; mateVz += o.vz; mateX += o.x; mateZ += o.z; mates++
+  }
+
   // Orbit tangent around (orbitX, orbitZ) + gentle boundary pull back toward level
   const odx = g.x - g.orbitX
   const odz = g.z - g.orbitZ
@@ -1577,9 +1738,19 @@ export function stepGull(
   const tanX = -radZ * g.circleDir
   const tanZ = radX * g.circleDir
   // Radial correction to stay near orbitRadius
-  const radPull = clamp((g.orbitRadius - oDist) * 0.05, -0.7, 0.7)
-  let steerX = tanX + radX * radPull
-  let steerZ = tanZ + radZ * radPull
+  // Far from the circle a bird flies straight to it.
+  const radPull = clamp((g.orbitRadius - oDist) * 0.05, -2.5, 0.8)
+  let steerX = tanX + radX * radPull + sepX * 3
+  let steerZ = tanZ + radZ * radPull + sepZ * 3
+  let pace = 1
+  if (mates) {
+    const v = Math.hypot(mateVx, mateVz) || 1, tx = mateX / mates - g.x, tz = mateZ / mates - g.z, td = Math.hypot(tx, tz) || 1
+    const pull = clamp((td - 7) * 0.05, 0, 0.6)
+    steerX += mateVx / v * 0.7 + tx / td * pull
+    steerZ += mateVz / v * 0.7 + tz / td * pull
+    // Behind the others: a little faster. In front: a little slower.
+    pace += clamp((tx * g.vx + tz * g.vz) / (Math.hypot(g.vx, g.vz) || 1) * 0.02, -0.16, 0.22)
+  }
 
   // Keep inside level bounding region (with comfortable 40m sky margin)
   const margin = 40
@@ -1606,13 +1777,15 @@ export function stepGull(
 
   // Wind drift: gliding birds ride the wind strongly and gain subtle soaring lift on gusts
   const windFactor = isGliding ? 0.36 : 0.16
-  let desiredVx = steerX * baseSpeed + wind.dirX * wind.speed * windFactor
-  let desiredVz = steerZ * baseSpeed + wind.dirZ * wind.speed * windFactor
+  let desiredVx = steerX * baseSpeed * pace + wind.dirX * wind.speed * windFactor
+  let desiredVz = steerZ * baseSpeed * pace + wind.dirZ * wind.speed * windFactor
 
   // Altitude control: flap climbs toward layerY, glide gently soars on wind gusts with slight sink otherwise
   const minSafeY = world.waterY + 3.0
-  const targetAlt = Math.max(minSafeY + 5, g.layerY + (isGliding ? wind.gust * 4.5 : 3.0))
-  let desiredVy = clamp((targetAlt - g.y) * 0.35, -2.2, 3.2) + wantClimb
+  const targetAlt = Math.max(minSafeY + 5, (f ? f.y : g.y) + g.layerY + (isGliding ? wind.gust * 3 - 1 : 2.5))
+  const climb = targetAlt - g.y
+  // Wings held still do not carry a bird up by much.
+  let desiredVy = clamp(climb * 0.35, -2.2, isGliding ? 0.7 : 3.2) + wantClimb + sepY * 1.5
   if (isGliding && wind.gust < 0.25 && g.y > minSafeY + 8) {
     desiredVy -= 0.45 // gentle natural glide sink between gusts
   }
@@ -1673,11 +1846,12 @@ export function stepGull(
   const targetPitch = clamp(-Math.atan2(g.vy, Math.max(2, hSpd)), -0.38, 0.35)
   g.pitch += (targetPitch - g.pitch) * Math.min(1, cdt * 4.5)
 
-  // State transitions between flap, glide, and perch approach
+  // State transitions between flap, glide, and perch approach. Gulls beat their wings in short bursts and glide in between.
+  if (isGliding && (climb > 3.5 || wantClimb > 3) && g.stateTimer > 0.9) g.stateTimer = g.stateDuration
   if (g.stateTimer >= g.stateDuration) {
     const roll = nextRand(g)
     if (isGliding) {
-      if (roll < 0.34 && world.perches.length > 0) {
+      if (wantClimb === 0 && roll < (resting(world, g) ? 0.8 : 0.06) && world.perches.length > 0) {
         const pIdx = pickPerch(world, g, playerX, playerY, playerZ, hasPlayer)
         if (pIdx >= 0) {
           if (!g.landing) g.landing = createLandingPath()
@@ -1703,15 +1877,11 @@ export function stepGull(
       g.state = 'flap'
       g.clip = 'Flap'
       g.stateTimer = 0
-      g.stateDuration = 3.2 + nextRand(g) * 4.5
-      // Occasionally shift orbit center downwind so the flock roams naturally
-      if (roll > 0.65) {
-        g.orbitX = clamp(g.x + wind.dirX * 18, world.minX, world.maxX)
-        g.orbitZ = clamp(g.z + wind.dirZ * 18, world.minZ, world.maxZ)
-        if (nextRand(g) < 0.35) g.circleDir = -g.circleDir
-      }
+      // Three to eight beats, longer and harder in a climb.
+      g.beat = 0.88 + nextRand(g) * 0.24 + clamp(climb * 0.03, 0, 0.3)
+      g.stateDuration = 1.2 + nextRand(g) * 1.8 + clamp(climb * 0.12, 0, 1.5)
     } else {
-      if (roll < 0.25 && world.perches.length > 0) {
+      if (wantClimb === 0 && roll < (resting(world, g) ? 0.5 : 0.03) && world.perches.length > 0) {
         const pIdx = pickPerch(world, g, playerX, playerY, playerZ, hasPlayer)
         if (pIdx >= 0) {
           if (!g.landing) g.landing = createLandingPath()
@@ -1737,7 +1907,7 @@ export function stepGull(
       g.state = 'glide'
       g.clip = 'Glide'
       g.stateTimer = 0
-      g.stateDuration = 5.0 + nextRand(g) * 7.5
+      g.stateDuration = 1.8 + nextRand(g) * 4.2
     }
   }
 }

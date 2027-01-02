@@ -21,6 +21,7 @@ import {
   engine,
   Entity,
   GltfContainer,
+  PlayerIdentityData,
   Transform,
 } from '@dcl/sdk/ecs'
 import { Quaternion, Vector3 } from '@dcl/sdk/math'
@@ -30,6 +31,7 @@ import { CityPlan } from '../level/cityPlan'
 interface SeagullPlanLike { tiles?: Array<{ x: number; z: number; y: number; r: number; lat?: boolean | number }>; bowls?: unknown; stageWaters?: readonly number[] }
 import {
   createFlock,
+  stepFlocks,
   sampleLandingPath,
   advanceLanding,
   LandingSample,
@@ -48,6 +50,7 @@ import {
   SeagullPool,
   SeagullSurface,
 } from '../level/seagullBrain'
+import { addGullRoof } from '../level/gullRoofs'
 import { ArchInstance, archInstance, archInside } from '../level/architectureMesh'
 import { getBaseWaterLevel, getWaterDrainStage, getWaterLevel, onWaterDrainStage } from './water'
 import { getWindTime, sampleWind, sampleWindAudio, WindAudioMix, setWindSeed, stepWind, WindSample } from '../level/wind'
@@ -162,7 +165,7 @@ function applyClip(entity: Entity, clip: GullClip, slot?: GullSlot): void {
       st.loop = LOOPING_CLIPS[clip]
       st.shouldReset = !st.loop
       if (clip === 'Land') st.speed = 1
-      if (clip === 'Flap') st.speed = 1
+      if (clip === 'Flap') st.speed = slot ? slot.agent.beat : 1
     } else {
       st.shouldReset = false
     }
@@ -334,7 +337,7 @@ function smoothGullRotation(s: GullSlot, alpha: number): void {
 
 function crossfadeClip(s: GullSlot, clip: GullClip): void {
   if (!s.visible) {
-    applyClip(s.entity, clip)
+    applyClip(s.entity, clip, s)
     return
   }
   const anim = Animator.getMutableOrNull(s.entity)
@@ -353,6 +356,7 @@ function crossfadeClip(s: GullSlot, clip: GullClip): void {
       st.playing = true
       st.loop = looping
       if (clip === 'Land') st.speed = s.agent.state === 'approach' ? 0.5 : 1
+      if (clip === 'Flap') st.speed = s.agent.beat
     } else {
       st.shouldReset = false
       // Keep outgoing clips alive so their current pose can blend out.
@@ -374,7 +378,7 @@ function crossfadeClip(s: GullSlot, clip: GullClip): void {
         st.playing = true
         st.loop = true
         st.shouldReset = true
-        st.speed = 1.55
+        st.speed = 1.2
       }
     }
   } else {
@@ -439,8 +443,7 @@ function updateClipFade(s: GullSlot, dt: number): void {
         st.playing = false
         st.weight = 0
       }
-      if (st.clip === 'Flap' && !s.braking && s.fadeTarget !== 'Flap') st.speed = 1
-      if (st.clip === 'Flap' && !s.braking && s.fadeTarget === 'Flap') st.speed = 1
+      if (st.clip === 'Flap' && !s.braking) st.speed = s.agent.beat
     }
   }
 }
@@ -705,6 +708,7 @@ function discoverRenderedTiles(limit: number): void {
       addTilePerches(world, src, t.position.x, t.position.y, t.position.z,
         t.scale.x, q.y, q.w, e, t.parent)
     }
+    if (src.indexOf('assets/models/infill/') === 0) addGullRoof(world, src, t.position.x, t.position.y, t.position.z, t.scale.x, q.y, q.w, e, t.parent)
     const arch = archInstance(src, t.position.x, t.position.y, t.position.z, yaw, t.scale.x)
     if (arch) addBlocker(e, src, arch, false)
   }
@@ -1060,6 +1064,37 @@ function updateWindAudio(dt: number, py: number, hasPlayer: boolean): void {
   }
 }
 
+/** Everyone the gulls keep away from, as x, y, z: this player first, then the other players in view. */
+const people: number[] = []
+let peopleAge = 1
+let inView: (address: string) => boolean = () => true
+/** Which other players the gulls can see (the seed maze leaves out those in other seeds). */
+export function setGullCrowd(seen: (address: string) => boolean): void { inView = seen }
+function lookForPeople(dt: number, x: number, y: number, z: number, hasPlayer: boolean): void {
+  peopleAge += dt
+  if (peopleAge > 0.25) {
+    peopleAge = 0
+    people.length = hasPlayer ? 3 : 0
+    for (const [e, id, t] of engine.getEntitiesWith(PlayerIdentityData, Transform)) {
+      if (e !== engine.PlayerEntity && inView(id.address)) people.push(t.position.x, t.position.y, t.position.z)
+    }
+  }
+  if (hasPlayer) { people[0] = x; people[1] = y; people[2] = z }
+}
+/** Offset in people of whoever is nearest to this bird, or -1. */
+function nearestPerson(g: GullAgent): number {
+  let best = -1, least = Infinity
+  for (let i = 0; i < people.length; i += 3) {
+    const dx = g.x - people[i], dy = g.y - people[i + 1], dz = g.z - people[i + 2], d = dx * dx + dy * dy + dz * dz
+    if (d < least) { least = d; best = i }
+  }
+  return best
+}
+function think(g: GullAgent, dt: number): void {
+  const i = nearestPerson(g)
+  if (world) stepGull(world, g, dt, i < 0 ? 0 : people[i], i < 0 ? 0 : people[i + 1], i < 0 ? 0 : people[i + 2], i >= 0)
+}
+
 function seagullAndWindSystem(dt: number): void {
   stepWind(dt)
 
@@ -1074,6 +1109,8 @@ function seagullAndWindSystem(dt: number): void {
   if (cfg.enabled && world && slots.length > 0) {
     discoverRenderedTiles(48)
     refreshSupport()
+    lookForPeople(dt, px, py, pz, hasPlayer)
+    stepFlocks(world, Math.min(0.2, dt > 0 ? dt : 0), people)
     const nearDistSq = cfg.nearDistance * cfg.nearDistance
     const cullDistSq = cfg.cullDistance * cfg.cullDistance
     const nearInterval = 1 / Math.max(1, cfg.nearUpdateHz)
@@ -1098,10 +1135,10 @@ function seagullAndWindSystem(dt: number): void {
           if (tr) { tr.scale.x = 0; tr.scale.y = 0; tr.scale.z = 0 }
           pauseAllClips(s.entity, s)
         }
-        // Still advance very cheaply at ~1 Hz so culled birds keep roaming
+        // Out of sight they keep up with their group, only in coarser steps.
         s.accumDt += dt
-        if (s.accumDt >= 1.0) {
-          stepGull(world, g, 0.2, px, py, pz, hasPlayer)
+        if (s.accumDt >= 0.2) {
+          think(g, 0.2)
           const tr = Transform.getMutableOrNull(s.entity)
           if (tr) {
             tr.position.x = g.x
@@ -1138,7 +1175,7 @@ function seagullAndWindSystem(dt: number): void {
         const beforeX = g.x, beforeY = g.y, beforeZ = g.z
         const wasGrounded = isGroundedGull(g)
         const beforePerch = g.perchIdx
-        stepGull(world, g, stepDt, px, py, pz, hasPlayer)
+        think(g, stepDt)
         beginGullRender(s, beforeX, beforeY, beforeZ, wasGrounded, beforePerch, stepDt, interval)
 
         // Grounded walking uses the fraction of the new interval that this frame covers.
@@ -1308,7 +1345,8 @@ export function buildSeagulls(
   syncLiveWater()
   discoverRenderedTiles(Infinity)
 
-  const flock = createFlock(world, seed, CONFIG.seagulls.flockSize)
+  const at = Transform.getOrNull(engine.PlayerEntity)?.position
+  const flock = createFlock(world, seed, CONFIG.seagulls.flockSize, at)
   const src = CONFIG.seagulls.src
 
   for (let i = 0; i < flock.length; i++) {
@@ -1331,7 +1369,7 @@ export function buildSeagulls(
         playing: clip === g.clip,
         loop: LOOPING_CLIPS[clip],
         weight: clip === g.clip ? 1 : 0,
-        speed: clip === 'Flap' ? 1.15 : 1.0,
+        speed: clip === 'Flap' ? g.beat : 1.0,
       })),
     })
     slots.push({

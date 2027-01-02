@@ -41,6 +41,7 @@ export async function main() {
     setupTouchControls()
     setupOverviewCamera()
     setupWater()
+    setupWaterLap()
     setupLilypads()
     setupSwim()
     const { setupSeedMaze } = await import('./seedMaze/client')

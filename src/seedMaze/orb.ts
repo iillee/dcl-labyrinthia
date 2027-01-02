@@ -1,5 +1,5 @@
 /**
- * orb.ts - the seed maze's orbs (design/seed-maze.md): four orbs, one after the other. Each in its bowl lowers the water, which
+ * orb.ts - the seed maze's orbs (design/seed-maze.md): five orbs, one after the other. Each in its bowl lowers the water, which
  * uncovers the next bowl and the way to the next orb. Orb 1 lies beside its bowl, orb 2 one gate away, orb 3 two gates away, orb 4 behind the low gate. Look, sounds, pick-up and hold are those of the daily orb (level/keyOrb.ts), which itself
  * is tied to the daily level. The orb belongs to the seed it lies in; while carried it belongs to the player, so a swap does
  * not touch it. Only this player sees it.

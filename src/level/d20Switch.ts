@@ -23,12 +23,18 @@ let preloaded = false
 export function preloadThemeAssets(): void {
   if (preloaded) return
   preloaded = true
-  AssetLoad.create(engine.addEntity(), {
-    assets: [D20_SRC, D20_WIRE_SRC, ...TRANSITION_SRCS, CHIME_SRC, 'assets/models/LilyPad_01/LilyPad_01-gold.glb',
-      'assets/models/LilyPad_01/LilyPad_01-mint.glb'],
-  })
-  // Hidden warm-up copies: a zero-scale d20 pair under the scene keeps the models decoded and ready.
-  for (const src of [D20_SRC, D20_WIRE_SRC, ...TRANSITION_SRCS]) {
+  AssetLoad.create(engine.addEntity(), { assets: [CHIME_SRC] })
+  warmModels([D20_SRC, D20_WIRE_SRC, ...TRANSITION_SRCS, 'assets/models/LilyPad_01/LilyPad_01-gold.glb',
+    'assets/models/LilyPad_01/LilyPad_01-mint.glb'])
+}
+
+/**
+ * Hidden zero-scale copies under the scene keep models decoded and ready.
+ * Never use AssetLoad for a model that gets GltfNodeModifiers: the Explorer destroys preloaded models on a reload before it
+ * restores their materials, its clean-up throws, and the old tiles stay in the world on top of the new ones.
+ */
+export function warmModels(srcs: readonly string[]): void {
+  for (const src of srcs) {
     const e = engine.addEntity()
     Transform.create(e, { position: Vector3.create(0, -50, 0), scale: Vector3.Zero() })
     GltfContainer.create(e, { src, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })

@@ -27,9 +27,9 @@ BOWLS.forEach((w, i) => {
 })
 // 3. Water stops it.
 if (run(ballAt(1, -10, 50, -10), 10).end !== 'water') fail('outside is not water')
-// 4. Full-power throws at closed walls never come out on the far side.
+// 4. (Walls on the lowest landing are left out: 15 m below their top is under the sea bed.) Full-power throws at closed walls never come out on the far side.
 let walls = 0
-for (const s of SEED_IDS) for (const p of partsFor(s).filter(p => p.solid && /arch-infill(-b\d+)?\.glb$/.test(p.src)).slice(0, 12)) {
+for (const s of SEED_IDS) for (const p of partsFor(s).filter(p => p.solid && p.y > 20 && /arch-infill(-b\d+)?\.glb$/.test(p.src)).slice(0, 12)) {
   const q = Math.round(p.yaw / 90) & 1, nx = q ? 0 : 1, nz = q ? 1 : 0
   // The slab itself stands 5 native units beside the model's origin.
   const [ox, oz] = quarterRotate(-5 * p.scale, 0, Math.round(p.yaw / 90)), cx = p.x + ox, cz = p.z + oz

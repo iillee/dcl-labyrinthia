@@ -15,6 +15,7 @@ const code = esbuild.buildSync({
     export * as session from './src/level/session'
     export * as water from './src/client/water'
     export * as pads from './src/client/lilypads'
+    export * as lap from './src/client/waterLap'
     export * as theme from './src/client/themeState'
     export * as render from './src/level/render'
     export * as mask from './src/client/screenMaskUi'
@@ -70,7 +71,7 @@ async function main() {
   for (const c of [a, b]) {
     if (c === a) { c.setupUi(); await step(c, 2) }
     // From the scene's own spawn point the player is brought to the maze, once.
-    c.water.setupWater(); c.pads.setupLilypads(); c.setupSeedMaze(); put(c, 736, 249.5, 736); await step(c, 3)
+    c.water.setupWater(); c.lap.setupWaterLap(); c.pads.setupLilypads(); c.setupSeedMaze(); put(c, 736, 249.5, 736); await step(c, 3)
     assert.equal(c.moves.length, 1); assert.equal(c.moves[0].x, L.SPAWN.x); c.moves.length = 0
     start(c); await step(c, 30); assert.equal(c.moves.length, 0)
   }
@@ -92,7 +93,7 @@ async function main() {
   const T = a.ecs.Transform, find = (c, ...parts) => [...c.ecs.engine.getEntitiesWith(...parts)]
   const where = (c, e) => { let p = { x: 0, y: 0, z: 0 }, k = 1; for (let t = c.ecs.Transform.getOrNull(e); t; t = t.parent ? c.ecs.Transform.getOrNull(t.parent) : null) { p = { x: p.x + t.position.x, y: p.y + t.position.y, z: p.z + t.position.z }; k *= t.scale.x } return { ...p, k } }
   const orbsOf = c => find(c, c.ecs.MeshRenderer, c.ecs.Transform).filter(([, m, t]) => m.mesh?.$case === 'sphere' && Math.abs(t.scale.x - 0.8) < 0.01).map(([e]) => e)
-  const orbs = orbsOf(a); assert.equal(orbs.length, 4)
+  const orbs = orbsOf(a); assert.equal(orbs.length, 5)
   const level = () => a.water.getWaterLevel()
   /** Beams that can be seen in the seed that is showing: 'x,z' of each. */
   const U = a.TOWER_UPDRAFT, isLift = t => t.scale.x === U.innerWidth || t.scale.x === U.outerWidth
@@ -170,6 +171,9 @@ async function main() {
   // Lesson 4: the low gate leads straight to the last orb and back.
   assert.deepEqual(beams(), []); put(a, L.LIGHT.x, L.LIGHT.y + L.PAD_TOP, L.LIGHT.z); await step(a, 2); assert(!a.win.isWinModalOpen(), 'no finish before orb 4')
   await go([['1-4', 4]]); assert.deepEqual(beams(), spot(L.ORBS[3])); await take(a, 3); assert.equal(a.key.getHeldKeyColor(), 'green'); await go([['1-4', 1]]); await seat(a, 3); await drained(a, 4)
+  // Lesson 5: the last orb lies far down in S3.
+  assert.deepEqual(beams(), []); put(a, L.LIGHT.x, L.LIGHT.y + L.PAD_TOP, L.LIGHT.z); await step(a, 2); assert(!a.win.isWinModalOpen(), 'no finish before orb 5')
+  await go([['1-3', 3]]); assert.deepEqual(beams(), spot(L.ORBS[4])); await take(a, 4); assert.equal(a.key.getHeldKeyColor(), 'yellow'); await go([['1-3', 1]]); await seat(a, 4); await drained(a, 5)
   // Updrafts: one light in each dry tower of the seed that is showing, never above its roof, and it pushes you up.
   const force = () => a.ecs.PhysicsCombinedForce.getOrNull(a.ecs.engine.PlayerEntity)?.vector?.y ?? 0
   const lights = () => find(a, a.ecs.Billboard, T).filter(([, , t]) => isLift(t)).map(([e, , t]) => ({ ...where(a, e), h: t.scale.y })).filter(p => p.y > 0)
@@ -219,6 +223,12 @@ async function main() {
       for (const [e, , m] of steps) { const c = m.material.pbr.albedoColor, want = a.render.heightGradientColor(worldY(a, e) + 0.15); assert(['r', 'g', 'b'].every(k => Math.abs(c[k] - want[k]) < 0.01), theme + ' podium colour') }
     }
     assert(shownSrc(/koi/i).length > 0, 'koi in S' + a.mazeState.seed); assert(shownSrc(/gull/i).length > 0, 'gulls in S' + a.mazeState.seed)
+    // Ripples lie on the water, along the edges of this level.
+    const ripples = find(a, a.ecs.MeshRenderer, a.ecs.Material, T).filter(([, , m, t]) => /water-lap/.test(JSON.stringify(m)) && t.scale.x > 0 && t.position.y > 0)
+    assert(ripples.length > 4, ripples.length + ' ripples in S' + a.mazeState.seed)
+    for (const [, , , t] of ripples) assert([a.water.getWaterLevel(), ...L.poolsFor(a.mazeState.seed).map(q => q.y)].some(y => Math.abs(t.position.y - y) < 0.3), 'ripple at ' + t.position.y)
+    // A model preloaded with AssetLoad and recoloured with GltfNodeModifiers breaks the Explorer's clean-up on reload.
+    for (const [, l] of a.ecs.engine.getEntitiesWith(a.ecs.AssetLoad)) assert(!l.assets.some(s => /\.glb$/.test(s)), 'preloaded model')
   }
   await look('default', ''); await jump(a, '1-2'); await look('sunset', '-mint'); await jump(a, '2-3'); await look('neon', '-gold'); await jump(a, '3-4'); await look('blue', '-lime'); await jump(a, '3-4'); await jump(a, '1-3'); await look('default', '')
   // Cistern water belongs to the seed that is showing.
@@ -262,6 +272,6 @@ async function main() {
   // Bad seeds are ignored by the server.
   handlers[SERVER].seedMazeAt({ seed: 9 }, { from: '0xcc' }); handlers[SERVER].seedMazeAt({ seed: 1 }, undefined)
   assert.equal(a.mazeState.here + a.mazeState.elsewhere, 0)
-  console.log('[SeedMazeSmoke] passed: in-place swaps, two-way gates, hidden players, fall rescue, UI, cistern water, colours, podiums and wildlife per seed, four orbs that lower the water, tower updrafts, throwing, finish and retry')
+  console.log('[SeedMazeSmoke] passed: in-place swaps, two-way gates, hidden players, fall rescue, UI, cistern water, colours, podiums and wildlife per seed, five orbs that lower the water, tower updrafts, throwing, finish and retry')
 }
 main().catch(e => { console.error(e); process.exit(1) })

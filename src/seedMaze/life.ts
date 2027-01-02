@@ -6,7 +6,7 @@
  * shared; they change colour, the nearest pads first, and pads inside the new seed's tiles are hidden. Koi and gulls are made
  * anew for the new seed, a few frames later and not in the same frame, so the swap itself stays light.
  */
-import { AssetLoad, engine, Entity, GltfContainer, GltfNodeModifiers, Transform, ColliderLayer } from '@dcl/sdk/ecs'
+import { engine, Entity, GltfContainer, GltfNodeModifiers, Transform, ColliderLayer } from '@dcl/sdk/ecs'
 import { Quaternion, Vector3 } from '@dcl/sdk/math'
 import { CONFIG } from '../config'
 import { buildAmbientLife, clearAmbientLife, setPrebuiltFlyPoints } from '../client/ambientLife'
@@ -16,7 +16,10 @@ import { buildSeagulls, clearSeagulls } from '../client/seagulls'
 import { setTheme, Theme } from '../client/themeState'
 import { THEME_RIPPLE } from '../client/themeRipple'
 import { getWaterLevel } from '../client/water'
-import type { CityPlan, CityWall } from '../level/cityPlan'
+import { setLapLevel, syncWaterLapForTeleport } from '../client/waterLap'
+import { setLapBarriers, setLapPools, setLapWalls } from '../client/waterLapPlan'
+import { warmModels } from '../level/d20Switch'
+import { cityWallBox, CityPlan, CityWall } from '../level/cityPlan'
 import { MIN_Y, TILE_SCALE } from '../level/generator'
 import type { VerticalPrototypePlan } from '../level/prototypeGen'
 import { fliesFor, partsFor, plantsFor, Pool, poolsFor, SEED_IDS, SeedId, tilesFor, WATERS } from './layout'
@@ -25,8 +28,8 @@ import { fliesFor, partsFor, plantsFor, Pool, poolsFor, SEED_IDS, SeedId, tilesF
 export const SEED_THEMES: Record<SeedId, Theme> = { 1: 'default', 2: 'sunset', 3: 'neon', 4: 'blue' }
 /** A full wall reaches this far below its origin: FULL_NATIVE in cityPlan.ts. */
 const WALL_DEPTH = 160.25 * TILE_SCALE
-/** Frames after a swap in which the new seed gets its koi and its gulls. */
-const KOI_FRAME = 3, GULL_FRAME = 8
+/** Frames after a swap in which the new seed gets its shoreline ripples, its koi and its gulls. */
+const LAP_FRAME = 1, KOI_FRAME = 3, GULL_FRAME = 8
 
 interface Habitat {
   plan: VerticalPrototypePlan; city: CityPlan; pools: Pool[]
@@ -92,9 +95,21 @@ export function enterSeed(seed: SeedId): void {
   setTheme(SEED_THEMES[seed])
   setLilypadSolids(h.plan.tiles, h.plan, h.city)
   floatDrifts(true)
+  // The old shoreline goes at once; its ripples would lie on open water.
+  setLapLevel([])
   clearAmbientLife()
   clearSeagulls()
   since = 0
+}
+/** Ripples where the sea meets this seed's piers and walls, and around nothing else: the daily game's own (client/waterLap.ts). */
+function shore(): void {
+  const h = habitats[active], p = Transform.getOrNull(engine.PlayerEntity)?.position
+  setLapPools(h.pools)
+  // Every wall reaches the sea bed, those of cisterns included.
+  setLapBarriers(h.city.walls.map(w => cityWallBox(w)))
+  setLapWalls(h.city.walls)
+  setLapLevel(h.plan.tiles)
+  if (p) syncWaterLapForTeleport(p.x, p.z)
 }
 
 function lifeSystem(): void {
@@ -102,6 +117,7 @@ function lifeSystem(): void {
   if (since > GULL_FRAME) return
   since++
   const h = habitats[active]
+  if (since === LAP_FRAME) shore()
   if (since === KOI_FRAME) {
     setPrebuiltFlyPoints(fliesFor(active))
     buildAmbientLife(h.plan, h.city, active * 7919 + 1)
@@ -118,9 +134,7 @@ export function setupLife(): void {
   // The sea's pads are laid out once, for no seed in particular.
   setLilypadLevel(h.plan.tiles, 1, { ...h.plan, pools: [] } as unknown as VerticalPrototypePlan, h.city)
   // Every colour is ready before the first swap.
-  AssetLoad.create(engine.addEntity(), {
-    assets: SEED_IDS.flatMap(s => (['small', 'med', 'long', 'broad', 'wide'] as const).map(k => clusterSrc(k, SEED_THEMES[s]))).concat('assets/models/LilyPad_01/LilyPad_01-lime.glb'),
-  })
+  warmModels(SEED_IDS.flatMap(s => (['small', 'med', 'long', 'broad', 'wide'] as const).map(k => clusterSrc(k, SEED_THEMES[s]))).concat('assets/models/LilyPad_01/LilyPad_01-lime.glb'))
   floatDrifts(true)
   since = 0
   engine.addSystem(lifeSystem, 0, 'seed-maze-life')
