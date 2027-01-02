@@ -1,9 +1,11 @@
 /** Checks every maze in src/data/seedMazes.json: npm run seed-maze-test */
 import assert from 'node:assert'
 import { existsSync, readFileSync } from 'node:fs'
+import { archInstance, quarterRotate } from '../src/level/architectureMesh'
 import { auditCisterns } from '../src/level/cisternEnclosure'
 import { DeckNetwork, DeckNode } from '../src/level/deckEnds'
 import { CELL, MAZE_ORIGIN } from '../src/level/generator'
+import { meshFloorBelow, solidMesh, sphereContact } from '../src/level/orbSolids'
 import { auditPathWalls } from '../src/level/pathDoors'
 import { PrebuiltDay } from '../src/level/prebuiltTypes'
 import { auditVegetation } from '../src/level/vegetationSupport'
@@ -27,6 +29,28 @@ function sideHosts(net: DeckNetwork, n: DeckNode): DeckNode[] {
       return along >= -10.05 && along <= 32.05 && across <= 10.05
     })))
 }
+
+const quarters = (net: DeckNetwork, n: DeckNode) => n.kind !== 'tower' && n.kind !== 'hut' ? [] : net.nodes.filter(m => m.kind === n.kind && Math.abs(m.hutX - n.hutX) < 0.1 && Math.abs(m.hutZ - n.hutZ) < 0.1 && Math.abs(m.y - n.y) < 0.1)
+const shapesDone = new Map<string, string[]>()
+/** Walk with the real collision meshes from one quarter of a tower or hut to the other three, and to the middle if a gate stands there. */
+function walkThrough(parts: number[], h: { x: number; z: number; top: number }, middle: boolean): string[] {
+  const near: number[][] = []
+  for (let i = 0; i < parts.length; i += 8) if (Math.abs(parts[i + 2] + 0.5 - h.top) < 1 && Math.abs(parts[i + 1] - h.x) < 110 && Math.abs(parts[i + 3] - h.z) < 110) near.push(parts.slice(i, i + 6))
+  const key = JSON.stringify([middle, near.map(p => [p[0], ...[p[1] - h.x, p[3] - h.z].map(Math.round), p[4]]).sort()])
+  if (shapesDone.has(key)) return shapesDone.get(key)!
+  const meshes = near.flatMap(([src, x, y, z, yaw, s]) => { const a = archInstance(data.strings[src], x, y, z, yaw, s); return a ? [solidMesh(a.mesh.tri, (u, v, w) => { const [dx, dz] = quarterRotate(u * s, w * s, a.r); return [x + dx, y + v * s, z + dz] }, {} as never)] : [] })
+  const free = (x: number, z: number) => meshes.some(m => (meshFloorBelow(m, x, z, h.top + 0.7)?.y ?? -1) > h.top - 0.7) && !sphereContact(meshes, x, h.top + 1.2, z, 0.5)
+  const seen = new Set(['-32,-32']), goals = ['-32,32', '32,32', '32,-32', ...(middle ? ['0,0'] : [])]
+  for (const k of seen) for (const [dx, dz] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) {
+    const [a, b] = k.split(',').map(Number), x = a + dx, z = b + dz, q = x + ',' + z
+    if (!seen.has(q) && Math.abs(x) <= 44 && Math.abs(z) <= 44 && (goals.includes(q) || free(h.x + x, h.z + z))) seen.add(q)
+  }
+  const missed = goals.filter(g => !seen.has(g))
+  shapesDone.set(key, missed)
+  return missed
+}
+const count = { towers: 0, huts: 0, roofs: 0 }, heights = new Set<string>()
+let fewest = Infinity, most = 0
 
 data.mazes.forEach((maze, mi) => {
   // Rebuild the walkway network from only the parts the scene will place.
@@ -77,6 +101,18 @@ data.mazes.forEach((maze, mi) => {
       assert(hosts.length >= 2, `maze ${mi + 1} S${i + 1}: loose ${data.strings[p[k]]}`)
       props++
     }
+    // As varied as a daily level: cisterns, towers or huts, and roofs in every seed.
+    const raised = new Map(net.nodes.filter(n => n.kind === 'tower' || n.kind === 'hut').map(n => [[n.kind, n.hutX, n.hutZ, n.y].map(v => typeof v === 'number' ? Math.round(v) : v).join(), { kind: n.kind, x: n.hutX, z: n.hutZ, top: n.y + 0.5 }])), roofs = p.filter((v, k) => k % 8 === 0 && data.strings[v].endsWith('/pinkzone-tile-flat.glb')).length
+    for (const n of net.nodes) if (n.kind === 'tower') heights.add(/(?:-([cs]\d+))?\.glb$/.exec(n.src)![1] ?? 'full')
+    for (const h of raised.values()) {
+      if (h.kind === 'tower') count.towers++; else count.huts++
+      const gate = maze.gates.some(g => g.id.includes(String(i + 1)) && Math.hypot(g.at[0] - h.x, g.at[2] - h.z) < 1 && Math.abs(g.at[1] - h.top) < 1)
+      assert.deepEqual(walkThrough(p, h, gate), [], `maze ${mi + 1} S${i + 1}: you cannot walk through the ${h.kind} at ${[h.x, h.top, h.z].map(Math.round)}`)
+    }
+    count.roofs += roofs
+    assert(maze.seeds[i].pools.length / 5 >= 3, `maze ${mi + 1} S${i + 1}: fewer than three cisterns`)
+    fewest = Math.min(fewest, raised.size + roofs); most = Math.max(most, raised.size + roofs)
+    assert(raised.size + roofs >= 7, `maze ${mi + 1} S${i + 1}: hardly any buildings`)
     const open = net.openEnds()
     assert.equal(open.length, 0, `maze ${mi + 1} S${i + 1}: walkway ends in the air at ${open.map(e => [e.n.cx, e.n.y, e.n.cz].map(Math.round)).join(' / ')}`)
     tiles += net.nodes.length
@@ -98,7 +134,7 @@ data.mazes.forEach((maze, mi) => {
   const near = nets.map(net => {
     const m = new Map<DeckNode, Set<DeckNode>>(net.nodes.map(n => [n, new Set()]))
     for (const n of net.nodes) for (const d of n.ports.keys()) for (const q of net.links(n, d)) { m.get(n)!.add(q); m.get(q)!.add(n) }
-    for (const n of net.nodes) for (const q of sideHosts(net, n)) { m.get(n)!.add(q); m.get(q)!.add(n) }
+    for (const n of net.nodes) for (const q of [...sideHosts(net, n), ...quarters(net, n)]) { m.get(n)!.add(q); m.get(q)!.add(n) }
     return m
   })
   /** What can be reached with the water at this height, and through which seeds. */
@@ -152,6 +188,8 @@ data.mazes.forEach((maze, mi) => {
 })
 console.log(`${data.mazes.length} mazes, ${tiles} tiles, ${joins} joins, ${props} walls and roofs attached, ${shifts} grid-shift connectors, ${under} places where a walkway passes under one on the other grid, no walkway cut, every gate reachable both ways`)
 console.log(`${walls} walls of which ${doors} with a doorway, each on a path; ${pools} cistern pools, all closed in`)
+assert.equal(heights.size, 5, 'all five tower heights')
+console.log(`buildings: ${count.towers} towers in ${heights.size} heights, ${count.huts} huts, ${count.roofs} filled holes; ${fewest} to ${most} per seed; every tower and hut can be walked through (real collision meshes)`)
 console.log(`puzzles: in every maze each orb and bowl can be reached at its own water level and not before; first gate at most ${Math.round(farGate)} m from bowl 1 and ${Math.round(farBowl)} m from bowl 2`)
 console.log(`reachable tiles per stage: ${sizes.map(s => s.join(' > ')).join(', ')}`)
 console.log(`${plants} hanging plants, all attached`)

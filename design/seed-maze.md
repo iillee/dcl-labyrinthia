@@ -80,11 +80,11 @@ Luke: the scale is too big for the beginning; as we go deeper it should get larg
 | start | 8 | 8 | orb 1 to its bowl |
 | after bowl 1 | 94 to 165 | at most 60 | bowl 1 to gate 1-2, 6 or 7 tiles |
 | after bowl 2 | 406 to 523 | 205 to 230 | find S4; gates and bowl 3 mostly lie 5 to 12 tiles apart [agent-decided] |
-| after bowl 3 | 441 to 550 | 335 to 365 | the white light, at least 7 tiles from bowl 3, usually about 10 (was 3 to 12) [agent-decided] |
+| after bowl 3 | 441 to 550 | 350 to 380 | the white light, at least 7 tiles from bowl 3, usually about 10 (was 3 to 12) [agent-decided] |
 
 All four seeds now reach down to the last water level. The limits are at the top of `scripts/make-seed-mazes.ts` (SIZE, EARLY, GROW, WALKS, LIGHT_WALK); `npm run seed-maze-test` checks them. A tower always keeps the tiles around it, so no wall stands alone.
 
-Cost: about 770 to 850 models per maze, was 1,170 to 1,240.
+Cost: about 780 to 860 models per maze, was 1,170 to 1,240.
 
 ### Life and throwing (2027-01-01)
 
@@ -108,7 +108,26 @@ Luke: use the old podium system that puts the d20s into an infill void.
 - A gate no longer stands on a walkway. It needs a hole with walkways on all four sides, at the same spot and height in both of its seeds. That hole is a building in both, and the d20 stands on its roof.
 - The podium is the daily game's own (`treasure()` in `src/level/treasure.ts`): three steps, 16, 12 and 8 m wide, in the gradient of the level you are in.
 - All sizes above still hold. Gate 1-2 is now at most 136 m from bowl 1.
-- Not done: d20s in a room inside a tower or hut.
+- The gates that open later stand inside a hut where there is room for one, like the daily game's d20s. Gate 1-2 stays under open sky.
+
+### Buildings and cisterns back (2027-01-01)
+
+Luke: the level misses its flavour; lost the cisterns, the building variation and frequency; feels less intermixed.
+
+What was lost: the small seeds are cut from the top of the daily levels, and those put almost all their towers lower down. Trimming then kept the nearest tiles, which is a flat patch.
+
+| Per seed of about 90 tiles | Before | Now |
+|---|---|---|
+| Cisterns | 2 | 4 (at least 3) |
+| Towers | about 1, one height | 3 to 4, all five heights |
+| Huts | 0 | about 1 |
+| Towers, huts and filled holes together | not counted | 13 to 27 |
+
+- Towers and huts follow the daily rules (`assignInfillTypologies` in `cityPlan.ts`): walkways on four sides, open sky above, not beside another tower, no connector tile on the inner sides. See `raiseBuildings` in `scripts/seedArchitecture.ts`.
+- Trimming now prefers walkways that cross over or under others, the daily level's own cisterns, and ways down.
+- Sizes per stage are unchanged, so the start is still small. Domes of later stages already stick out of the water.
+- `npm run seed-maze-test` checks these numbers, and walks through every tower and hut with the real collision meshes.
+- Knobs: CISTERNS and TOWERS in `scripts/make-seed-mazes.ts`, FILL in `scripts/seedArchitecture.ts`.
 
 ### What to watch in the playtest
 

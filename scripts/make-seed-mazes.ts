@@ -25,12 +25,12 @@ import { fixVegetationSupport } from '../src/level/vegetationSupport'
 import { TILE_TYPES } from '../src/seedMaze/tileRows'
 import { CB_KIND_ROOF, CB_KIND_TILE, CB_KIND_WALL, PrebuiltDay, PrebuiltTable } from '../src/level/prebuiltTypes'
 import { CONFIG } from '../src/config'
-import { Building, buildingsOf, fillSites, finishSeed, placedOf, planWalls, WallSpot, wallKey } from './seedArchitecture'
+import { Building, buildingsOf, fillSites, finishSeed, Raise, placedOf, planWalls, POOL_DROP, WallSpot, wallKey } from './seedArchitecture'
 
 const MAZES = Number(process.argv[2] ?? 12)
 const OUT = 'src/data/seedMazes.json'
-/** Cisterns per seed, where the rules allow them. */
-const CISTERNS = 2
+/** Cisterns and towers per seed, where the rules allow them. */
+const CISTERNS = 4, TOWERS = 4
 /** Metres between two gates of one seed, and tiles to walk from a gate to its orb: orb 2 is in sight, orb 3 is a search. */
 const GATE_GAP = 100, ORB_WALK = [2, 6]
 /** Tiles of S1 to S4 above the water at stage 1 and stage 2. S3 and S4 are not open yet at stage 1. Stage 3 has no limit. */
@@ -119,17 +119,19 @@ function cutPiece(day: PrebuiltDay, all: DeckNode[], kept: DeckNode[]): { nodes:
 }
 
 const links = (w: DeckNetwork) => (n: DeckNode) => [...n.ports.keys()].flatMap(d => w.links(n, d))
-const walk = (w: DeckNetwork) => (n: DeckNode) => [...links(w)(n), ...sideHosts(w, n)]
+/** You can walk through a tower or hut, so its four quarters are joined (as in pathDoors.ts). */
+const quartersOf = (w: DeckNetwork, n: DeckNode) => n.kind !== 'tower' && n.kind !== 'hut' ? [] : w.nodes.filter(m => m !== n && m.kind === n.kind && Math.abs(m.hutX - n.hutX) < 0.1 && Math.abs(m.hutZ - n.hutZ) < 0.1 && Math.abs(m.y - n.y) < 0.1)
+const walk = (w: DeckNetwork) => (n: DeckNode) => [...links(w)(n), ...sideHosts(w, n), ...quartersOf(w, n)]
 /** Water heights, the same in every daily level. */
 const WATERS = days[0].w.slice(0, 4)
 if (days.some(d => d.w.slice(0, 4).join() !== WATERS.join())) throw new Error('daily levels differ in water heights')
 const dry = (n: DeckNode, stage: number) => n.y + 0.5 > WATERS[stage]
 
-interface Seed { plants: number[]; day: PrebuiltDay; net: DeckNetwork; cisterns: number; filled: number; near: Map<DeckNode, Set<DeckNode>>; spots: Map<string, DeckNode>; sites: Map<string, Site>; from: PrebuiltDay }
+interface Seed { plants: number[]; day: PrebuiltDay; net: DeckNetwork; cisterns: number; filled: number; raised: number; near: Map<DeckNode, Set<DeckNode>>; spots: Map<string, DeckNode>; sites: Map<string, Site>; /** Tiles around a cistern of the daily level. */ pooled: Set<string>; from: PrebuiltDay }
 /** A hole with walkways around it: room for a gate. n = one of the tiles around it, for walks. */
 interface Site { key: string; x: number; z: number; top: number; n: DeckNode; ring: DeckNode[] }
 /** The part of a daily level that is above the water at this stage, with walls, doors and cisterns fitted. */
-function makeSeed(day: PrebuiltDay, stage: number, keep?: Set<string>, must: Building[] = []): Seed | null {
+function makeSeed(day: PrebuiltDay, stage: number, keep?: Set<string>, must: Building[] = [], raise?: Raise): Seed | null {
   const nodes = new DeckNetwork(day, table.strings, table.boxSets).nodes.filter(n => !n.removed)
   const has = new Set<string>()
   for (let i = 0; i < day.cb.length; i += 10) if (day.cb[i] === CB_KIND_WALL) has.add(wallKey({ x: day.cb[i + 2], y: day.cb[i + 3], z: day.cb[i + 4], r: day.cb[i + 5] / 90 }))
@@ -139,7 +141,7 @@ function makeSeed(day: PrebuiltDay, stage: number, keep?: Set<string>, must: Bui
   const piece = cutPiece(day, nodes, nodes.filter(n => dry(n, stage) && (!keep || keep.has(spotKey(n)))))
   if (!piece) return null
   const pools = Array.from({ length: day.cp.length / 6 }, (_, i) => day.cp.slice(i * 6, i * 6 + 6))
-  const done = finishSeed({ ...smallDay(piece.cut.lt, piece.cut.bw), cb: piece.cut.cb } as PrebuiltDay, piece.cut.walls, never, pools, table.strings, table.boxSets, day.s, CISTERNS, must)
+  const done = finishSeed({ ...smallDay(piece.cut.lt, piece.cut.bw), cb: piece.cut.cb } as PrebuiltDay, piece.cut.walls, never, pools, table.strings, table.boxSets, day.s, CISTERNS, must, raise)
   if (!done || !done.cisterns || done.net.nodes.some(n => n.kind === 'transition' && sideOpen(done.net, n))) return null
   // No doorway without a path through it.
   const contacts = auditPathWalls(done.day, table.strings, table.boxSets, done.net), cb = done.day.cb
@@ -161,7 +163,7 @@ function makeSeed(day: PrebuiltDay, stage: number, keep?: Set<string>, must: Bui
     const key = [h.x, h.z, h.top].map(Math.round).join()
     sites.set(key, { key, ...h, n: ring[0], ring })
   }
-  return { ...done, plants, near, spots, sites, from: day }
+  return { ...done, plants, near, spots, sites, pooled: new Set(all.filter(n => pools.some(p => Math.abs(n.y + 0.5 - POOL_DROP - p[4]) < 1 && Math.abs(n.cx - p[0]) <= p[2] / 2 + 12 && Math.abs(n.cz - p[1]) <= p[3] / 2 + 12)).map(spotKey)), from: day }
 }
 const overAt = (all: DeckNode[], x: number, z: number, y: number, rise: number) => all.some(m => Math.abs(m.cx - x) < 42 && Math.abs(m.cz - z) < 42 && m.y > y + 1 && m.y < y + rise)
 const over = (all: DeckNode[], n: DeckNode, rise: number) => overAt(all, n.cx, n.cz, n.y, rise)
@@ -179,21 +181,39 @@ function path(s: Seed, a: DeckNode, b: DeckNode, stage: number): DeckNode[] {
   return out
 }
 /** The seed again at its smaller size. need[stage]: tiles that stage cannot do without. */
-function trim(s: Seed, need: DeckNode[][], size: number[], gates: Site[]): Seed | null {
+function trim(s: Seed, need: DeckNode[][], size: number[], gates: Site[], raise: Raise): Seed | null {
   const keep = new Set<DeckNode>()
   ;[1, 2, 3].forEach(stage => {
     for (const n of need[stage]) keep.add(n)
-    // Nearest first, so what stays is one dense piece and not a few long arms.
-    const limit = stage === 3 ? Infinity : size[stage - 1]
-    if (keep.size) for (const n of steps(s, [...keep], stage).keys()) { if (keep.size >= limit) break; if (stage < 3 || !dry(n, 2)) keep.add(n) }
+    if (stage === 3) { if (keep.size) for (const n of steps(s, [...keep], 3).keys()) if (!dry(n, 2)) keep.add(n); return }
+    // Nearest first, so what stays is one dense piece and not a few long arms. Walkways over and under each other and the
+    // daily level's own cisterns come before that: they are what makes a level feel woven together.
+    const far = steps(s, [...keep], stage), edge = new Set([...keep].flatMap(n => [...s.near.get(n)!]).filter(n => !keep.has(n) && far.has(n)))
+    const leadsDown = new Set([...far.keys()].filter(n => [...s.near.get(n)!].some(m => !dry(m, stage))))
+    while (edge.size && keep.size < size[stage - 1]) {
+      let best: DeckNode | null = null, least = Infinity
+      for (const n of edge) {
+        let crossed = 0
+        for (const m of keep) if (Math.abs(m.cx - n.cx) < 42 && Math.abs(m.cz - n.cz) < 42 && Math.abs(m.y - n.y) > 15 && Math.abs(m.y - n.y) < 90) crossed++
+        const score = far.get(n)! - Math.min(crossed, 2) * 1.5 - (s.pooled.has(spotKey(n)) ? 2 : 0) - (leadsDown.has(n) ? 2 : 0)
+        if (score < least) { least = score; best = n }
+      }
+      keep.add(best!); edge.delete(best!)
+      for (const m of s.near.get(best!)!) if (!keep.has(m) && far.has(m)) edge.add(m)
+    }
   })
   // The last stage adds only what is new: a part cut off above must not come back from below.
   const joined = new Set(need.flat())
   for (const n of joined) for (const m of s.near.get(n)!) if (keep.has(m)) joined.add(m)
   // A tower or hut fills a hole: all tiles around that hole stay with it, or its walls would stand alone. Its own openings cannot be closed.
   for (const n of joined) if (n.kind === 'tower' || n.kind === 'hut') for (const m of [...rim(s, [n.hutX, n.hutZ, n.y + 0.5]), ...s.near.get(n)!]) joined.add(m)
-  return makeSeed(s.from, 3, new Set([...joined].map(spotKey)), gates.map(({ x, z, top }) => ({ x, z, top })))
+  if ([...joined].filter(n => !dry(n, 2)).length < GROW) return null
+  // Many puzzles share a seed with the same gates.
+  const tiles = [...joined].map(spotKey).sort(), key = JSON.stringify([s.from.s, tiles, gates.map(g => g.key), raise])
+  if (!trimmed.has(key)) trimmed.set(key, makeSeed(s.from, 3, new Set(tiles), gates.map(({ x, z, top }) => ({ x, z, top })), raise))
+  return trimmed.get(key)!
 }
+const trimmed = new Map<string, Seed | null>()
 /** Tiles around a hole. */
 const rim = (s: Seed, [x, z, top]: number[]) => s.net.nodes.filter(n => n.kind !== 'ramp' && Math.abs(n.y + 0.5 - top) < 1 && Math.abs(n.cx - x) <= 33 && Math.abs(n.cz - z) <= 33)
 const least = (d: Map<DeckNode, number>, to: DeckNode[]) => Math.min(Infinity, ...to.map(n => d.get(n) ?? Infinity))
@@ -306,19 +326,21 @@ function shrink(m: Maze, sites: Site[][], rims: DeckNode[][]): Maze | null {
     [[], [], [...rings(2, 0), ...star(s3, gate[2][0], gate[2].slice(1), 2)], []],
     [[], [], [...rings(3, 0), ...star(s4, gate[3][0], gate[3].slice(1), 2), ...star(s4, gate[3][0], [m.orbs[2][1]], 2)], []],
   ]
+  // The first gate, the orbs, the bowls and the light stay under open sky. The other gates stand in a hut, like the daily game's d20s.
+  const open = (i: number): Building[] => [...m.orbs.filter(([s]) => s === i + 1).map(([, n]) => n), ...(i ? [] : [m.light])].map(n => ({ x: n.cx, z: n.cz, top: n.y + 0.5 })).concat(i ? [] : m.bowls.map(([x, z, top]) => ({ x, z, top })), i < 2 ? [sites[i][0]] : [])
   const seeds: Seed[] = []
-  for (let i = 0; i < 4; i++) { const t = trim(m.seeds[i], need[i], SIZE.map(r => r[i]), sites[i]); if (!t || t.net.nodes.filter(n => !dry(n, 2)).length < GROW) return null; seeds.push(t) }
+  for (let i = 0; i < 4; i++) { const t = trim(m.seeds[i], need[i], SIZE.map(r => r[i]), sites[i], { towers: TOWERS, huts: sites[i].slice(i < 2 ? 1 : 0), avoid: open(i) }); if (!t || t.net.nodes.filter(n => !dry(n, 2)).length < GROW) return null; seeds.push(t) }
   // Everything still in place, and still one walk.
   const at = seeds.map(s => new Map(s.net.nodes.map(n => [spotKey(n), n])))
   const same = (i: number, n: DeckNode) => at[i].get(spotKey(n)), all = (i: number, a: DeckNode, to: DeckNode[], stage: number) => {
     const from = same(i, a), d = from && steps(seeds[i], [from], stage)
     return !!d && to.every(n => { const q = same(i, n); return !!q && d.has(q) })
   }
-  const bowls = m.bowls.map(b => rim(seeds[0], b)), open = (b: number, from: DeckNode, stage: number) => { const q = same(0, from); return !!q && least(steps(seeds[0], [q], stage), bowls[b]) < Infinity }
+  const bowls = m.bowls.map(b => rim(seeds[0], b)), reach = (b: number, from: DeckNode, stage: number) => { const q = same(0, from); return !!q && least(steps(seeds[0], [q], stage), bowls[b]) < Infinity }
   if (!all(1, gate[1][0], [m.orbs[1][1]], 1) || !gate.every((g, i) => all(i, g[0], g, 2)) || !all(3, gate[3][0], [m.orbs[2][1]], 2) || !all(0, g12, [m.light], 3)) return null
-  if (!open(0, g12, 1) || !open(1, g12, 1) || !open(2, g12, 2)) return null
+  if (!reach(0, g12, 1) || !reach(1, g12, 1) || !reach(2, g12, 2)) return null
   if (m.bowls.some(b => !rowsAt(seeds[0].day.bw, b))) return null
-  if (sites.some((l, i) => l.some(g => !seeds[i].sites.has(g.key) || !rowsAt(seeds[i].day.bw, [g.x, g.z, g.top])))) return null
+  if (sites.some((l, i) => l.some(g => !rowsAt(seeds[i].day.bw, [g.x, g.z, g.top])))) return null
   if (![[0, m.light], [1, m.orbs[1][1]], [3, m.orbs[2][1]]].every(([i, n]) => seeds[i as number].spots.has(spotKey(n as DeckNode)))) return null
   if (!openSky(seeds[0], sites[0][0]) || !openSky(seeds[1], sites[1][0])) return null
   if (steps(seeds[0], [same(0, g12)!], 1).size + steps(seeds[1], [same(1, gate[1][0])!], 1).size > EARLY) return null
@@ -340,6 +362,7 @@ const mazes: unknown[] = []
 const at = (n: DeckNode) => [n.cx, n.y + 0.5, n.cz]
 const builtMazes: Maze[] = []
 for (const s1 of starts) {
+  trimmed.clear()
   const m = build(s1)
   if (!m) continue
   builtMazes.push(m)
@@ -358,7 +381,7 @@ for (const { seeds, gates, orbs, bowls, light, cost, note } of builtMazes.slice(
       pools: Array.from({ length: s.day.cp.length / 6 }, (_, i) => s.day.cp.slice(i * 6, i * 6 + 5)).flat(),
     })),
   })
-  console.log(`maze ${mazes.length}: tiles ${seeds.map(s => s.net.nodes.length).join('/')}, cisterns ${seeds.map(s => s.cisterns).join('/')}, filled holes ${seeds.map(s => s.filled).join('/')}, models ${seeds.reduce((n, s) => n + partsOf(s.day).length / 8, 0)}, ${note}, plants ${seeds.map(s => s.plants.length / 9).join('/')}, cost ${cost.toFixed(0)}`)
+  console.log(`maze ${mazes.length}: tiles ${seeds.map(s => s.net.nodes.length).join('/')}, cisterns ${seeds.map(s => s.cisterns).join('/')}, towers and huts ${seeds.map(s => s.raised).join('/')}, filled holes ${seeds.map(s => s.filled).join('/')}, models ${seeds.reduce((n, s) => n + partsOf(s.day).length / 8, 0)}, ${note}, plants ${seeds.map(s => s.plants.length / 9).join('/')}, cost ${cost.toFixed(0)}`)
 }
 if (mazes.length < MAZES) throw new Error(`only ${mazes.length} of ${MAZES} mazes found`)
 const json = JSON.stringify({ strings, boxSets, mazes })

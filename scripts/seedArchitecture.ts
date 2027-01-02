@@ -13,6 +13,9 @@ import { CELL, MAZE_ORIGIN, MIN_Y, Placed, STACK_DROP, STEP } from '../src/level
 import { auditPathWalls } from '../src/level/pathDoors'
 import { CB_KIND_ROOF, CB_KIND_WALL, PrebuiltDay } from '../src/level/prebuiltTypes'
 import { openingsAt, TileType } from '../src/level/tiles'
+import { auditBuildingOverlaps } from '../src/level/buildingOverlap'
+import { quarterRotate } from '../src/level/architectureMesh'
+import { TOWER_HEIGHT_VARIANTS, towerModelSrc } from '../src/level/towerHeights'
 import { tileWalkBoxes } from '../src/level/walkBoxes'
 
 /** Water under the rim of a cistern: SEA_DECK_GAP in src/level/cisterns.ts. */
@@ -111,7 +114,7 @@ export function planCisterns(pools: number[][], tiles: Placed[], buildings: Buil
 }
 
 /** Share of the empty framed holes that become buildings. The rest stay open, so you can still look down. */
-const FILL = 0.75
+const FILL = 0.7
 /** A roof reaches this far below its deck top (CAP_DEPTH in cityPlan.ts); an arch hangs this far below its tile. */
 const ROOF_DEPTH = 31, ARCH_HANG = 31
 
@@ -144,15 +147,84 @@ export function planFills(tiles: Placed[], buildings: Building[], picks: Cistern
   return all.slice(0, Math.round(all.length * FILL))
 }
 
-export interface FinishedSeed { day: PrebuiltDay; net: DeckNetwork; cisterns: number; filled: number }
+/** Towers and huts to add. huts: holes with a gate. avoid: orbs, bowls and the like, which stay in the open. */
+export interface Raise { towers: number; huts: Building[]; avoid: Building[] }
+/** Nothing is built above this height, as in the daily levels (cityPlan.ts). */
+const CEILING = 329.5, TOWER_RISE = 6.05
+/** A hut is this high above its deck; a tower or hut reaches this far from the middle of its hole. */
+const HUT_HEIGHT = 59.3, RAISED_HALF = 42.5
+const ALIGN = { turn: 0, cross: 0, 'fork-a': 1, 'fork-b': 2 } as const
+const CENTRE = { turn: [32, 32], cross: [32, 32], 'fork-a': [0, 32], 'fork-b': [0, 0] } as const
+/**
+ * The daily level's towers and huts, by its own rules (assignInfillTypologies and applyTowerAltTiles in cityPlan.ts): a hole
+ * with walkways on all four sides, nothing above it, no roof beside it and no other tower near. The four tiles around the
+ * hole become quarters of the building; you can walk through it. Heights vary, and the full tower only fits on low decks.
+ */
+function raiseBuildings(day: PrebuiltDay, strings: string[], boxSets: number[][], seed: number, plan: Raise): { day: PrebuiltDay; raised: Building[] } {
+  const intern = (s: string) => { const i = strings.indexOf(s); return i < 0 ? strings.push(s) - 1 : i }
+  const nodes = new DeckNetwork(day, strings, boxSets).nodes, tiles = placedOf(nodes), lt = day.lt.slice(), cb = day.cb.slice(), bw: number[] = []
+  const flats: Building[] = []
+  for (let i = 0; i < day.bw.length; i += 10) flats.push({ x: day.bw[i + 1], z: day.bw[i + 3], top: day.bw[i + 2] + 0.5 })
+  const standing = buildingsOf({ ...day, bw: [] } as unknown as PrebuiltDay, nodes), raised: Building[] = [...standing.filter(b => nodes.some(n => (n.kind === 'tower' || n.kind === 'hut') && Math.hypot(n.hutX - b.x, n.hutZ - b.z) < 1))], out: Building[] = []
+  const rowOf = new Map<string, number>()
+  for (let i = 0; i < lt.length; i += 10) rowOf.set(lt.slice(i, i + 5).join(), i)
+  const same = (a: Building, b: Building) => Math.abs(a.top - b.top) < 1
+  // A connector tile joins a walkway with its side. Where that walkway would become a tower wall, there is no tower.
+  const joints = nodes.filter(n => n.kind === 'transition' && !n.removed).map(n => ({ y: n.y, x: n.cx + [0, 1, 0, -1][n.transitionSide] * 32.6, z: n.cz + [1, 0, -1, 0][n.transitionSide] * 32.6 }))
+  const joined = (n: DeckNode, d: number) => joints.some(j => {
+    const [dx, dz] = [[0, 1], [1, 0], [0, -1], [-1, 0]][d], along = (j.x - n.cx) * dx + (j.z - n.cz) * dz
+    return Math.abs(j.y - n.y) < 1.5 && along > 10 && along < 33 && Math.abs((j.z - n.cz) * dx - (j.x - n.cx) * dz) < 11
+  })
+  const quarters = (h: Building) => [0, 1, 2, 3].map(q => {
+    const [dx, dz] = quarterRotate(-32, -32, q), n = nodes.find(n => n.kind === 'flat' && Math.abs(n.y + 0.5 - h.top) < 1 && Math.hypot(n.cx - h.x - dx, n.cz - h.z - dz) < 1)
+    return n && !n.city && n.ports.has(q) && n.ports.has(mod(q + 1)) && !joined(n, q) && !joined(n, mod(q + 1)) ? { n, q } : null
+  })
+  const clear = (h: Building, height: number) => {
+    const foot = { x0: h.x - RAISED_HALF, x1: h.x + RAISED_HALF, z0: h.z - RAISED_HALF, z1: h.z + RAISED_HALF }, hits = (b: { x0: number; x1: number; z0: number; z1: number }) => b.x0 < foot.x1 && b.x1 > foot.x0 && b.z0 < foot.z1 && b.z1 > foot.z0
+    return !tiles.some(t => t.y + 0.5 + (t.type === 'ramp' ? STEP : 0) > h.top + 0.3 && t.y - ARCH_HANG < h.top + height && tileWalkBoxes(t).some(hits))
+      && ![...flats, ...standing].some(b => b.top > h.top + 0.3 && b.top - ROOF_DEPTH < h.top + height && hits({ x0: b.x - 22, x1: b.x + 22, z0: b.z - 22, z1: b.z + 22 }))
+  }
+  const put = (h: Building, src: (shape: string) => string) => {
+    for (const s of quarters(h)) {
+      const { n, q } = s!, a = n.ports.has(mod(3 + q)), b = n.ports.has(mod(2 + q)), v = a && b ? 'cross' : a ? 'fork-a' : b ? 'fork-b' : 'turn', r = mod(q + ALIGN[v])
+      const i = rowOf.get(n.row.slice(0, 5).join())!, c = quarterRotate(CENTRE[v][0] * 2, CENTRE[v][1] * 2, r)
+      lt.splice(i, 10, intern(src(v)), r3(h.x - c[0]), n.row[2], r3(h.z - c[1]), r * 90, 2, n.row[6], n.row[7], n.row[8], -1)
+    }
+    raised.push(h); out.push(h)
+  }
+  const near = (h: Building) => raised.some(o => same(o, h) && Math.abs(o.x - h.x) <= 2 * CELL + 0.01 && Math.abs(o.z - h.z) <= 2 * CELL + 0.01)
+  for (const h of plan.huts) if (quarters(h).every(Boolean) && clear(h, HUT_HEIGHT) && !near(h) && !plan.avoid.some(p => same(p, h) && Math.abs(p.x - h.x) < RAISED_HALF + 8 && Math.abs(p.z - h.z) < RAISED_HALF + 8)) put(h, v => 'assets/models/infill/orb-hut-peak-' + v + '.glb')
+
+  const hash = (h: Building, k: number) => { const v = Math.sin(seed * 0.61 + h.x * 12.9898 + h.z * 78.233 + h.top * 3.7 + k * 17.17) * 43758.5453; return v - Math.floor(v) }
+  const used = new Map<string, number>(), capped: Building[] = []
+  for (const h of fillSites(tiles, standing, [], seed).sort((a, b) => hash(a, 0) - hash(b, 0))) {
+    if (capped.length >= plan.towers) break
+    if (!quarters(h).every(Boolean) || near(h)) continue
+    if ([...plan.avoid, ...plan.huts].some(p => Math.abs(p.top - h.top) < 8 && Math.abs(p.x - h.x) < RAISED_HALF + 12 && Math.abs(p.z - h.z) < RAISED_HALF + 12)) continue
+    // No roof right beside it.
+    if (flats.some(o => same(o, h) && Math.hypot(o.x - h.x, o.z - h.z) > 1 && Math.abs(o.x - h.x) + Math.abs(o.z - h.z) <= CELL + 1)) continue
+    const fits = TOWER_HEIGHT_VARIANTS.filter(v => h.top + v.height + TOWER_RISE <= CEILING && clear(h, v.height)).sort((a, b) => (used.get(a.id) ?? 0) - (used.get(b.id) ?? 0) || hash(h, a.height) - hash(h, b.height))[0]
+    if (!fits) continue
+    used.set(fits.id, (used.get(fits.id) ?? 0) + 1)
+    put(h, v => towerModelSrc(v, fits.id)); capped.push(h)
+    cb.push(CB_KIND_ROOF, intern(CONFIG.infillTypologies.raisedPavilionCapSrc), h.x, r3(h.top - 0.5), h.z, 0, 2, 3, 0, r3(h.top - 0.5 - 31))
+  }
+  for (let i = 0; i < day.bw.length; i += 10) if (!capped.some(h => Math.hypot(h.x - day.bw[i + 1], h.z - day.bw[i + 3]) < 1 && Math.abs(h.top - 0.5 - day.bw[i + 2]) < 1)) bw.push(...day.bw.slice(i, i + 10))
+  return { day: { ...day, lt, cb, bw }, raised: out }
+}
+
+export interface FinishedSeed { day: PrebuiltDay; net: DeckNetwork; cisterns: number; filled: number; raised: number }
 /** Walls, doors and cisterns for a seed, or null when something would be left open. day.cb: roofs and ruins only. must: holes that get a platform in any case (gates stand there). */
 export function finishSeed(day: PrebuiltDay, hadWalls: WallSpot[], never: Set<string>, hadPools: number[][],
-  strings: string[], boxSets: number[][], seed: number, cisterns: number, must: Building[] = []): FinishedSeed | null {
+  strings: string[], boxSets: number[][], seed: number, cisterns: number, must: Building[] = [], raise?: Raise): FinishedSeed | null {
   const intern = (s: string) => { const i = strings.indexOf(s); return i < 0 ? strings.push(s) - 1 : i }
+  let raised: Building[] = []
+  if (raise) ({ day, raised } = raiseBuildings(day, strings, boxSets, seed, raise))
   const nodes = new DeckNetwork(day, strings, boxSets).nodes, tiles = placedOf(nodes), buildings = buildingsOf(day, nodes)
-  const more = must.filter(m => !buildings.some(b => Math.hypot(b.x - m.x, b.z - m.z) < 4 && Math.abs(b.top - m.top) < 1)), built = [...buildings, ...more]
+  // A hut with a gate in it still needs its platform.
+  const floors = buildingsOf(day, []), more = must.filter(m => !floors.some(b => Math.hypot(b.x - m.x, b.z - m.z) < 4 && Math.abs(b.top - m.top) < 1)), built = [...buildings, ...more.filter(m => !buildings.some(b => Math.hypot(b.x - m.x, b.z - m.z) < 4 && Math.abs(b.top - m.top) < 1))]
   const picks = planCisterns(hadPools, tiles, built, seed, cisterns)
-  const fills = [...more, ...planFills(tiles, built, picks, seed)], roof = intern(CONFIG.pinkzone.flatTileSrc)
+  const fills = [...more, ...planFills(tiles, built, picks, seed).filter(f => !raised.some(h => Math.abs(h.top - f.top) < 1 && Math.abs(h.x - f.x) + Math.abs(h.z - f.z) <= CELL + 1))], roof = intern(CONFIG.pinkzone.flatTileSrc)
   const walls = planWalls([...buildings, ...fills], tiles, hadWalls, never)
   for (const w of walls) w[1] = intern(srcOf.get(w)!)
   const wet = new Set(picks.flatMap(p => p.walls.map(wallKey)))
@@ -166,6 +238,6 @@ export function finishSeed(day: PrebuiltDay, hadWalls: WallSpot[], never: Set<st
   }
   const done = finishArchitecture(full, strings, boxSets)
   const net = new DeckNetwork(done, strings, boxSets)
-  if (net.openEnds().length || auditPathWalls(done, strings, boxSets).some(c => c.status === 'closed') || auditCisterns(done, strings).length) return null
-  return { day: done, net, cisterns: picks.length, filled: fills.length }
+  if (net.openEnds().length || auditPathWalls(done, strings, boxSets).some(c => c.status === 'closed') || auditCisterns(done, strings).length || auditBuildingOverlaps(done, strings).length) return null
+  return { day: done, net, cisterns: picks.length, filled: fills.length, raised: raised.length }
 }
