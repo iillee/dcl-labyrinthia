@@ -16,6 +16,7 @@ import { getPlayer } from '@dcl/sdk/players'
 import { movePlayerTo } from '~system/RestrictedActions'
 import { CONFIG } from '../config'
 import { setPoolSurfaces, setWaterDrainStage, setWaterLevel, setWaterStageTargets, spawnPoolLayers, spawnStillWater, SWIM_DEPTH } from '../client/water'
+import { treasure } from '../level/treasure'
 import { D20_ACT_COLORS } from '../level/d20Colors'
 import { getRestartNonce, onLevelBuilt, setupDaily } from '../level/daily'
 import { reportSpawnTeleport, setOtherRespawn } from '../level/session'
@@ -24,7 +25,7 @@ import { finishOtherRun } from '../level/winGate'
 import { enterSeed, plantSeed, SEED_THEMES, setupLife } from './life'
 import { holdAgain, orbsSeated, orbSystem, resetOrbs, setupOrbs, show } from './orb'
 import {
-  BOWL_SRC, BOWLS, clearOfGate, D20_HOVER, fallY, floorUnder, Gate, GATES, jumpsIntoGate, LIGHT, ORBS, otherSeed, PAD_STEPS, PAD_TOP,
+  BOWL_SRC, BOWLS, clearOfGate, D20_HOVER, fallY, floorUnder, Gate, GATES, jumpsIntoGate, LIGHT, ORBS, otherSeed, PAD_TOP,
   partsFor, poolsFor, SEED_IDS, SeedId, SPAWN, touchesLight, WATERS,
 } from './layout'
 import { EXPIRE_MS, HEARTBEAT_S, room } from './net'
@@ -150,19 +151,12 @@ function buildLandmark(): void {
 function buildGate(gate: Gate, i: number): void {
   const { x, y, z } = gate
   const root = engine.addEntity()
-  Transform.create(root, { position: Vector3.create(x, PARKED_Y, z) })
-  let top = 0
-  for (const s of PAD_STEPS) {
-    const e = engine.addEntity()
-    // Starts 1 m below the deck, so the pad alone still holds a player while the decks swap.
-    Transform.create(e, { parent: root, position: Vector3.create(0, top + (s.height - 1) / 2, 0), scale: Vector3.create(s.width, s.height + 1, s.width) })
-    MeshRenderer.setBox(e)
-    MeshCollider.setBox(e, ColliderLayer.CL_PHYSICS)
-    Material.setPbrMaterial(e, { albedoColor: Color4.create(0.8, 0.8, 0.82, 1), roughness: 1, metallic: 0, specularIntensity: 0 })
-    top += s.height
-  }
+  Transform.create(root, { position: Vector3.create(0, PARKED_Y, 0) })
+  // The daily game's podium. It takes the gradient of the level you are in, at its own height. Its colliders reach below
+  // the roof, so the podium alone still holds a player while the buildings swap.
+  treasure({ layer: 0, x, z, top: y, reward: null, approachM: 0 }, Color4.create(0.86, 0.45, 0.3, 1), root)
   const orb = engine.addEntity(), wire = engine.addEntity()
-  Transform.create(orb, { parent: root, position: Vector3.create(0, PAD_TOP + D20_HOVER, 0), scale: Vector3.create(D20_SCALE, D20_SCALE, D20_SCALE) })
+  Transform.create(orb, { parent: root, position: Vector3.create(x, y + PAD_TOP + D20_HOVER, z), scale: Vector3.create(D20_SCALE, D20_SCALE, D20_SCALE) })
   GltfContainer.create(orb, { src: 'assets/models/d20-gold.glb', visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
   Transform.create(wire, { parent: orb, scale: Vector3.create(1.02, 1.02, 1.02) })
   GltfContainer.create(wire, { src: 'assets/models/d20-wire-gold.glb', visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
@@ -172,7 +166,7 @@ function buildGate(gate: Gate, i: number): void {
 /** Show the gates of the current seed, coloured by where they lead. Gates that stay put get no Transform write. */
 function showGates(): void {
   for (const g of gates) {
-    const on = g.gate.seeds.includes(active), y = on ? g.y : PARKED_Y
+    const on = g.gate.seeds.includes(active), y = on ? 0 : PARKED_Y
     if (Transform.get(g.root).position.y !== y) Transform.getMutable(g.root).position.y = y
     if (!on) continue
     const to = otherSeed(g.gate, active), look = String(to)
@@ -230,7 +224,7 @@ function gateSystem(dt: number): void {
     const boost = g.pulse > 0 ? Math.sin(Math.PI * (1 - g.pulse / PULSE_S)) : 0
     g.phase += dt * (1 + 7 * boost)
     const t = Transform.getMutable(g.orb), k = D20_SCALE * (1 + 0.28 * boost)
-    t.position.y = PAD_TOP + D20_HOVER + 0.075 * Math.sin(clock * 2)
+    t.position.y = g.y + PAD_TOP + D20_HOVER + 0.075 * Math.sin(clock * 2)
     t.rotation = Quaternion.fromEulerDegrees(g.phase * 17, g.phase * 29, 0)
     t.scale = Vector3.create(k, k, k)
   }

@@ -8,6 +8,8 @@
 import { CONFIG } from '../config'
 import data from '../data/seedMazes.json'
 import type { Placed } from '../level/generator'
+import { PORTAL_PEDESTAL_TOP } from '../level/bowlPortalState'
+import { steps } from '../level/expedition'
 import { readTiles } from './tileRows'
 
 export type SeedId = 1 | 2 | 3 | 4
@@ -54,7 +56,7 @@ export const WATERS = maze.waters
 export function fallY(seed: SeedId): number { return Math.min(...maze.seeds[seed - 1].floors.filter((_, i) => i % 3 === 1)) - 15 }
 
 export interface Gate { id: string; seeds: readonly [SeedId, SeedId]; x: number; y: number; z: number }
-/** y = top of the deck the gate stands on. */
+/** y = top of the roof the gate's podium stands on. */
 export const GATES: readonly Gate[] = maze.gates.map(g => {
   const [a, b] = g.id.split('-').map(Number) as SeedId[]
   return { id: g.id, seeds: [a, b] as const, x: g.at[0], y: g.at[1], z: g.at[2] }
@@ -99,9 +101,9 @@ export function deckBelow(seed: SeedId, x: number, y: number, z: number, water: 
   return best
 }
 
-// Gate shape and jump trigger. The pad has two low steps an avatar can walk up.
-export const PAD_STEPS = [{ width: 5, height: 0.3 }, { width: 3.6, height: 0.3 }] as const
-export const PAD_TOP = 0.6
+// Gate shape and jump trigger: the daily game's d20 podium, three low steps an avatar can walk up.
+export const PAD_STEPS = steps
+export const PAD_TOP = PORTAL_PEDESTAL_TOP
 export const D20_HOVER = 2.9
 /** In the air, close under the d20. */
 export function jumpsIntoGate(dx: number, dz: number, rise: number): boolean {

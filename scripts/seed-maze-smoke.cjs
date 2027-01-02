@@ -16,6 +16,7 @@ const code = esbuild.buildSync({
     export * as water from './src/client/water'
     export * as pads from './src/client/lilypads'
     export * as theme from './src/client/themeState'
+    export * as render from './src/level/render'
     export * as mask from './src/client/screenMaskUi'
     export * as interact from './src/client/interact'
     export * as key from './src/level/keyOrb'
@@ -189,6 +190,12 @@ async function main() {
     const moss = shownSrc(/\/props\/moss/), pads = shownSrc(/\/Lily/)
     assert.equal(moss.length, L.plantsFor(a.mazeState.seed).length, 'plants of S' + a.mazeState.seed); assert(pads.length > 50, 'lily pads')
     for (const s of moss.concat(pads)) assert(suffix ? s.endsWith(suffix + '.glb') : !/-(gold|mint|lime)\.glb$/.test(s), theme + ' has ' + s)
+    // The daily podium under every d20 of this level, painted with this level's gradient at its own height.
+    for (const w of [16, 12, 8]) {
+      const steps = find(a, a.ecs.MeshRenderer, a.ecs.Material, T).filter(([e, , , t]) => t.scale.x === w && t.scale.z === w && worldY(a, e) > 0)
+      assert.equal(steps.length, L.GATES.filter(g => g.seeds.includes(a.mazeState.seed)).length, 'podium steps of ' + w + ' m')
+      for (const [e, , m] of steps) { const c = m.material.pbr.albedoColor, want = a.render.heightGradientColor(worldY(a, e) + 0.15); assert(['r', 'g', 'b'].every(k => Math.abs(c[k] - want[k]) < 0.01), theme + ' podium colour') }
+    }
     assert(shownSrc(/koi/i).length > 0, 'koi in S' + a.mazeState.seed); assert(shownSrc(/gull/i).length > 0, 'gulls in S' + a.mazeState.seed)
   }
   await look('default', ''); await jump(a, '1-2'); await look('sunset', '-mint'); await jump(a, '2-3'); await look('neon', '-gold'); await jump(a, '3-4'); await look('blue', '-lime'); await jump(a, '3-4'); await jump(a, '1-3'); await look('default', '')
@@ -230,6 +237,6 @@ async function main() {
   // Bad seeds are ignored by the server.
   handlers[SERVER].seedMazeAt({ seed: 9 }, { from: '0xcc' }); handlers[SERVER].seedMazeAt({ seed: 1 }, undefined)
   assert.equal(a.mazeState.here + a.mazeState.elsewhere, 0)
-  console.log('[SeedMazeSmoke] passed: in-place swaps, two-way gates, hidden players, fall rescue, UI, cistern water, colours and wildlife per seed, three orbs that lower the water, throwing, finish and retry')
+  console.log('[SeedMazeSmoke] passed: in-place swaps, two-way gates, hidden players, fall rescue, UI, cistern water, colours, podiums and wildlife per seed, three orbs that lower the water, throwing, finish and retry')
 }
 main().catch(e => { console.error(e); process.exit(1) })

@@ -48,7 +48,7 @@ export function placedOf(nodes: DeckNode[]): Placed[] {
 export interface WallSpot { x: number; y: number; z: number; r: number }
 export const wallKey = (w: WallSpot) => [w.x, w.y, w.z].map(Math.round).join() + ',' + w.r
 
-interface Building { x: number; z: number; top: number }
+export interface Building { x: number; z: number; top: number }
 /** Filled holes: platforms, roofs, and the middle of towers and huts. */
 export function buildingsOf(day: PrebuiltDay, nodes: DeckNode[]): Building[] {
   const out: Building[] = []
@@ -116,7 +116,7 @@ const FILL = 0.75
 const ROOF_DEPTH = 31, ARCH_HANG = 31
 
 /** Empty holes to close with a roof, by the daily level's courtyard rule: three or four framed sides at one height, no walkway through it, no cistern in or under it. */
-export function planFills(tiles: Placed[], buildings: Building[], picks: CisternPick[], seed: number): Building[] {
+export function fillSites(tiles: Placed[], buildings: Building[], picks: CisternPick[], seed: number): Building[] {
   const at = new Map(tiles.map(t => [[t.lat ? 1 : 0, t.x, t.z].join(), t])), found: (Building & { framed: number; order: number })[] = []
   const top = (t: Placed) => t.y + 0.5 + (t.type === 'ramp' ? STEP : 0)
   const hash = (x: number, z: number, y: number) => { const v = Math.sin(seed * 0.37 + x * 12.9898 + z * 78.233 + y * 3.7) * 43758.5453; return v - Math.floor(v) }
@@ -137,17 +137,22 @@ export function planFills(tiles: Placed[], buildings: Building[], picks: Cistern
     }
   }
   found.sort((p, q) => q.framed - p.framed || p.order - q.order)
-  return found.slice(0, Math.round(found.length * FILL)).map(({ x, z, top: t }) => ({ x, z, top: t }))
+  return found.map(({ x, z, top: t }) => ({ x, z, top: t }))
+}
+export function planFills(tiles: Placed[], buildings: Building[], picks: CisternPick[], seed: number): Building[] {
+  const all = fillSites(tiles, buildings, picks, seed)
+  return all.slice(0, Math.round(all.length * FILL))
 }
 
 export interface FinishedSeed { day: PrebuiltDay; net: DeckNetwork; cisterns: number; filled: number }
-/** Walls, doors and cisterns for a seed, or null when something would be left open. day.cb: roofs and ruins only. */
+/** Walls, doors and cisterns for a seed, or null when something would be left open. day.cb: roofs and ruins only. must: holes that get a platform in any case (gates stand there). */
 export function finishSeed(day: PrebuiltDay, hadWalls: WallSpot[], never: Set<string>, hadPools: number[][],
-  strings: string[], boxSets: number[][], seed: number, cisterns: number): FinishedSeed | null {
+  strings: string[], boxSets: number[][], seed: number, cisterns: number, must: Building[] = []): FinishedSeed | null {
   const intern = (s: string) => { const i = strings.indexOf(s); return i < 0 ? strings.push(s) - 1 : i }
   const nodes = new DeckNetwork(day, strings, boxSets).nodes, tiles = placedOf(nodes), buildings = buildingsOf(day, nodes)
-  const picks = planCisterns(hadPools, tiles, buildings, seed, cisterns)
-  const fills = planFills(tiles, buildings, picks, seed), roof = intern(CONFIG.pinkzone.flatTileSrc)
+  const more = must.filter(m => !buildings.some(b => Math.hypot(b.x - m.x, b.z - m.z) < 4 && Math.abs(b.top - m.top) < 1)), built = [...buildings, ...more]
+  const picks = planCisterns(hadPools, tiles, built, seed, cisterns)
+  const fills = [...more, ...planFills(tiles, built, picks, seed)], roof = intern(CONFIG.pinkzone.flatTileSrc)
   const walls = planWalls([...buildings, ...fills], tiles, hadWalls, never)
   for (const w of walls) w[1] = intern(srcOf.get(w)!)
   const wet = new Set(picks.flatMap(p => p.walls.map(wallKey)))

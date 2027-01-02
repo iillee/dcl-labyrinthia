@@ -65,7 +65,7 @@ Luke after playing the one-orb puzzle: could not see the bowl or the ball, and i
 | Water | What opens | Lesson |
 |---|---|---|
 | 225 m | S1's top: orb 1 and bowl 1, no gate | an orb in its bowl lowers the water |
-| 182 m | bowl 2 and gate 1-2 side by side, at most 143 m from bowl 1; orb 2 is in S2, two or three tiles from the gate | orbs can be in another seed |
+| 182 m | bowl 2 and gate 1-2 side by side, at most 136 m from bowl 1; orb 2 is in S2, two or three tiles from the gate | orbs can be in another seed |
 | 139 m | bowl 3 and gates 1-3, 2-3, 2-4, 3-4; orb 3 is in S4, which S1 has no gate to [agent-decided] | find your own way through the seeds |
 | 96 m | the white light in S1: finish | |
 
@@ -79,7 +79,7 @@ Luke: the scale is too big for the beginning; as we go deeper it should get larg
 |---|---|---|---|
 | start | 8 | 8 | orb 1 to its bowl |
 | after bowl 1 | 94 to 165 | at most 60 | bowl 1 to gate 1-2, 6 or 7 tiles |
-| after bowl 2 | 406 to 523 | 205 to 230 | find S4; gates and bowl 3 lie about 6 tiles apart [agent-decided] |
+| after bowl 2 | 406 to 523 | 205 to 230 | find S4; gates and bowl 3 mostly lie 5 to 12 tiles apart [agent-decided] |
 | after bowl 3 | 441 to 550 | 335 to 365 | the white light, at least 7 tiles from bowl 3, usually about 10 (was 3 to 12) [agent-decided] |
 
 All four seeds now reach down to the last water level. The limits are at the top of `scripts/make-seed-mazes.ts` (SIZE, EARLY, GROW, WALKS, LIGHT_WALK); `npm run seed-maze-test` checks them. A tower always keeps the tiles around it, so no wall stands alone.
@@ -100,6 +100,15 @@ Luke: every level its own water colour, plants and lily pads, "just reference wh
 S1 to S3 are the daily game's three themes. S4's theme is `blue` in `src/client/themeState.ts`; `node scripts/make-blue-theme.cjs` makes its models. `src/seedMaze/life.ts` handles all of it, koi, dragonflies, gulls and wind included.
 
 Throwing is the daily game's (`CONFIG.key.throw`): tap F drops, hold F charges, too long fumbles. `src/seedMaze/ball.ts` flies and rolls the orb against every model in the seed. A thrown orb stays in the seed it was thrown in; out of the water it comes back to the last deck it passed.
+
+### Gates on podiums (2027-01-01)
+
+Luke: use the old podium system that puts the d20s into an infill void.
+
+- A gate no longer stands on a walkway. It needs a hole with walkways on all four sides, at the same spot and height in both of its seeds. That hole is a building in both, and the d20 stands on its roof.
+- The podium is the daily game's own (`treasure()` in `src/level/treasure.ts`): three steps, 16, 12 and 8 m wide, in the gradient of the level you are in.
+- All sizes above still hold. Gate 1-2 is now at most 136 m from bowl 1.
+- Not done: d20s in a room inside a tower or hut.
 
 ### What to watch in the playtest
 
