@@ -126,6 +126,8 @@ interface MossSwaySlot {
 
 let world: SeagullWorld | null = null
 let slots: GullSlot[] = []
+/** Gulls of the last world, used again by the next one: making 32 animated models in one frame is felt. */
+let spareGulls: Entity[] = []
 let mossSlots: MossSwaySlot[] = []
 let mossAccumDt = 0
 let mossCursor = 0
@@ -1406,7 +1408,7 @@ export function buildSeagulls(
   mossEnts?: Array<{ e: Entity; model: string }>,
   rendered?: SeagullRenderSlot
 ): void {
-  clearSeagulls()
+  clearSeagulls(true)
   setWindSeed(seed)
   ensureSystem()
 
@@ -1458,19 +1460,20 @@ export function buildSeagulls(
 
   for (let i = 0; i < flock.length; i++) {
     const g = flock[i]
-    const entity = engine.addEntity()
+    const entity = spareGulls.pop() ?? engine.addEntity()
+    if (Tween.has(entity)) Tween.deleteFrom(entity)
     setEulerYXZInto(g.yaw, g.pitch, g.bank, Q_OUT)
-    Transform.create(entity, {
+    Transform.createOrReplace(entity, {
       position: Vector3.create(g.x, g.y, g.z),
       rotation: Quaternion.create(Q_OUT.x, Q_OUT.y, Q_OUT.z, Q_OUT.w),
       scale: Vector3.create(g.scale, g.scale, g.scale),
     })
-    GltfContainer.create(entity, {
+    if (!GltfContainer.has(entity)) GltfContainer.create(entity, {
       src,
       visibleMeshesCollisionMask: 0,
       invisibleMeshesCollisionMask: 0,
     })
-    Animator.create(entity, {
+    Animator.createOrReplace(entity, {
       states: ALL_CLIPS.map(clip => ({
         clip,
         playing: clip === g.clip,
@@ -1556,8 +1559,8 @@ export function syncSeagullsForTeleport(px: number, py: number, pz: number): voi
   updateGullAudio(0, px, py, pz, true, true)
 }
 
-/** Remove all seagull entities and detach moss wind sway references. */
-export function clearSeagulls(): void {
+/** Remove all seagull entities and detach moss wind sway references. keep: the birds stay for the next world. */
+export function clearSeagulls(keep = false): void {
   stopAllGullAudio()
   gullAudioAccum = AUDIO_INTERVAL
   if (unsubscribeWater) unsubscribeWater()
@@ -1565,9 +1568,8 @@ export function clearSeagulls(): void {
   renderSlot = null
   renderCursor = 0
   blockers.clear()
-  for (let i = 0; i < slots.length; i++) {
-    engine.removeEntity(slots[i].entity)
-  }
+  for (let i = 0; i < slots.length; i++) spareGulls.push(slots[i].entity)
+  if (!keep) { for (const e of spareGulls) engine.removeEntity(e); spareGulls = [] }
   slots = []
   mossSlots = []
   world = null

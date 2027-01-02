@@ -9,9 +9,11 @@
  *  - Ripples run round an outer corner in a curve (Luke). A scrolling picture cannot do that, so each is a single square that
  *    plays 64 drawn frames, in step with the strips; far ones every other frame. It is the same piece at any distance, so it
  *    never changes shape as you come closer. Curves are the only thing this file repaints while you stand still.
+ *  - Decentraland draws a new surface plain white until its picture is in. So both pictures are loaded first, a stock of
+ *    strips and curves is made ahead at no size, and a piece made later stays at no size for a moment (Luke, Jan 2).
  *  - The picture has a plain joint at every quarter, where strips and corners connect.
  */
-import { engine, Entity, EasingFunction, Material, MaterialTransparencyMode, MeshRenderer, TextureMovementType, TextureWrapMode, Transform, Tween } from '@dcl/sdk/ecs'
+import { AssetLoad, AssetLoadLoadingState, engine, Entity, EasingFunction, LoadingState, Material, MaterialTransparencyMode, MeshRenderer, TextureMovementType, TextureWrapMode, Transform, Tween } from '@dcl/sdk/ecs'
 import { Color4, Quaternion, Vector2, Vector3 } from '@dcl/sdk/math'
 import { CONFIG } from '../config'
 import type { Placed } from '../level/generator'
@@ -27,11 +29,22 @@ const RESYNC_S = 30
 
 /** A far curve skips to every such frame: at most 5 cm behind the strips, from 45 m away or more. */
 const FAR_FRAMES = 2
+/** A new piece is shown this long after it was made, and not before both pictures are in, or PICTURES_S have passed. */
+const SETTLE_S = 1, PICTURES_S = 20
 
 interface Shown { e: Entity; alpha: number; round: boolean; far: boolean }
 let root: Entity | null = null
 const shown = new Map<string, Shown>()
-const spare: Entity[] = []
+/** Pieces not in use. Strips and curves apart, so that a piece never changes its picture. */
+const spare: { strip: Entity[]; round: Entity[] } = { strip: [], round: [] }
+/** Pieces that wait to be shown: since when they exist, and their size. */
+const settling = new Map<Entity, Vector3.Mutable>(), born = new Map<Entity, number>()
+let clock = 0, pictures: Entity | null = null, made = 0
+function picturesIn(): boolean {
+  if (clock > PICTURES_S) return true
+  const done = new Set([...AssetLoadLoadingState.get(pictures!)].filter(s => s.currentState === LoadingState.FINISHED).map(s => s.asset.toLowerCase()))
+  return done.has(SRC) && done.has(ROUND_SRC)
+}
 /** How far the picture has slid, in repeats. New pieces start here, so they join the ripples next to them. */
 let phase = 0
 let fast = false
@@ -55,16 +68,38 @@ function paint(e: Entity, alpha: number, round: boolean): void {
     transparencyMode: MaterialTransparencyMode.MTM_ALPHA_BLEND, castShadows: false,
   })
 }
-function place(p: LapPiece): Entity {
-  const e = spare.pop() ?? engine.addEntity()
-  Transform.createOrReplace(e, { parent: root!, position: Vector3.create(p.x, p.layer * 0.004, p.z), rotation: Quaternion.fromEulerDegrees(90, p.yaw, 0), scale: Vector3.create(p.sx, p.sz, 1) })
+function create(): Entity {
+  const e = engine.addEntity()
+  born.set(e, clock)
+  return e
+}
+/** Make the stock, a few a frame. */
+function stock(): void {
+  const { strips, curves } = CONFIG.water.lap.stock
+  for (let i = 0; i < 3 && made < strips + curves; i++, made++) {
+    const round = made < curves, e = create()
+    Transform.create(e, { parent: root!, rotation: Quaternion.fromEulerDegrees(90, 0, 0), scale: Vector3.Zero() })
+    MeshRenderer.setPlane(e, round ? ROUND_UVS : undefined)
+    paint(e, 1, round)
+    spare[round ? 'round' : 'strip'].push(e)
+  }
+}
+function settle(): void {
+  if (!settling.size || !picturesIn()) return
+  for (const [e, size] of settling) if (clock - born.get(e)! >= SETTLE_S) { Transform.getMutable(e).scale = size; settling.delete(e) }
+}
+function place(p: LapPiece, round: boolean): Entity {
+  const e = spare[round ? 'round' : 'strip'].pop() ?? create(), size = Vector3.create(p.sx, p.sz, 1), ready = clock - born.get(e)! >= SETTLE_S && picturesIn()
+  if (!ready) settling.set(e, size)
+  Transform.createOrReplace(e, { parent: root!, position: Vector3.create(p.x, p.layer * 0.004, p.z), rotation: Quaternion.fromEulerDegrees(90, p.yaw, 0), scale: ready ? size : Vector3.Zero() })
   MeshRenderer.setPlane(e, p.uvs)
   return e
 }
 function drop(key: string, s: Shown): void {
   Transform.getMutable(s.e).scale = Vector3.Zero()
   Tween.deleteFrom(s.e)
-  spare.push(s.e)
+  settling.delete(s.e)
+  spare[s.round ? 'round' : 'strip'].push(s.e)
   shown.delete(key)
 }
 function distance(p: LapPiece, px: number, pz: number): number {
@@ -85,6 +120,10 @@ export function stepLapScroll(dt: number): void {
   const f = roundFrame(phase)
   if (f !== frame) { frame = f; for (const s of shown.values()) if (s.round && (!s.far || f % FAR_FRAMES === 0)) paint(s.e, s.alpha, true) }
   if (root === null) { root = engine.addEntity(); Transform.create(root) }
+  if (pictures === null) { pictures = engine.addEntity(); AssetLoad.create(pictures, { assets: [SRC, ROUND_SRC] }) }
+  clock += dt
+  stock()
+  settle()
   const y = getWaterLevel() + LIFT
   if (Transform.get(root).position.y !== y) Transform.getMutable(root).position.y = y
 }
@@ -105,7 +144,7 @@ export function rebuildLapScroll(tiles: Placed[], px: number, pz: number): numbe
     if (s) s.far = far
     if (s && s.alpha === alpha) continue
     const fresh = !s
-    if (!s) { s = { e: place(p), alpha, round, far }; shown.set(key, s) }
+    if (!s) { s = { e: place(p, round), alpha, round, far }; shown.set(key, s) }
     s.alpha = alpha
     paint(s.e, alpha, round)
     if (fresh && !round) slide(s.e)

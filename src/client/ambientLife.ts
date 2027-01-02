@@ -653,7 +653,11 @@ function segmentClear(x0: number, z0: number, x1: number, z1: number): boolean {
   return true
 }
 
+/** Animals of the last world, used again by the next one. */
+let spareAnimals: Entity[] = []
 function spawnEntity(src: string, scale: number): Entity {
+  const i = spareAnimals.findIndex(k => GltfContainer.get(k).src === src)
+  if (i >= 0) return spareAnimals.splice(i, 1)[0]
   const e = engine.addEntity()
   Transform.create(e, {
     position: { x: 0, y: -50, z: 0 },
@@ -1373,7 +1377,7 @@ export function revealAmbientLifeDownTo(minY: number): number {
 }
 
 export function buildAmbientLife(plan: VerticalPrototypePlan, city: CityPlan, seed: number, minY = -Infinity): void {
-  clearAmbientLife()
+  clearAmbientLife(true)
   rngState = (seed ^ 0x51f15e) >>> 0
   sceneSize = CONFIG.parcels * 16
   planRef = plan
@@ -1409,7 +1413,7 @@ export function buildAmbientLife(plan: VerticalPrototypePlan, city: CityPlan, se
         cruiseSpeed, flee: 0, fleeDur: 2, fleeYaw: 0, fleeAnim: 2, spookCool: 0, dip: 0, dipFrom: 0,
         avoid: 0, avoidT: 0, avoidDur: 3, avoidDrop: 1.6,
       }
-      Animator.create(e, { states: [{ clip: 'Swim', playing: true, loop: true, speed: k.cruiseSpeed, weight: 1 }] })
+      Animator.createOrReplace(e, { states: [{ clip: 'Swim', playing: true, loop: true, speed: k.cruiseSpeed, weight: 1 }] })
       const curP = playerPos()
       if (isCisSlot && pools[pi]) {
         k.cistern = true
@@ -1440,8 +1444,8 @@ export function buildAmbientLife(plan: VerticalPrototypePlan, city: CityPlan, se
     const visitT = AMBIENT.flyGapSecondsMin * (0.3 + i) + rnd() * (AMBIENT.flyGapSecondsMax - AMBIENT.flyGapSecondsMin)
     ambientSpawnQueue.push(() => {
       const e = spawnEntity(FLY_SRC, scale)
-      Animator.create(e, { states: [{ clip: 'Flutter', playing: true, loop: true, speed: AMBIENT.flyFlutterSpeed, weight: 1 }] })
-      AudioSource.create(e, { audioClipUrl: FLY_SOUND, playing: false, loop: true, volume: 0, pitch: 1, global: false })
+      Animator.createOrReplace(e, { states: [{ clip: 'Flutter', playing: true, loop: true, speed: AMBIENT.flyFlutterSpeed, weight: 1 }] })
+      AudioSource.createOrReplace(e, { audioClipUrl: FLY_SOUND, playing: false, loop: true, volume: 0, pitch: 1, global: false })
       const f: Fly = {
         e, state: 0, t: 0, dur: 2,
         x: 0, y: -50, z: 0,
@@ -1466,13 +1470,14 @@ export function buildAmbientLife(plan: VerticalPrototypePlan, city: CityPlan, se
   console.log('[AmbientLife] koi ' + AMBIENT.koiCount + ' (cistern ' + cisPlanned + ', sea ' + seaPlanned + ', deferred ' + deferredCisternKoi.length + ') · dragonflies ' + AMBIENT.dragonflyCount + ' · pools ' + pools.length + ' · fly points ' + flyPtsN)
 }
 
-export function clearAmbientLife(): void {
+/** keep: the animals stay for the next world. */
+export function clearAmbientLife(keep = false): void {
   built = false
   ambientSpawnQueue = []
   deferredCisternKoi = []
   ambientWaitFrames = 0
-  for (const k of koi) if (Transform.getOrNull(k.e)) engine.removeEntity(k.e)
-  for (const f of flies) if (Transform.getOrNull(f.e)) engine.removeEntity(f.e)
+  for (const k of [...koi, ...flies]) if (GltfContainer.getOrNull(k.e)) spareAnimals.push(k.e)
+  if (!keep) { for (const e of spareAnimals) engine.removeEntity(e); spareAnimals = [] }
   koi = []
   flies = []
   pools = []

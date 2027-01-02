@@ -6,7 +6,7 @@ const esbuild = require(require.resolve('esbuild', { paths: [root] }))
 const code = esbuild.buildSync({
   stdin: { resolveDir: root, loader: 'ts', contents: `
     export * as ecs from '@dcl/sdk/ecs'
-    export { setupSeedMaze } from './src/seedMaze/client'
+    export { setupSeedMaze, seedReady } from './src/seedMaze/client'
     export { startSeedMazeServer } from './src/seedMaze/net'
     export { startBoardServer } from './src/seedMaze/boardServer'
     export * as board from './src/seedMaze/board'
@@ -57,23 +57,24 @@ function peer(id) {
   return { ...mod.exports, moves, emotes, id }
 }
 
+const find0 = c => [...c.ecs.engine.getEntitiesWith(c.ecs.GltfContainer)].filter(([e, g]) => /\/props\/moss|maze-podium/.test(g.src) && c.ecs.Transform.get(e).parent && (() => { let y = 0; for (let t = c.ecs.Transform.getOrNull(e); t; t = t.parent ? c.ecs.Transform.getOrNull(t.parent) : null) y += t.position.y; return y < -1000 })()).length
 async function main() {
   const boss = peer(SERVER), disk = new Map(), storage = { get: async k => disk.get(k) ?? null, set: async (k, v) => { disk.set(k, JSON.parse(JSON.stringify(v))); return true } }
   boss.startSeedMazeServer()
   const openBoard = async () => { boss.startBoardServer({ ...storage, getPlayer: (a, k) => storage.get(a + k), setPlayer: (a, k, v) => storage.set(a + k, v) }); for (let i = 0; i < 3; i++) { await boss.ecs.engine.update(1); await new Promise(r => setImmediate(r)) } }
   const a = peer('0xaa'), b = peer('0xbb'), L = a.layout
-  const step = async (c, n = 1, dt = 0.05) => { for (let i = 0; i < n; i++) await c.ecs.engine.update(dt) }
+  const step = async (c, n = 1, dt = 0.05) => { for (let i = 0; i < n; i++) { await c.ecs.engine.update(dt); if (c.loads) loaded(c, () => true) } }
   const put = (c, x, y, z) => c.ecs.Transform.createOrReplace(c.ecs.engine.PlayerEntity, { position: { x, y, z } })
   const gate = id => L.GATES.find(g => g.id === id)
   const at = id => { const g = gate(id); return [g.x, g.y + L.PAD_TOP, g.z] }
   const start = c => put(c, L.SPAWN.x, L.SPAWN.y, L.SPAWN.z)
   const stand = async (c, id) => { const [x, y, z] = at(id); put(c, x, y, z); await step(c, 2) }
-  const jump = async (c, id) => { await stand(c, id); const [x, y, z] = at(id); put(c, x, y + 0.9, z); await step(c, 4) }
+  const jump = async (c, id) => { await stand(c, id); const g = gate(id), s = c.mazeState.seed; if (c.loads && g.seeds.includes(s)) await until(c, () => c.seedReady(L.otherSeed(g, s)), 'the level behind ' + id); const [x, y, z] = at(id); put(c, x, y + 0.9, z); await step(c, 4) }
   const visible = c => [...c.ecs.engine.getEntitiesWith(c.ecs.AvatarModifierArea)].map(([, v]) => v.excludeIds)[0]
-  const tiles = c => [...c.ecs.engine.getEntitiesWith(c.ecs.GltfContainer, c.ecs.Transform)].filter(([, g]) => !/\/d20-|key-orb|\/water-|\/Lily|\/props\//.test(g.src))
+  const tiles = c => [...c.ecs.engine.getEntitiesWith(c.ecs.GltfContainer, c.ecs.Transform)].filter(([, g]) => !/\/d20-|key-orb|maze-podium|\/water-|\/Lily|\/props\//.test(g.src))
   const worldY = (c, e) => { let y = 0; for (let t = c.ecs.Transform.getOrNull(e); t; t = t.parent ? c.ecs.Transform.getOrNull(t.parent) : null) y += t.position.y; return y }
   const shown = c => tiles(c).filter(([e]) => worldY(c, e) > 0).length
-  const loaded = (c, ok) => { for (const [e] of tiles(c)) if (ok(e)) c.ecs.GltfContainerLoadingState.createOrReplace(e, { currentState: c.ecs.LoadingState.FINISHED, nodePaths: [],meshNames: [],materialNames: [], skinNames: [], animationNames: [] }) }
+  const loaded = (c, ok) => { for (const [e] of tiles(c)) if (ok(e) && !c.ecs.GltfContainerLoadingState.has(e)) c.ecs.GltfContainerLoadingState.createOrReplace(e, { currentState: c.ecs.LoadingState.FINISHED, nodePaths: [],meshNames: [],materialNames: [], skinNames: [], animationNames: [] }) }
 
   for (const c of [a, b]) {
     if (c === a) { c.setupUi(); await step(c, 2) }
@@ -81,17 +82,23 @@ async function main() {
     c.water.setupWater(); c.lap.setupWaterLap(); c.pads.setupLilypads(); c.setupSeedMaze(); put(c, 736, 249.5, 736); await step(c, 3)
     assert.equal(c.moves.length, 1); assert.equal(c.moves[0].x, L.SPAWN.x); c.moves.length = 0
     start(c); await step(c, 30); assert.equal(c.moves.length, 0)
+    for (const [e, l] of c.ecs.engine.getEntitiesWith(c.ecs.AssetLoad)) for (const asset of l.assets) c.ecs.AssetLoadLoadingState.addValue(e, { currentState: c.ecs.LoadingState.FINISHED, asset, timestamp: 1 })
   }
   // S1 loads first: a gate to a seed that is still loading stays shut.
   loaded(a, e => worldY(a, e) > 0); await step(a, 40)
-  await jump(a, '1-2'); assert.equal(a.mazeState.seed, 1, 'S2 is not loaded yet')
+  await step(a, 20); assert(tiles(a).length < L.partsFor(1).length + 5, 'far from a gate only S1 is there (and at most four models being preloaded)')
+  await jump(a, '1-2'); assert.equal(a.mazeState.seed, 1, 'S2 is not built yet'); await step(a, 120); assert(tiles(a).length > L.partsFor(1).length + 50, 'S2 is being built'); assert.equal(a.mazeState.seed, 1, 'S2 is not loaded yet')
+  a.loads = b.loads = true
+  // Away from every gate the other levels are taken out again.
+  const quiet = (() => { let best = null; for (const s of [1]) { const f = L.partsFor(s); for (const p of f) { const d = Math.min(...L.GATES.filter(g => g.seeds.includes(s)).map(g => Math.hypot(g.x - p.x, g.z - p.z))); if (!best || d > best.d) best = { ...p, d } } } return best })()
+  put(a, quiet.x, quiet.y + 60, quiet.z); await step(a, 200); console.log('farthest from a gate in S1:', quiet.d.toFixed(0), 'm')
+  if (quiet.d > 90) { assert(tiles(a).length < L.partsFor(1).length + 5, 'left behind: taken out'); assert.equal(find0(a), 0, 'nothing of another level is left') }
   start(a)
-  for (const c of [a, b]) loaded(c, () => true)
   await step(a, 120); await step(b, 120); await step(a, 2)
   assert.deepEqual(visible(a), ['0xaa', '0xbb'], 'same seed: both visible')
   assert.equal(a.mazeState.here, 1)
   assert.equal(a.info.status, 'built'); assert.equal(a.session.getSpawnTeleportSerial(), 1, 'the run started once'); assert.equal(a.daily.getTimerState(), 'running', 'the timer starts on the first move')
-  assert(tiles(a).every(([, g]) => g.visibleMeshesCollisionMask === 0) && tiles(a).filter(([, g]) => g.invisibleMeshesCollisionMask === 3).length === L.SEED_IDS.flatMap(s => L.partsFor(s)).filter(p => p.solid).length, 'every solid part has its collider')
+  assert(tiles(a).every(([, g]) => g.visibleMeshesCollisionMask === 0) && tiles(a).filter(([e, g]) => worldY(a, e) > 0 && g.invisibleMeshesCollisionMask === 3).length === L.partsFor(1).filter(p => p.solid).length, 'every solid part has its collider')
   assert(tiles(a).every(([, g]) => g.visibleMeshesCollisionMask === 0), 'every tile is solid')
   const floors = s => L.partsFor(s).length
   assert.equal(shown(a), floors(1), 'only S1 and its gates are in the world')
@@ -167,8 +174,8 @@ async function main() {
     assert(!a.mazeState.carrying && !a.key.isKeyCharging() && !lim()?.disableRun, 'thrown')
     const d = where(a, orb); assert(d.z - o.z > 1, 'it flies ahead'); put(a, o.x, o.y, o.z + 200); await until(a, () => { const t = T.get(orb); return t.scale.x > 0 && beams().length === 1 }, 'the orb to lie still or come back'); await step(a, 5)
     const r = where(a, orb); assert(r.y > a.water.getWaterLevel(), 'never lost in the water'); put(a, r.x, r.y, r.z); await step(a, 20); assert(a.mazeState.carrying)
-    await hold(1600); await step(a, 1); assert(!a.mazeState.carrying, 'held too long: fumbled'); assert(a.key.isKeyBurnoutFlash() && !lim()); Date.now = now
-    Date.now = () => now() + 4000; await step(a, 3); assert(!lim()?.disableWalk, 'moves again'); Date.now = now
+    rel = a.interact.getInteract().onRelease; await hold(9000); await step(a, 2); assert(a.mazeState.carrying && a.key.isKeyCharging() && a.key.getKeyChargeFraction() === 1, 'held long: still in the hands, at full power'); rel(); Date.now = now; await step(a, 2)
+    assert(!a.mazeState.carrying && !a.key.isKeyBurnoutFlash() && !lim(), 'thrown on release')
     await step(a, 60); const q = where(a, orb); put(a, q.x + 9, q.y, q.z); await step(a, 2); put(a, q.x, q.y, q.z); await step(a, 20); assert(a.mazeState.carrying); await go([['1-2', 1]]) }
   // The wrong bowl does not take it.
   put(a, L.BOWLS[0].x + 6, L.BOWLS[0].y - 1, L.BOWLS[0].z); await step(a, 4); await pressF(); await step(a, 15); assert.equal(level(), L.WATERS[1], 'orb 2 in bowl 1 does nothing')
@@ -210,7 +217,7 @@ async function main() {
   const lights = () => find(a, a.ecs.Billboard, T).filter(([, , t]) => isLift(t)).map(([e, , t]) => ({ ...where(a, e), h: t.scale.y })).filter(p => p.y > 0)
   let lifted = 0, huts = 0
   for (const [id, s] of [['1-2', 2], ['2-3', 3], ['3-4', 4], ['1-4', 1]]) {
-    await go([[id, s]]); await step(a, 2); const want = L.liftsFor(s); assert.deepEqual([...new Set(lights().map(p => [p.x, p.z].map(Math.round).join()))].sort(), spot(...want), 'lights of S' + s)
+    await go([[id, s]]); await step(a, 15); const want = L.liftsFor(s); assert.deepEqual([...new Set(lights().map(p => [p.x, p.z].map(Math.round).join()))].sort(), spot(...want), 'lights of S' + s)
     for (const p of lights()) { const w = want.find(w => Math.hypot(w.x - p.x, w.z - p.z) < 1); assert(p.y + p.h / 2 < w.deck + w.height, 'the light ends below the roof') }
     for (const w of want) { put(a, w.x + 3, w.deck + 1, w.z); await step(a, 2); assert(force() > 10, 'lifted in S' + s); put(a, w.x + 3, w.deck + w.height + 1, w.z); await step(a, 2); assert.equal(force(), 0, 'let go above the roof'); lifted++
       if (w.small) { huts++; put(a, w.x + 8, w.deck + 1, w.z); await step(a, 2); assert.equal(force(), 0, 'you can walk around the light in a hut') } }
@@ -246,16 +253,19 @@ async function main() {
   const counts = []
   let curved = 0, farCurves = 0, most = 0
   const look = async (theme, suffix) => {
-    await step(a, 40); assert.equal(a.theme.getTheme(), theme)
+    await step(a, 130); assert.equal(a.theme.getTheme(), theme)
     const moss = shownSrc(/\/props\/moss/), pads = shownSrc(/\/Lily/)
     assert.equal(moss.length, L.plantsFor(a.mazeState.seed).length, 'plants of S' + a.mazeState.seed); assert(pads.length > 50, 'lily pads')
     for (const s of moss.concat(pads)) assert(suffix ? s.endsWith(suffix + '.glb') : !/-(gold|mint|lime)\.glb$/.test(s), theme + ' has ' + s)
     // The daily podium under every d20 of this level, painted with this level's gradient at its own height.
-    for (const w of [16, 12, 8]) {
-      const steps = find(a, a.ecs.MeshRenderer, a.ecs.Material, T).filter(([e, , , t]) => t.scale.x === w && t.scale.z === w && worldY(a, e) > 0)
-      assert.equal(steps.length, L.GATES.filter(g => g.seeds.includes(a.mazeState.seed)).length + (a.mazeState.seed === 1 ? 1 : 0), 'podium steps of ' + w + ' m')
-      for (const [e, , m] of steps) { const c = m.material.pbr.albedoColor, want = a.render.heightGradientColor(worldY(a, e) + 0.15); assert(['r', 'g', 'b'].every(k => Math.abs(c[k] - want[k]) < 0.01), theme + ' podium colour') }
-    }
+    const podiums = find(a, a.ecs.GltfContainer, a.ecs.GltfNodeModifiers).filter(([e, g]) => g.src.includes('maze-podium') && worldY(a, e) > 0)
+    assert.equal(podiums.length, L.GATES.filter(g => g.seeds.includes(a.mazeState.seed)).length + (a.mazeState.seed === 1 ? 1 : 0), 'podiums')
+    for (const [e, , m] of podiums) { const t = m.modifiers[0].material.material.pbr.texture.tex.texture; assert(t.src.endsWith('-' + theme + '.png'), theme + ' podium has ' + t.src); assert(Math.abs(t.offset.y - worldY(a, e) / 280) < 0.01, 'podium height') }
+    { // Cistern water has the colour of its level from the start.
+      const q = L.poolsFor(a.mazeState.seed)[0], top = find(a, a.ecs.MeshRenderer, a.ecs.Material, T).find(([e, , , t]) => { const p = where(a, e); return t.parent && t.scale.x === q.sx && Math.abs(p.x - q.x) + Math.abs(p.z - q.z) + Math.abs(p.y - q.y) < 0.01 }), want = a.theme.themeWater(), got = top[2].material.pbr.albedoColor
+      if (want) for (const k of ['r', 'g', 'b']) assert(Math.abs(want[k] - got[k]) < 0.01, 'cistern water of ' + theme) }
+    // Nothing of a level is hidden by making it tiny.
+    for (const [e] of tiles(a).concat(podiums)) assert(T.get(e).scale.x > 0.5)
     assert(shownSrc(/koi/i).length > 0, 'koi in S' + a.mazeState.seed); assert(shownSrc(/gull/i).length > 0, 'gulls in S' + a.mazeState.seed)
     // Ripples lie on the water, along the edges of this level.
     const ripples = find(a, a.ecs.MeshRenderer, a.ecs.Material, T).filter(([, , m, t]) => /water-lap/.test(JSON.stringify(m)) && t.scale.x > 0)
@@ -293,13 +303,9 @@ async function main() {
   // Every d20 in use has one colour per destination and a glow low enough to keep it.
   const glows = [...a.ecs.engine.getEntitiesWith(a.ecs.GltfNodeModifiers, a.ecs.GltfContainer)].filter(([, , g]) => g.src.includes('/d20-')).map(([, m]) => m.modifiers[0].material.material.pbr)
   { // The black lines of a podium stand out of its steps on every side; flush faces flicker.
-    const boxes = find(a, a.ecs.MeshRenderer, a.ecs.Material, T).map(([e, , m, t]) => ({ ...where(a, e), s: t.scale, dark: m.material?.$case === 'pbr' && Math.abs((m.material.pbr.albedoColor?.r ?? 1) - 0.026) < 1e-3 })), steps = boxes.filter(b => !b.dark && b.s.x === b.s.z && [16, 12, 8].includes(b.s.x) && Math.abs(b.s.y - 0.3) < 1e-6)
-    let n = 0
-    for (const b of boxes.filter(b => b.dark)) for (const p of steps) {
-      if (Math.abs(b.x - p.x) > 9 || Math.abs(b.z - p.z) > 9 || Math.abs(b.y - p.y) > 0.2) continue
-      n++; for (const k of ['x', 'y', 'z']) for (const u of [-1, 1]) if (k !== 'y' || u > 0) { const gap = Math.abs(b[k] + u * b.s[k] / 2 - p[k] - u * p.s[k] / 2); assert(gap > 0.015, 'a podium line is flush with its step: ' + k + ' ' + gap) }
-    }
-    assert(n >= 12, 'podium lines: ' + n) }
+    const glb = require('fs').readFileSync(path.join(root, 'assets/models/maze-podium.glb')), doc = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12)))
+    const [body, line] = ['body', 'outline'].map(n => doc.accessors[doc.meshes.find(m => m.name === n).primitives[0].attributes.POSITION])
+    assert.deepEqual(body.max.map(v => +v.toFixed(2)), [8, L.PAD_TOP, 8].map(v => +v.toFixed(2))); for (const k of [0, 1, 2]) assert(line.max[k] - body.max[k] > 0.015); for (const k of [0, 2]) assert(body.min[k] - line.min[k] > 0.015) }
   assert(glows.length >= 6); assert(glows.every(m => m.emissiveIntensity <= 1 && m.emissiveColor.r === m.albedoColor.r))
   // Drowned: back on the last deck, same seed.
   a.moves.length = 0; await step(a, 30); a.session.teleportPlayerToSpawn(); assert.equal(a.moves.length, 1); assert(a.moves[0].y > L.fallY(1))

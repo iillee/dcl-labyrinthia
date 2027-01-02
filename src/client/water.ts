@@ -14,7 +14,7 @@ import {
   TextureFilterMode, TextureWrapMode, GltfContainerLoadingState, LoadingState,
 } from '@dcl/sdk/ecs'
 import { Color3, Color4, Quaternion, Vector2, Vector3 } from '@dcl/sdk/math'
-import { onThemeChange, themeWater } from './themeState'
+import { getTheme, onThemeChange, Theme, themeWater } from './themeState'
 import { isMobile } from '@dcl/sdk/platform'
 import { CONFIG } from '../config'
 import { TEMP_DEBUG_DRAIN_BUTTON, isDebugDrainActive, setDebugDrainActive, clearDebugDrainRun, isDebugDrainRun, restoreDebugDrainFlags } from '../shared/debugDrain' // TEMP debug drain
@@ -95,7 +95,7 @@ function repeatTex(src: string) {
 
 /** Current water colour: the look's own colour, or #00E5FF while the neon theme is on. */
 function waterColor() {
-  return themeWater() ?? W.color
+  return themeWater(ownTheme ?? getTheme()) ?? W.color
 }
 
 function shade() {
@@ -187,7 +187,7 @@ export function spawnStillWater(x: number, y: number, z: number, sizeX: number, 
   MeshRenderer.setBox(e)
   const look = CONFIG.water.pixelwarsSea ? seaSwellShade() : shade()
   Material.setPbrMaterial(e, look)
-  themedWater.push({ e, kind: 'still', gltf: false })
+  if (ownTheme === null) themedWater.push({ e, kind: 'still', gltf: false })
   scrollTexture(e)
   return e
 }
@@ -203,7 +203,7 @@ export function spawnPoolLayers(x: number, y: number, z: number, sizeX: number, 
     Transform.create(e, { position: Vector3.create(x, y - d, z), scale: Vector3.create(Math.max(0.1, sizeX - 0.04), LAYERED_WATER.thickness, Math.max(0.1, sizeZ - 0.04)) })
     MeshRenderer.setBox(e)
     Material.setPbrMaterial(e, layerShade(bottom ? LAYERED_WATER.bottomAlpha : LAYERED_WATER.midAlpha))
-    themedWater.push({ e, kind: bottom ? 'layerBottom' : 'layerMid', gltf: false })
+    if (ownTheme === null) themedWater.push({ e, kind: bottom ? 'layerBottom' : 'layerMid', gltf: false })
     scrollTexture(e)
     out.push(e)
   })
@@ -259,6 +259,13 @@ type WaterKind = 'swell' | 'rim' | 'haze' | 'wave' | 'flat' | 'still' | 'layerMi
 const seaPending: { e: Entity; shade: SeaShade; scroll: boolean; kind: WaterKind }[] = []
 /** Every water surface that takes the theme colour (haze rings excluded), for the d20 theme swap. */
 const themedWater: { e: Entity; kind: WaterKind; gltf: boolean }[] = []
+/** Set while water is made that keeps the colour of its own level. */
+let ownTheme: Theme | null = null
+/** Water made in here has this level's colour for good and is not repainted when the world changes (seed maze cisterns). */
+export function withWaterOf<T>(t: Theme, make: () => T): T {
+  ownTheme = t
+  try { return make() } finally { ownTheme = null }
+}
 function kindShade(kind: WaterKind): SeaShade {
   if (kind === 'rim') return seaRimShade()
   if (kind === 'layerMid') return layerShade(LAYERED_WATER.midAlpha)
@@ -321,7 +328,7 @@ function seaSwellShade(): SeaShade {
     metallic: W.metallic,
     roughness: W.gloss ? W.glossRoughness : W.roughness,
     specularIntensity: W.gloss ? W.glossSpecular : W.specular,
-    reflectivityColor: W.gloss && !themeWater() ? Color3.create(W.glossReflectivity.r, W.glossReflectivity.g, W.glossReflectivity.b) : Color3.create(c.r, c.g, c.b),
+    reflectivityColor: W.gloss && !themeWater(ownTheme ?? getTheme()) ? Color3.create(W.glossReflectivity.r, W.glossReflectivity.g, W.glossReflectivity.b) : Color3.create(c.r, c.g, c.b),
     transparencyMode: LAYERED_WATER.enabled ? MaterialTransparencyMode.MTM_ALPHA_BLEND : MaterialTransparencyMode.MTM_OPAQUE,
     castShadows: false,
     texture: repeatTex(W.albedoSrc),

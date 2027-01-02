@@ -75,6 +75,8 @@ interface TowerBeam {
   inner: Entity
   outer: Entity
   shown: boolean
+  /** Seconds since it was made. */
+  age: number
 }
 
 const towers: TowerBeam[] = []
@@ -134,7 +136,7 @@ export function setTowerUpdrafts(list: Array<{ x: number; z: number; deck: numbe
     const small = !!t.small
     const inner = makePlane(root, true, h, small)
     const outer = makePlane(root, false, h, small)
-    towers.push({ x: t.x, z: t.z, deck: t.deck, top, small, root, inner, outer, shown: false })
+    towers.push({ x: t.x, z: t.z, deck: t.deck, top, small, root, inner, outer, shown: false, age: 0 })
   }
   if (towers.length) console.log('[TowerUpdraft] beams registered: ' + towers.length + ' (' + towers.map(t => 'deck ' + t.deck.toFixed(2) + ' roof ' + t.top.toFixed(0)).join(', ') + ')')
   if (!systemOn) {
@@ -201,7 +203,8 @@ function towerUpdraftSystem(dt: number): void {
   if (pulseChanged) lastPulseStep = step
   for (let i = 0; i < towers.length; i++) {
     const t = towers[i]
-    showBeam(t, water <= t.deck + 0.05)
+    t.age += dt
+    showBeam(t, water <= t.deck + 0.05 && t.age > 0.5)
     if (t.shown && pulseChanged) {
       const f = step / 20
       Material.setPbrMaterial(t.inner, beamMat(true, f))

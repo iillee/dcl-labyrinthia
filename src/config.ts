@@ -354,6 +354,8 @@ export const CONFIG = {
       pictureOut: 3.2,
       /** At most this many strips and corners. */
       scrollPool: 260,
+      /** Pieces made at the start, before any is needed. */
+      stock: { strips: 190, curves: 60 },
       /** Pooled shoreline tiles (each carries waves wave planes). Only the nearest edges to the player are shown. */
       pool: 60,
       /** Quarter-arc corner wraps (each corner uses waves x 2 cross-faded atlas frames). */
@@ -773,7 +775,9 @@ export const CONFIG = {
       enabled: true,
       /** Quick-tap threshold (s): releasing F sooner than this performs a normal drop in front of you. */
       tapThresholdSec: 0.15,
-      /** Total charge duration before burnout (s), matching Flagtag CHARGE_TIME_SEC = 1.5. */
+      /** true = holding F past a full charge drops the orb and staggers the player. Off: a full charge just waits for the release (Luke, Jan 2). */
+      burnout: false,
+      /** Seconds to a full charge, matching Flagtag CHARGE_TIME_SEC = 1.5. */
       chargeTimeSec: 1.5,
       /** Peak / sweet-spot charge fraction (1.25 / 1.5), matching Flagtag CHARGE_PEAK. */
       peakFraction: 1.25 / 1.5,
@@ -907,7 +911,12 @@ export const CONFIG = {
     board: { show: 10, maxSpeed: 40, note: true },
     /** Towers lift you up through their roof, as in the daily game, once their floor is above the water. The light stays inside the tower. */
     updrafts: true,
-    /** true = charging a throw stops running and jumping, and a fumble freezes the player for a moment, as in the daily game. */
+    /** Only the level you are in stands in the world. The one behind a gate is built piecesPerFrame models and colliders a frame once you are within
+     *  buildM metres of the gate, and taken out again as slowly when you are more than dropM from every gate to it (Luke, Jan 2). */
+    stream: { buildM: 60, dropM: 90, piecesPerFrame: 24 },
+    /** Lily pads that change colour in one frame after a swap, nearest first. Each is a model that the Explorer swaps. */
+    padsPerFrame: 6,
+    /** true = charging a throw stops running and jumping, as in the daily game. */
     throwSlows: false,
     /** The five orbs in order, each with its bowl: id = the hotbar icon, color = the daily orb's. */
     orbs: [

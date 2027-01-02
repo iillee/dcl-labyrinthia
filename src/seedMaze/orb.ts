@@ -4,7 +4,7 @@
  * is tied to the daily level. The orb belongs to the seed it lies in; while carried it belongs to the player, so a swap does
  * not touch it. Only this player sees it.
  *
- * F: a tap drops the orb, holding charges a throw, holding too long fumbles it (CONFIG.key.throw). Then it flies and rolls by
+ * F: a tap drops the orb, holding charges a throw, the throw leaves on release (CONFIG.key.throw). Then it flies and rolls by
  * itself (ball.ts). In the water it comes back to the last deck it passed over. Rolling into its own bowl counts.
  */
 import {
@@ -12,7 +12,7 @@ import {
   Billboard, BillboardMode, InputModifier, MaterialTransparencyMode,
 } from '@dcl/sdk/ecs'
 import { Color3, Color4, Quaternion, Vector3 } from '@dcl/sdk/math'
-import { stopEmote, triggerEmote, triggerSceneEmote } from '~system/RestrictedActions'
+import { stopEmote, triggerSceneEmote } from '~system/RestrictedActions'
 import { CONFIG } from '../config'
 import { offerInteract } from '../client/interact'
 import { isOverviewActive } from '../client/overviewCamera'
@@ -124,20 +124,19 @@ export function resetOrbs(): void {
 export function holdAgain(): void { stopCharge(); if (mazeState.carrying) emoteIn = 1.2 }
 
 // ─── F: drop, charge, throw ──────────────────────────────────────────────────
-/** With throwSlows: while charging the player walks; after a fumble they stand still for a moment. client.ts restores the maze's own limits. */
+/** With throwSlows: while charging the player walks. client.ts restores the maze's own limits. */
 let slowed = false
-function slow(stop: boolean): void {
+function slow(): void {
   if (!CONFIG.seedMaze.throwSlows) return
   slowed = true
-  InputModifier.createOrReplace(engine.PlayerEntity, { mode: InputModifier.Mode.Standard({ disableRun: true, disableJump: true, disableDoubleJump: true, disableGliding: true, disableWalk: stop, disableJog: stop }) })
+  InputModifier.createOrReplace(engine.PlayerEntity, { mode: InputModifier.Mode.Standard({ disableRun: true, disableJump: true, disableDoubleJump: true, disableGliding: true }) })
 }
 const free = () => { if (!slowed) return; slowed = false; if (InputModifier.has(engine.PlayerEntity)) InputModifier.deleteFrom(engine.PlayerEntity) }
-let staggerUntil = 0
 function beginCharge(): void {
-  if (phase !== 'held' || mazeState.chargeStart || Date.now() < staggerUntil || swimState.swimming) return
+  if (phase !== 'held' || mazeState.chargeStart || swimState.swimming) return
   if (!TC.enabled || isOverviewActive()) { drop(); return }
   mazeState.chargeStart = Date.now()
-  slow(false)
+  slow()
   const c = TC.sounds
   if (c.enabled) AudioSource.createOrReplace(sound, { audioClipUrl: c.chargeSrc, playing: true, loop: false, volume: c.chargeVolume, pitch: c.chargePitch, global: true, currentTime: 0 })
 }
@@ -154,14 +153,6 @@ function endCharge(): void {
   if (phase !== 'held') return
   if (held < TC.tapThresholdSec) drop()
   else throwOrb(Math.min(1, (held - TC.tapThresholdSec) / (TC.chargeTimeSec - TC.tapThresholdSec)))
-}
-function fumble(): void {
-  stopCharge()
-  mazeState.burntUntil = Date.now() + TC.burnoutFlashMs
-  staggerUntil = Date.now() + TC.burnoutStaggerSec * 1000
-  drop()
-  slow(true)
-  void triggerEmote({ predefinedEmote: 'getHit' }).catch(() => {})
 }
 const player = () => Transform.getOrNull(engine.PlayerEntity)
 /** At the feet when standing; out of the hands when in the air. */
@@ -219,7 +210,6 @@ export function orbSystem(dt: number, active: SeedId): void {
   if (!roots) return
   clock += dt
   seedNow = active
-  if (staggerUntil && Date.now() >= staggerUntil) { staggerUntil = 0; free() }
   units.forEach((u, i) => show(u.mark, i === now && phase === 'lying'))
   if (now >= ORBS.length) return
   const { orb, beams } = units[now]
@@ -261,6 +251,5 @@ export function orbSystem(dt: number, active: SeedId): void {
   if (phase !== 'held') return
   if (emoteIn > 0 && (emoteIn -= dt) <= 0) holdEmote()
   if (mazeState.chargeStart && (swimState.swimming || isOverviewActive())) stopCharge()
-  else if (mazeState.chargeStart && Date.now() - mazeState.chargeStart >= TC.chargeTimeSec * 1000) { fumble(); return }
   offerInteract(PK.prompt.dropText, beginCharge, 0, endCharge)
 }

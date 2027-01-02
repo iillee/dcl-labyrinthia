@@ -53,8 +53,8 @@ export function themeBlocks(): [number, number, number] | null {
   return theme === 'default' ? null : SCHEMES[theme].blocks
 }
 /** Water colour for the current scheme, or null for the default (use the water look's own colour). */
-export function themeWater(): { r: number; g: number; b: number } | null {
-  return theme === 'default' ? null : SCHEMES[theme].water
+export function themeWater(of: Theme = theme): { r: number; g: number; b: number } | null {
+  return of === 'default' ? null : SCHEMES[of].water
 }
 
 export function onThemeChange(fn: (t: Theme) => void): void { listeners.add(fn) }

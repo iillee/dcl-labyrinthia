@@ -136,7 +136,7 @@ Luke: every level its own water colour, plants and lily pads, "just reference wh
 
 S1 to S3 are the daily game's three themes. S4's theme is `blue` in `src/client/themeState.ts`; `node scripts/make-blue-theme.cjs` makes its models. `src/seedMaze/life.ts` handles all of it, koi, dragonflies, gulls and wind included.
 
-Throwing is the daily game's (`CONFIG.key.throw`): tap F drops, hold F charges, too long fumbles. `src/seedMaze/ball.ts` flies and rolls the orb against every model in the seed. A thrown orb stays in the seed it was thrown in; out of the water it comes back to the last deck it passed.
+Throwing is the daily game's (`CONFIG.key.throw`): tap F drops, hold F charges, letting go throws; holding longer changes nothing (Luke, Jan 2: `key.throw.burnout` is off). `src/seedMaze/ball.ts` flies and rolls the orb against every model in the seed. A thrown orb stays in the seed it was thrown in; out of the water it comes back to the last deck it passed.
 
 ### Gates on podiums (2027-01-01)
 
@@ -183,6 +183,24 @@ Luke: return the run speed and movement to default. On land the maze now sets De
 - After the first drop, do you find the gate beside bowl 2 without a beacon?
 - In S2, do you understand that the orb belongs in the bowl you just left?
 - Is the third step a search or a slog?
+
+## Weight (Jan 2)
+
+Luke: over 5 million triangles, and the frame rate drops at a level switch. Counted from the models in the scene:
+
+| | before | after |
+|---|---|---|
+| Triangles in the scene | 5.9 million | 1.1 million, 1.8 near a gate |
+| of these, arched walls | 4.8 million | 0.6 million |
+| Collider boxes | 4,197 | about 1,150 |
+
+- One wall had 9,086 triangles, 6,352 of them black lines. `scripts/thin-wall-lines.cjs` redraws the lines; a wall now has 4,090. Its shape is the same.
+- Only the level you are in stands. The next one is built below the world while you walk to its gate and taken out when you leave (`CONFIG.seedMaze.stream`).
+- A switch made the Explorer reload some 500 lily pads in half a second and make 61 animals anew. Pads now change 6 a frame, nearest first, and the animals stay and move.
+- Podiums are one model per level (`scripts/make-maze-podium.cjs`), coloured like the buildings. Their colliders still belong to the gate. Cistern water is made in its level's colour.
+- Ripple pictures are loaded first and the pieces made ahead, since a new surface is white until its picture is in.
+
+Not measured: frame rate in Decentraland. Next if needed: walls are still half of the level; the carving on the side that faces into a building is never seen.
 
 ## Full version: 9 seeds on the diagram [agent-decided]
 

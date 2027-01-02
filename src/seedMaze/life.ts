@@ -2,17 +2,17 @@
  * life.ts - what makes each seed its own place: water colour, lily pads, hanging plants, koi, dragonflies, gulls, and their
  * sounds. All of it is the daily game's code and colours (client/themeState.ts); S4 has its own colours, 'blue'.
  *
- * What a swap costs: hanging plants and cistern pads belong to their seed and move with its root. The sea and its pads are
- * shared; they change colour, the nearest pads first, and pads inside the new seed's tiles are hidden. Koi and gulls are made
- * anew for the new seed, a few frames later and not in the same frame, so the swap itself stays light.
+ * What a swap costs: hanging plants and cistern pads belong to their seed, come and go with it (client.ts) and move with its
+ * root. The sea and its pads are shared; they change colour, a few pads a frame and the nearest first, and pads inside the new
+ * seed's tiles are hidden. Koi and gulls stay and are given new places, some frames later and not in the same frame.
  */
 import { engine, Entity, GltfContainer, GltfNodeModifiers, Transform, ColliderLayer } from '@dcl/sdk/ecs'
 import { Quaternion, Vector3 } from '@dcl/sdk/math'
 import { CONFIG } from '../config'
-import { buildAmbientLife, clearAmbientLife, setPrebuiltFlyPoints } from '../client/ambientLife'
+import { buildAmbientLife, setPrebuiltFlyPoints } from '../client/ambientLife'
 import { clusterSrc, DRIFT_ABOVE, LilyCluster, planPoolDrifts, setLilypadLevel, setLilypadSolids, setPoolDrifts } from '../client/lilypads'
 import { MOSS_SRC } from '../client/moss'
-import { buildSeagulls, clearSeagulls } from '../client/seagulls'
+import { buildSeagulls } from '../client/seagulls'
 import { setTheme, Theme } from '../client/themeState'
 import { THEME_RIPPLE } from '../client/themeRipple'
 import { getWaterLevel } from '../client/water'
@@ -20,7 +20,6 @@ import { setLapLevel, syncWaterLapForTeleport } from '../client/waterLap'
 import { setLapBarriers, setLapPools, setLapWalls } from '../client/waterLapPlan'
 import { gullSolidsFor } from '../level/gullSolids'
 import type { Solids } from '../level/seagullBrain'
-import { warmModels } from '../level/d20Switch'
 import { cityWallBox, CityPlan, CityWall } from '../level/cityPlan'
 import { MIN_Y, TILE_SCALE } from '../level/generator'
 import type { VerticalPrototypePlan } from '../level/prototypeGen'
@@ -31,12 +30,14 @@ export const SEED_THEMES: Record<SeedId, Theme> = { 1: 'default', 2: 'sunset', 3
 /** A full wall reaches this far below its origin: FULL_NATIVE in cityPlan.ts. */
 const WALL_DEPTH = 160.25 * TILE_SCALE
 /** Frames after a swap in which the new seed gets its shoreline ripples, its koi and its gulls. */
-const LAP_FRAME = 1, KOI_FRAME = 3, GULL_FRAME = 8
+const LAP_FRAME = 2, KOI_FRAME = 12, GULL_FRAME = 30
 
 interface Habitat {
   plan: VerticalPrototypePlan; city: CityPlan; pools: Pool[]
   root: Entity; ents: Entity[]; solids: Solids; plants: { e: Entity; model: string }[]
-  drifts: { e: Entity; c: LilyCluster; on: boolean }[]
+  /** e: null while the cistern is under water. */
+  drifts: { e: Entity | null; c: LilyCluster }[]
+  standing: boolean
 }
 const habitats = {} as Record<SeedId, Habitat>
 let active: SeedId = 1
@@ -57,37 +58,55 @@ function describe(seed: SeedId): { plan: VerticalPrototypePlan; city: CityPlan; 
   }
 }
 
-/** Plants and cistern pads of a seed. ents: the seed's models, which gulls sit on. */
-export function plantSeed(seed: SeedId, root: Entity, ents: Entity[]): void {
-  const theme = SEED_THEMES[seed], h: Habitat = { ...describe(seed), root, ents, solids: gullSolidsFor(partsFor(seed)), plants: [], drifts: [] }
-  habitats[seed] = h
-  for (const p of plantsFor(seed)) {
+/** What lives in a seed and where; nothing is placed yet. ents: the seed's models, which gulls sit on, filled by client.ts. */
+export function describeLife(seed: SeedId, root: Entity, ents: Entity[]): void {
+  const d = describe(seed)
+  habitats[seed] = { ...d, root, ents, solids: gullSolidsFor(partsFor(seed)), plants: [], drifts: planPoolDrifts(d.plan.tiles, d.plan, seed * 7919 + 1).map(c => ({ e: null, c })), standing: false }
+}
+/** Steps that place a seed's hanging plants and cistern pads. */
+export function plantingSteps(seed: SeedId): (() => void)[] {
+  const theme = SEED_THEMES[seed], h = habitats[seed], { root } = h
+  return [...plantsFor(seed).map(p => () => {
     const e = engine.addEntity()
     Transform.create(e, { parent: root, position: Vector3.create(p.x, p.y, p.z), rotation: Quaternion.fromEulerDegrees(0, p.yaw, 0), scale: Vector3.create(p.sx, p.sy, p.sz) })
     GltfContainer.create(e, { src: MOSS_SRC[theme][p.model as keyof typeof MOSS_SRC[Theme]], visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
     h.plants.push({ e, model: p.model })
-  }
-  for (const c of planPoolDrifts(h.plan.tiles, h.plan, seed * 7919 + 1)) {
+  }), () => { h.standing = true }]
+}
+/** The plants and pads of a seed that is being taken out. */
+export function unplant(seed: SeedId): Entity[] {
+  const h = habitats[seed], out = [...h.plants.map(p => p.e), ...h.drifts.flatMap(d => d.e ?? [])]
+  h.plants = []
+  h.standing = false
+  for (const d of h.drifts) d.e = null
+  return out
+}
+function pad(seed: SeedId, c: LilyCluster): Entity {
     const e = engine.addEntity()
-    Transform.create(e, { parent: root, position: Vector3.create(c.x, c.poolY! + DRIFT_ABOVE, c.z), rotation: Quaternion.fromEulerDegrees(0, c.yaw, 0), scale: Vector3.Zero() })
-    GltfContainer.create(e, { src: clusterSrc(c.kind, theme), visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: CONFIG.lilypads.colliders ? ColliderLayer.CL_PHYSICS : ColliderLayer.CL_NONE })
+    Transform.create(e, { parent: habitats[seed].root, position: Vector3.create(c.x, c.poolY! + DRIFT_ABOVE, c.z), rotation: Quaternion.fromEulerDegrees(0, c.yaw, 0), scale: Vector3.create(c.s, Math.min(c.s, 1), c.s) })
+    GltfContainer.create(e, { src: clusterSrc(c.kind, SEED_THEMES[seed]), visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: CONFIG.lilypads.colliders ? ColliderLayer.CL_PHYSICS : ColliderLayer.CL_NONE })
     GltfNodeModifiers.create(e, { modifiers: [{ path: '', castShadows: false }] })
-    h.drifts.push({ e, c, on: false })
-  }
+    return e
 }
 
-/** Cistern pads show once the sea is below their cistern. */
+/** Cistern pads are there while the sea is below their cistern, a few more or fewer each frame. */
 function floatDrifts(force = false): void {
   const h = habitats[active], sea = getWaterLevel()
   let changed = force
+  for (const s of SEED_IDS) if (habitats[s].standing && floatSeed(s, sea) && s === active) changed = true
+  if (changed) setPoolDrifts(h.drifts.filter(d => d.e !== null).map(d => d.c))
+}
+function floatSeed(seed: SeedId, sea: number): boolean {
+  const h = habitats[seed]
+  let n = 0
   for (const d of h.drifts) {
     const on = d.c.poolY! > sea + 0.05
-    if (d.on === on) continue
-    d.on = on
-    changed = true
-    Transform.getMutable(d.e).scale = on ? Vector3.create(d.c.s, Math.min(d.c.s, 1), d.c.s) : Vector3.Zero()
+    if ((d.e !== null) === on) continue
+    if (on) d.e = pad(seed, d.c)
+    else { engine.removeEntity(d.e!); d.e = null }
+    if (++n >= CONFIG.seedMaze.padsPerFrame) break
   }
-  if (changed) setPoolDrifts(h.drifts.filter(d => d.on).map(d => d.c))
+  return n > 0
 }
 
 /** The world is now this seed. */
@@ -99,8 +118,6 @@ export function enterSeed(seed: SeedId): void {
   floatDrifts(true)
   // The old shoreline goes at once; its ripples would lie on open water.
   setLapLevel([])
-  clearAmbientLife()
-  clearSeagulls()
   since = 0
 }
 /** Ripples where the sea meets this seed's piers and walls, and around nothing else: the daily game's own (client/waterLap.ts). */
@@ -128,15 +145,18 @@ function lifeSystem(): void {
   if (since === GULL_FRAME) buildSeagulls(h.plan, h.city, active * 7919 + 1, getWaterLevel(), -Infinity, h.plants, { root: h.root, ents: h.ents, poolSurfaces: h.pools, day: { w: WATERS }, solids: h.solids })
 }
 
-/** After plantSeed for every seed. */
+/** Models of the other colours, to be loaded before the first swap. */
+export const LIFE_MODELS = SEED_IDS.flatMap(s => (['small', 'med', 'long', 'broad', 'wide'] as const).map(k => clusterSrc(k, SEED_THEMES[s])))
+  .concat(SEED_IDS.flatMap(s => Object.values(MOSS_SRC[SEED_THEMES[s]])))
+  .concat(['', '-gold', '-mint', '-lime'].map(c => 'assets/models/LilyPad_01/LilyPad_01' + c + '.glb'))
+/** After describeLife for every seed. */
 export function setupLife(): void {
-  // Pads near the player change colour at once, the rest within half a second.
-  Object.assign(THEME_RIPPLE, { enabled: true, durationS: 0.5, startRadiusM: 60, tailS: 0.25, log: false })
+  // The new colour runs out from the player over the sea.
+  const n = CONFIG.seedMaze.padsPerFrame
+  Object.assign(THEME_RIPPLE, { enabled: true, durationS: 1.5, startRadiusM: 60, tailS: 1, maxPerFrame: n, tailMaxPerFrame: n, log: false })
   const h = habitats[active]
   // The sea's pads are laid out once, for no seed in particular.
   setLilypadLevel(h.plan.tiles, 1, { ...h.plan, pools: [] } as unknown as VerticalPrototypePlan, h.city)
-  // Every colour is ready before the first swap.
-  warmModels(SEED_IDS.flatMap(s => (['small', 'med', 'long', 'broad', 'wide'] as const).map(k => clusterSrc(k, SEED_THEMES[s]))).concat('assets/models/LilyPad_01/LilyPad_01-lime.glb'))
   floatDrifts(true)
   since = 0
   engine.addSystem(lifeSystem, 0, 'seed-maze-life')

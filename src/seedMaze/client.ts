@@ -2,8 +2,11 @@
  * client.ts - the seed maze test: four small worlds on the same spot, and gates that swap between them in place.
  * Turned on by CONFIG.seedMaze.enabled; the daily game does not run then. Plan: design/seed-maze.md.
  *
- * Swap: each seed is one root entity, parked far below while hidden. A swap moves two roots and the gates that differ.
- * The player is never moved. The pad of the gate in use belongs to both seeds and is not touched.
+ * Only the seed you are in stands in the world. The seed behind a gate is built far below, a few pieces a frame, while you
+ * walk towards the gate, and is taken out again once you have left it behind (streamSystem, CONFIG.seedMaze.stream).
+ *
+ * Swap: each seed is one root entity. A swap moves two roots and the gates that differ. The player is never moved: the
+ * podium's colliders belong to the gate, not to a seed, and stay where they are. What you see of it belongs to the seed.
  *
  * Water: one height for all seeds. It hides what the player is not ready for, and each orb in its bowl lowers it (orb.ts).
  */
@@ -15,26 +18,27 @@ import { Color3, Color4, Quaternion, Vector2, Vector3 } from '@dcl/sdk/math'
 import { getPlayer } from '@dcl/sdk/players'
 import { movePlayerTo } from '~system/RestrictedActions'
 import { CONFIG } from '../config'
-import { setPoolSurfaces, setWaterDrainStage, setWaterLevel, setWaterStageTargets, spawnPoolLayers, spawnStillWater, SWIM_DEPTH } from '../client/water'
+import { setPoolSurfaces, setWaterDrainStage, setWaterLevel, setWaterStageTargets, spawnPoolLayers, spawnStillWater, SWIM_DEPTH, withWaterOf } from '../client/water'
 import { setTowerUpdrafts } from '../client/towerUpdraft'
-import { treasure } from '../level/treasure'
+import { PEDESTAL_COLLIDER_MIN_DEPTH } from '../level/treasure'
 import { D20_ACT_COLORS } from '../level/d20Colors'
 import { getRestartNonce, onLevelBuilt, setupDaily } from '../level/daily'
 import { reportSpawnTeleport, setOtherRespawn } from '../level/session'
 import { info } from '../level/state'
 import { finishOtherRun } from '../level/winGate'
 import { setGullCrowd } from '../client/seagulls'
-import { enterSeed, plantSeed, SEED_THEMES, setupLife } from './life'
+import { describeLife, enterSeed, LIFE_MODELS, plantingSteps, SEED_THEMES, setupLife, unplant } from './life'
 import { beam, holdAgain, orbsSeated, orbSystem, pulseBeam, resetOrbs, setupOrbs, show } from './orb'
 import {
-  BOWL_SRC, BOWLS, clearOfGate, D20_HOVER, fallY, floorUnder, Gate, GATES, jumpsIntoGate, liftsFor, LIGHT, ORBS, otherSeed, PAD_TOP,
-  partsFor, poolsFor, SEED_IDS, SeedId, SPAWN, touchesLight, WATERS,
+  BOWL_SRC, BOWLS, clearOfGate, D20_HOVER, fallY, floorUnder, Gate, GATES, jumpsIntoGate, liftsFor, LIGHT, ORBS, otherSeed, PAD_STEPS, PAD_TOP,
+  Part, partsFor, poolsFor, SEED_IDS, SeedId, SPAWN, touchesLight, WATERS,
 } from './layout'
 import { boardDrain, boardFinish, boardSystem, setupBoard } from './board'
 import { EXPIRE_MS, HEARTBEAT_S, room } from './net'
 import { mazeState } from './state'
 
 const PARKED_Y = -5000
+const PODIUM_SRC = 'assets/models/maze-podium.glb'
 /** d20s use the original act colours. */
 const COLORS: Record<SeedId, readonly [number, number, number]> = { 1: D20_ACT_COLORS.A, 2: D20_ACT_COLORS.C, 3: D20_ACT_COLORS.B, 4: [0.15, 0.5, 1] }
 /** A tile that never reports as loaded gets its collider after this long anyway. */
@@ -45,6 +49,9 @@ const D20_SCALE = 0.85
 interface GateView { gate: Gate; root: Entity; orb: Entity; wire: Entity; x: number; y: number; z: number; pulse: number; phase: number; look: string }
 
 const roots = {} as Record<SeedId, Entity>
+/** What is there of a seed. steps: still to be built. ents: its models. made: everything to take out again, children after parents. */
+interface Standing { state: 'gone' | 'coming' | 'here' | 'going'; steps: (() => void)[]; ents: Entity[]; made: Entity[] }
+const standing = {} as Record<SeedId, Standing>
 const gates: GateView[] = []
 let active: SeedId = 1
 /** A gate that just fired waits for the player to land before it can fire again. */
@@ -85,13 +92,26 @@ function bowlMaterial(x: number, z: number): PBMaterial {
   return { material: { $case: 'pbr', pbr: { albedoColor: Color4.create(r, g, b, 1), emissiveColor: Color3.create(r, g, b), emissiveIntensity: CONFIG.key.glow, roughness: 1, metallic: 0, specularIntensity: 0 } } }
 }
 
-function buildSeed(seed: SeedId): void {
+/** The root and the plans of a seed, without anything in it. */
+function prepareSeed(seed: SeedId): void {
   const root = engine.addEntity()
   Transform.create(root, { position: Vector3.create(0, seed === active ? 0 : PARKED_Y, 0) })
   roots[seed] = root
-  const ents: Entity[] = []
-  for (const t of partsFor(seed)) {
+  standing[seed] = { state: 'gone', steps: [], ents: [], made: [] }
+  describeLife(seed, root, standing[seed].ents)
+}
+/** Its tiles, buildings and podiums. The podium of a gate is in both seeds, each time in that seed's own gradient. */
+function piecesFor(seed: SeedId): Part[] {
+  const podiums = [...GATES.filter(g => g.seeds.includes(seed)), ...(seed === 1 ? [LIGHT] : [])]
+  return [...partsFor(seed), ...podiums.map(({ x, y, z }) => ({ src: PODIUM_SRC, x, y, z, yaw: 0, scale: 1, solid: false, boxes: [] }))]
+}
+/** Begin to build a seed; streamSystem takes the steps. */
+function startSeed(seed: SeedId): void {
+  const st = standing[seed], root = roots[seed], { ents, made } = st
+  st.state = 'coming'
+  st.steps = [...piecesFor(seed).map(t => () => {
     const e = engine.addEntity()
+    made.push(e)
     Transform.create(e, {
       parent: root,
       position: Vector3.create(t.x, t.y, t.z),
@@ -104,19 +124,83 @@ function buildSeed(seed: SeedId): void {
     GltfNodeModifiers.create(e, { modifiers: t.src === BOWL_SRC ? [body, { path: 'bowl', material: bowlMaterial(t.x, t.z) }] : [body] })
     for (let i = 0; i < t.boxes.length; i += 6) {
       const b = engine.addEntity()
+      made.push(b)
       Transform.create(b, { parent: e, position: Vector3.create(t.boxes[i], t.boxes[i + 1], t.boxes[i + 2]), scale: Vector3.create(t.boxes[i + 3], t.boxes[i + 4], t.boxes[i + 5]) })
       MeshCollider.setBox(b, ColliderLayer.CL_PHYSICS)
     }
     if (t.solid) loading.push({ e, seed, writes: 0, age: 0 })
-  }
-  plantSeed(seed, root, ents)
+  }), ...plantingSteps(seed),
   // Cistern water as in level/cisterns.ts: surface, lower planes, and an invisible floor to swim on.
-  for (const p of poolsFor(seed)) {
-    for (const e of [spawnStillWater(p.x, p.y, p.z, p.sx, p.sz), ...spawnPoolLayers(p.x, p.y, p.z, p.sx, p.sz)]) Transform.getMutable(e).parent = root
+  ...poolsFor(seed).map(p => () => {
+    for (const e of withWaterOf(SEED_THEMES[seed], () => [spawnStillWater(p.x, p.y, p.z, p.sx, p.sz), ...spawnPoolLayers(p.x, p.y, p.z, p.sx, p.sz)])) { Transform.getMutable(e).parent = root; made.push(e) }
     const floor = engine.addEntity()
+    made.push(floor)
     Transform.create(floor, { parent: root, position: Vector3.create(p.x, p.y - SWIM_DEPTH - 0.5, p.z), scale: Vector3.create(p.sx, 1, p.sz) })
     MeshCollider.setBox(floor, ColliderLayer.CL_PHYSICS)
+  })]
+}
+function build(st: Standing, n: number): void {
+  // A wall brings a dozen colliders, a plant nothing but itself.
+  for (const from = st.made.length, left = st.steps.length; st.steps.length && st.made.length - from < n && left - st.steps.length < n / 3;) st.steps.shift()!()
+  if (!st.steps.length) st.state = 'here'
+}
+function dropSeed(seed: SeedId): void {
+  const st = standing[seed]
+  st.state = 'going'
+  st.steps = []
+  st.ents.length = 0
+  st.made.push(...unplant(seed))
+  for (let i = loading.length - 1; i >= 0; i--) if (loading[i].seed === seed) loading.splice(i, 1)
+}
+function takeOut(st: Standing, n: number): void {
+  for (let i = 0; i < n && st.made.length; i++) engine.removeEntity(st.made.pop()!)
+  if (!st.made.length) st.state = 'gone'
+}
+/** The seed the player is in must stand now: at the start, and on a restart from elsewhere. */
+function standNow(seed: SeedId): void {
+  const st = standing[seed]
+  if (st.state === 'going') takeOut(st, Infinity)
+  if (st.state === 'gone') startSeed(seed)
+  if (st.state === 'coming') build(st, Infinity)
+  if (!seedReady(seed)) hold()
+}
+/** Metres to the nearest gate between the seed the player is in and this one. */
+function gateAway(seed: SeedId, p: { x: number; z: number }): number {
+  let d = Infinity
+  for (const g of GATES) if (g.seeds.includes(active) && otherSeed(g, active) === seed) d = Math.min(d, Math.hypot(p.x - g.x, p.z - g.z))
+  return d
+}
+/** Build what is behind the gate ahead, take out what was left behind. One seed at a time. */
+function streamSystem(): void {
+  const p = Transform.getOrNull(engine.PlayerEntity)?.position, cfg = CONFIG.seedMaze.stream
+  if (!p || !arrived || !seedReady(active)) return
+  const others = SEED_IDS.filter(s => s !== active).map(s => ({ s, st: standing[s], d: gateAway(s, p) })).sort((a, b) => a.d - b.d)
+  for (const { s, st, d } of others) {
+    if ((st.state === 'here' || st.state === 'coming') && d > cfg.dropM) dropSeed(s)
+    if (st.state === 'gone' && d < cfg.buildM) startSeed(s)
+    if (st.state === 'going') { takeOut(st, cfg.piecesPerFrame); return }
+    if (st.state === 'coming') { build(st, cfg.piecesPerFrame); return }
   }
+  preload()
+}
+
+/** Models of the other seeds, one of each, so that the first walk to a gate has nothing to download. Each is taken out as
+ *  soon as it is in; the Explorer keeps what it has loaded. Not AssetLoad: see warmModels in level/d20Switch.ts. */
+let toLoad: string[] | null = null
+const warming: Entity[] = []
+function preload(): void {
+  toLoad ??= [...new Set([...SEED_IDS.flatMap(s => piecesFor(s).map(p => p.src)), ...LIFE_MODELS])]
+  for (let i = warming.length - 1; i >= 0; i--) {
+    const now = GltfContainerLoadingState.getOrNull(warming[i])?.currentState
+    if (now === undefined || now === LoadingState.LOADING || now === LoadingState.UNKNOWN) continue
+    engine.removeEntity(warming[i])
+    warming.splice(i, 1)
+  }
+  if (!toLoad.length || warming.length >= 4) return
+  const e = engine.addEntity()
+  Transform.create(e, { position: Vector3.create(0, PARKED_Y, 0) })
+  GltfContainer.create(e, { src: toLoad.shift()!, visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
+  warming.push(e)
 }
 
 /** Tiles get their collider once the model is in, written on two frames (see pumpColliders in level/render.ts). */
@@ -132,19 +216,22 @@ function loadSystem(dt: number): void {
     holdWait += dt
     if (holdWait > 1) { engine.removeEntity(holdFloor); holdFloor = null }
   }
-  if (!loading.length && holdFloor === null) {
-    engine.removeSystem('seed-maze-loading')
-    console.log('[SeedMaze] all tiles loaded')
-  }
 }
-function seedReady(seed: SeedId): boolean { return !loading.some(t => t.seed === seed) }
+export function seedReady(seed: SeedId): boolean { return standing[seed].state === 'here' && !loading.some(t => t.seed === seed) }
+function hold(): void {
+  holdWait = 0
+  if (holdFloor !== null) return
+  holdFloor = engine.addEntity()
+  Transform.create(holdFloor, { position: Vector3.create(SPAWN.x, SPAWN.y - 0.5, SPAWN.z), scale: Vector3.create(20, 1, 20) })
+  MeshCollider.setBox(holdFloor, ColliderLayer.CL_PHYSICS)
+}
 
 /** The exit in S1: a white d20 with a white beacon (Luke). It appears with the last drop of the water; touching it finishes the run. */
 let landmark: Entity, exitOrb: Entity, exitBeam: Entity[]
 const allSeated = () => orbsSeated() >= ORBS.length
 function buildLandmark(): void {
   // The podium is always there, under water until the last drop.
-  treasure({ layer: 0, x: LIGHT.x, z: LIGHT.z, top: LIGHT.y, reward: null, approachM: 0 }, Color4.create(0.86, 0.45, 0.3, 1), roots[1])
+  podiumColliders(LIGHT, roots[1])
   landmark = engine.addEntity()
   Transform.create(landmark, { parent: roots[1], position: Vector3.create(LIGHT.x, LIGHT.y + PAD_TOP, LIGHT.z), scale: Vector3.Zero() })
   const d20 = makeD20(landmark, 0, D20_HOVER, 0)
@@ -153,6 +240,14 @@ function buildLandmark(): void {
   exitBeam = beam(landmark, CONFIG.key.beacon.topY - LIGHT.y - PAD_TOP, [1, 1, 1])
 }
 
+/** Deep enough to stop fast falls and dashes, as in the daily game. */
+function podiumColliders(at: { x: number; y: number; z: number }, parent: Entity): void {
+  for (const s of PAD_STEPS) {
+    const e = engine.addEntity(), depth = Math.max(s.height, PEDESTAL_COLLIDER_MIN_DEPTH)
+    Transform.create(e, { parent, position: Vector3.create(at.x, at.y + s.bottom + s.height - depth / 2, at.z), scale: Vector3.create(s.width, depth, s.width) })
+    MeshCollider.setBox(e, ColliderLayer.CL_PHYSICS)
+  }
+}
 function makeD20(parent: Entity, x: number, y: number, z: number): { orb: Entity; wire: Entity } {
   const orb = engine.addEntity(), wire = engine.addEntity()
   Transform.create(orb, { parent, position: Vector3.create(x, y, z), scale: Vector3.create(D20_SCALE, D20_SCALE, D20_SCALE) })
@@ -173,9 +268,8 @@ function buildGate(gate: Gate, i: number): void {
   const { x, y, z } = gate
   const root = engine.addEntity()
   Transform.create(root, { position: Vector3.create(0, PARKED_Y, 0) })
-  // The daily game's podium. It takes the gradient of the level you are in, at its own height. Its colliders reach below
-  // the roof, so the podium alone still holds a player while the buildings swap.
-  treasure({ layer: 0, x, z, top: y, reward: null, approachM: 0 }, Color4.create(0.86, 0.45, 0.3, 1), root)
+  // The colliders reach below the roof, so they alone still hold a player while the buildings swap.
+  podiumColliders(gate, root)
   const { orb, wire } = makeD20(root, x, y + PAD_TOP + D20_HOVER, z)
   gates.push({ gate, root, orb, wire, x, y, z, pulse: 0, phase: i * 1.3, look: '' })
 }
@@ -301,6 +395,7 @@ function runSystem(): void {
     fillWater()
     if (active !== 1) showSeed(1)
     else showGates()
+    standNow(1)
     waitFor = null
     safe = { ...SPAWN }
     arrived = runStarted = false
@@ -371,11 +466,9 @@ function playersSystem(dt: number): void {
 }
 
 export function setupSeedMaze(): void {
-  for (const s of SEED_IDS) buildSeed(s)
+  for (const s of SEED_IDS) prepareSeed(s)
+  standNow(1)
   buildLandmark()
-  holdFloor = engine.addEntity()
-  Transform.create(holdFloor, { position: Vector3.create(SPAWN.x, SPAWN.y - 0.5, SPAWN.z), scale: Vector3.create(20, 1, 20) })
-  MeshCollider.setBox(holdFloor, ColliderLayer.CL_PHYSICS)
   setupOrbs(roots, lowerWater)
   GATES.forEach(buildGate)
   showGates()
@@ -399,6 +492,7 @@ export function setupSeedMaze(): void {
   setupBoard()
   engine.addSystem(boardSystem, 0, 'seed-maze-board')
   engine.addSystem(loadSystem, 0, 'seed-maze-loading')
+  engine.addSystem(streamSystem, 0, 'seed-maze-stream')
   engine.addSystem(gateSystem, 0, 'seed-maze-gates')
   engine.addSystem(dt => { if (arrived) orbSystem(dt, active) }, 0, 'seed-maze-orb')
   engine.addSystem(fallSystem, 0, 'seed-maze-falls')

@@ -1367,7 +1367,7 @@ export function getKeyChargeFraction(): number {
 export function isKeyCharging(): boolean { return charging || mazeState.chargeStart > 0 }
 
 /** True during the Flagtag-style red burnout flash after holding past max charge. */
-export function isKeyBurnoutFlash(): boolean { return Date.now() < Math.max(burnoutFlashUntil, mazeState.burntUntil) }
+export function isKeyBurnoutFlash(): boolean { return Date.now() < burnoutFlashUntil }
 
 /** Current charge/burnout phase for UI rendering. */
 export function getKeyChargePhase(): 'none' | 'charging' | 'peak' | 'burnout' {
@@ -1451,7 +1451,7 @@ function updateKeyCharge(): void {
   }
   const tc = CONFIG.key.throw
   const elapsed = (now - chargeStartMs) / 1000
-  if (elapsed >= tc.chargeTimeSec) {
+  if (tc.burnout && elapsed >= tc.chargeTimeSec) {
     // Burnout (Flagtag blue boomerang): held past max charge -> red flash, fumble drop, getHit emote, brief stagger.
     stopChargeSound() // Flagtag: no burnout sound, the charge sound just stops
     charging = false

@@ -311,17 +311,18 @@ const padMask = () => CONFIG.lilypads.colliders ? 3 : 0
 /** Pads whose gold/default GLB is still loading after a theme swap: the collider mask is rewritten once it is in. */
 let padReloads: Entity[] = []
 let padReloadPump = false
+/** A write makes the Explorer look at the model again, so only when something changes. */
+function setMask(e: Entity, mask: number): void {
+  const g = GltfContainer.get(e)
+  if (g.invisibleMeshesCollisionMask !== mask || g.visibleMeshesCollisionMask !== 0) Object.assign(GltfContainer.getMutable(e), { visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: mask })
+}
 function pumpPadReloads(): void {
   padReloads = padReloads.filter(e => {
     const g = GltfContainer.getOrNull(e)
     if (!g) return false
     const st = GltfContainerLoadingState.getOrNull(e)?.currentState
     if (st === LoadingState.FINISHED) {
-      const m = GltfContainer.getMutable(e)
-      m.visibleMeshesCollisionMask = 0
-      m.invisibleMeshesCollisionMask = padMask()
-      const hv = seaPadVis.find(v => v.e === e)
-      if (hv?.hidden) m.invisibleMeshesCollisionMask = 0
+      setMask(e, seaPadVis.find(v => v.e === e)?.hidden ? 0 : padMask())
       return false
     }
     return st !== LoadingState.NOT_FOUND && st !== LoadingState.FINISHED_WITH_ERROR
@@ -847,11 +848,7 @@ function pumpClusterReloads(): void {
     if (!GltfContainer.getOrNull(e)) return false
     const st = GltfContainerLoadingState.getOrNull(e)?.currentState
     if (st === LoadingState.FINISHED) {
-      const m = GltfContainer.getMutable(e)
-      m.visibleMeshesCollisionMask = 0
-      m.invisibleMeshesCollisionMask = clusterMask()
-      const hv = seaDriftVis.find(v => v.e === e)
-      if (hv?.hidden) m.invisibleMeshesCollisionMask = 0
+      setMask(e, seaDriftVis.find(v => v.e === e)?.hidden ? 0 : clusterMask())
       return false
     }
     return st !== LoadingState.NOT_FOUND && st !== LoadingState.FINISHED_WITH_ERROR
