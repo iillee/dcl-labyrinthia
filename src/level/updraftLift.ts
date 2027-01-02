@@ -4,9 +4,9 @@
  */
 export const LIFT = {
   /** Fastest climb in the shaft, m/s. */
-  climb: 32,
-  /** How far above the roof the launch carries you, metres, at any tower. Enough to step or glide off (Luke: not too high, then a little higher than 6). */
-  rise: 10,
+  climb: 40,
+  /** How far above the roof the launch carries you, metres, at any tower. Enough to step or glide off (Luke: not too high, then higher than 6, then than 10). */
+  rise: 18,
   /** Worlds end at 330 m; a tower close to that launches less high. */
   ceiling: 328,
   /** It slows down early, as if it could only brake this hard (m/s2), so a slow frame does not become a high launch. */
