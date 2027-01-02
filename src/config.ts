@@ -902,6 +902,8 @@ export const CONFIG = {
     gliding: true,
     /** Decentraland's own movement values, set on land so that nothing else (a smart wearable, a swim) changes them. */
     movement: { walkSpeed: 1.5, jogSpeed: 8, runSpeed: 10, jumpHeight: 1, runJumpHeight: 1.5, doubleJumpHeight: 2, glidingSpeed: 6, glidingFallingSpeed: 1, hardLandingCooldown: 0.75 },
+    /** The leaderboard: show = rows, maxSpeed = m/s in a straight line above which a drain cannot be real (running is 10). */
+    board: { show: 10, maxSpeed: 40 },
     /** Towers lift you up through their roof, as in the daily game, once their floor is above the water. The light stays inside the tower. */
     updrafts: true,
     /** true = charging a throw stops running and jumping, and a fumble freezes the player for a moment, as in the daily game. */

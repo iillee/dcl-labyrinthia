@@ -10,6 +10,7 @@ import { isMobile } from '@dcl/sdk/platform'
 import { isWinModalOpen, dismissWinModal } from '../level/winGate'
 import { requestMaskedReset, isScreenMaskActive, maskKeepsWinVisible } from './screenMaskUi'
 import { playUiClick } from './audio'
+import { boardFinishPlace } from '../seedMaze/board'
 import { playWinCelebration } from './uiSounds'
 import { isDailyMode, getLastRunMs, getBestMs, wasLastRunNewBest, formatTime, mazeRunLabel } from '../level/daily'
 import { RADIUS, BORDER_W, GOLD_BORDER, SLOT_BG, PANEL_LIGHT, TILE_RING } from './abilityHotbar'
@@ -142,6 +143,17 @@ export function WinModal() {
                 textAlign="middle-center"
                 uiTransform={{ width: '100%', height: mobile ? 28 : 24, margin: { top: 2 } }}
               />
+              {maze && boardFinishPlace() !== '' && (
+                <Label
+                  key="ui_win_place"
+                  value={boardFinishPlace()}
+                  fontSize={mobile ? 23 : 19}
+                  color={GOLD}
+                  {...UI_FONT_BOLD}
+                  textAlign="middle-center"
+                  uiTransform={{ width: '100%', height: mobile ? 32 : 28, margin: { top: 4 } }}
+                />
+              )}
             </UiEntity>
           )}
 

@@ -197,6 +197,18 @@ export function onDailyFinish(result: DailyFinish): void {
   console.log('[Daily] onDailyFinish ' + JSON.stringify(result))
 }
 
+/** Seed maze: the server's time for the run that just finished is the official one; it differs by a few hundredths. */
+export function settleRun(ms: number): void {
+  if (tState !== 'finished' || lastRunMs === null) return
+  if (bestMs === lastRunMs) bestMs = ms
+  lastRunMs = finalMs = ms
+}
+/** Seed maze: the player's best finish from earlier visits, as saved by the server. */
+export function setSavedBest(ms: number): void {
+  if (bestDateKey !== runKey()) { bestDateKey = runKey(); bestMs = null }
+  if (bestMs === null || ms < bestMs) bestMs = ms
+}
+
 export function getLastRunMs(): number | null { return lastRunMs }
 export function wasLastRunNewBest(): boolean { return lastRunNewBest }
 export function getBestMs(): number | null { return bestDateKey === runKey() ? bestMs : null }

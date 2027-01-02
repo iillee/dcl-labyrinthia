@@ -30,6 +30,7 @@ import {
   BOWL_SRC, BOWLS, clearOfGate, D20_HOVER, fallY, floorUnder, Gate, GATES, jumpsIntoGate, liftsFor, LIGHT, ORBS, otherSeed, PAD_TOP,
   partsFor, poolsFor, SEED_IDS, SeedId, SPAWN, touchesLight, WATERS,
 } from './layout'
+import { boardDrain, boardFinish, boardSystem, setupBoard } from './board'
 import { EXPIRE_MS, HEARTBEAT_S, room } from './net'
 import { mazeState } from './state'
 
@@ -222,6 +223,7 @@ function playChime(): void { AudioSource.createOrReplace(chime, { audioClipUrl: 
 /** An orb lies in its bowl: the water goes down one step, in every seed. */
 function lowerWater(count: number): void {
   setWaterDrainStage(count)
+  boardDrain(count)
   show(landmark, allSeated())
 }
 function fillWater(): void {
@@ -316,7 +318,7 @@ function runSystem(): void {
     return
   }
   const p = Transform.getOrNull(engine.PlayerEntity)?.position
-  if (active === 1 && allSeated() && p && touchesLight(p.x, p.y, p.z)) finishOtherRun()
+  if (active === 1 && allSeated() && p && touchesLight(p.x, p.y, p.z)) { finishOtherRun(); boardFinish() }
 }
 /** Jump stays on for the gates; the rest as set in the config. */
 function limitJumps(): void {
@@ -394,6 +396,8 @@ export function setupSeedMaze(): void {
     others.set(d.address.toLowerCase(), { seed: d.seed, at: Date.now() })
     updateHiddenPlayers()
   })
+  setupBoard()
+  engine.addSystem(boardSystem, 0, 'seed-maze-board')
   engine.addSystem(loadSystem, 0, 'seed-maze-loading')
   engine.addSystem(gateSystem, 0, 'seed-maze-gates')
   engine.addSystem(dt => { if (arrived) orbSystem(dt, active) }, 0, 'seed-maze-orb')

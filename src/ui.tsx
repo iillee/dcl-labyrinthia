@@ -19,6 +19,7 @@ import { DailyLeaderboardPanel } from './client/leaderboardUi'
 import { toggleDailyLeaderboard, isDailyLeaderboardOpen, closeDailyLeaderboard } from './level/daily'
 import { ResetConfirmPanel, isResetConfirmOpen, toggleResetConfirm, closeResetConfirm } from './client/resetConfirmUi'
 import { ScreenMask, initScreenMask } from './client/screenMaskUi'
+import { boardNote } from './seedMaze/board'
 import { mazeState } from './seedMaze/state'
 import { DebugDrainButton } from './client/debugDrainUi' // TEMP debug drain
 
@@ -134,6 +135,7 @@ function Root() {
       <TopBar />
       <DailyTimerHud />
       {CONFIG.seedMaze.enabled && <SeedMazeLabel />}
+      {CONFIG.seedMaze.enabled && <DrainNote />}
       <DailyLeaderboardPanel />
       <AbilityHotbar />
       {info.fallbackWarning !== '' && (
@@ -168,6 +170,19 @@ function SeedMazeLabel() {
     <UiEntity uiTransform={{ positionType: 'absolute', position: { top: CONFIG.daily.showHudTimer ? 180 : 86, left: 0 }, width: '100%', justifyContent: 'center', pointerFilter: 'none' }}>
       <UiEntity uiTransform={{ padding: { top: 6, bottom: 6, left: 14, right: 14 }, borderRadius: 10 }} uiBackground={{ color: Color4.create(0, 0, 0, 0.6) }}>
         <Label value={`Seed ${m.seed}  ·  ${players}`} fontSize={16} color={Color4.White()} {...UI_FONT_BOLD} textAlign="middle-center" />
+      </UiEntity>
+    </UiEntity>
+  )
+}
+
+/** Seed maze: depth, time and place, for a few seconds after an orb went into its bowl. Below the seed label. */
+function DrainNote() {
+  const text = boardNote()
+  if (text === null || isDailyLeaderboardOpen() || isResetConfirmOpen()) return null
+  return (
+    <UiEntity uiTransform={{ positionType: 'absolute', position: { top: CONFIG.daily.showHudTimer ? 226 : 132, left: 0 }, width: '100%', justifyContent: 'center', pointerFilter: 'none' }}>
+      <UiEntity uiTransform={{ padding: { top: 8, bottom: 8, left: 20, right: 20 }, borderRadius: 12 }} uiBackground={{ color: Color4.create(0.08, 0.08, 0.1, 0.85) }}>
+        <Label value={text} fontSize={isMobile() ? 26 : 24} color={Color4.create(1, 0.8, 0.3, 1)} {...UI_FONT_BOLD} textAlign="middle-center" textWrap="nowrap" />
       </UiEntity>
     </UiEntity>
   )

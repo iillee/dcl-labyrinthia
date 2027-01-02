@@ -3,11 +3,13 @@
  * Modelled on Cryocene's leaderboard (dcl-snowdrift src/client/ui/layers/layer.leaderboard.tsx): dark card just below the
  * top button row, gold heading, "# / Player / Time" column header, alternating row tint, the local player's name in gold,
  * small X close in the top-right corner. Framed in Labyrinthia's HUD key-tile style (winUi.tsx) and set in Interstate.
- * Rows come only from real data (daily.ts): this player's finished runs today, or entries pushed by a future server board.
+ * Rows come only from real data. Daily game: this player's finished runs today (daily.ts). Seed maze: the saved board of this
+ * maze (seedMaze/board.ts), by drains and then time, with a Depth column and your own row below when you are not in the top.
  */
 import ReactEcs, { Label, UiEntity } from '@dcl/sdk/react-ecs'
 import { Color4 } from '@dcl/sdk/math'
 import { isMobile } from '@dcl/sdk/platform'
+import { boardRows } from '../seedMaze/board'
 import { playUiClick } from './audio'
 import { RADIUS, BORDER_W, GOLD_BORDER, SLOT_BG, TILE_RING } from './abilityHotbar'
 import { UI_FONT_BOLD, UI_FONT_BODY } from '../shared/uiFonts'
@@ -44,11 +46,13 @@ export function DailyLeaderboardPanel() {
   const headFont = mobile ? 17 : 14
   const colRank = mobile ? 56 : 48
   const colTime = mobile ? 120 : 110
-  const nameLen = mobile ? 16 : 20
+  const nameLen = mazeRunLabel() ? (mobile ? 12 : 17) : mobile ? 16 : 20
   const closePx = mobile ? 38 : 30
-  const rows = getDailyLeaderboardEntries().slice(0, SHOW)
   const d = getDailyDateInfo()
   const maze = mazeRunLabel()
+  const colDepth = mobile ? 110 : 96
+  const board = maze ? boardRows() : null
+  const rows = board ? board.rows : getDailyLeaderboardEntries().slice(0, SHOW).map((r, i) => ({ place: i + 1, name: r.name, depth: '', ms: r.timeMs, mine: !!r.isLocal }))
   const dateLabel = (maze ?? d.label + ', ' + d.key.slice(0, 4)).toUpperCase()
 
   const cell = (k: string, w: number, value: string, color: Color4, font: number, align: 'middle-left' | 'middle-right', bold: boolean) => (
@@ -86,6 +90,7 @@ export function DailyLeaderboardPanel() {
               {cell('ui_daily_lb_h_rank', colRank, '#', WHITE, headFont, 'middle-left', true)}
               <Label key="ui_daily_lb_h_name" value="Player" fontSize={headFont} color={DIM} {...UI_FONT_BOLD} textAlign="middle-left"
                 uiTransform={{ flexGrow: 1, height: rowH - 6 }} />
+              {maze && cell('ui_daily_lb_h_depth', colDepth, 'Depth', DIM, headFont, 'middle-right', true)}
               {cell('ui_daily_lb_h_time', colTime, 'Time', DIM, headFont, 'middle-right', true)}
             </UiEntity>
           )}
@@ -96,10 +101,11 @@ export function DailyLeaderboardPanel() {
               uiTransform={{ width: '100%', height: rowH, flexDirection: 'row', alignItems: 'center', borderRadius: 6, padding: { left: 6, right: 6 } }}
               uiBackground={{ color: i % 2 === 0 ? ROW_TINT : Color4.create(1, 1, 1, 0) }}
             >
-              {cell(`ui_daily_lb_r${i}_rank`, colRank - 6, `${i + 1}`, rankColor(i), rowFont, 'middle-left', true)}
-              <Label key={`ui_daily_lb_r${i}_name`} value={clipName(r.name, nameLen)} fontSize={rowFont} color={r.isLocal ? GOLD : WHITE}
+              {cell(`ui_daily_lb_r${i}_rank`, colRank - 6, `${r.place}`, rankColor(r.place - 1), rowFont, 'middle-left', true)}
+              <Label key={`ui_daily_lb_r${i}_name`} value={clipName(r.name, nameLen)} fontSize={rowFont} color={r.mine ? GOLD : WHITE}
                 {...UI_FONT_BODY} textAlign="middle-left" textWrap="nowrap" uiTransform={{ flexGrow: 1, height: rowH }} />
-              {cell(`ui_daily_lb_r${i}_time`, colTime - 6, formatTime(r.timeMs), WHITE, rowFont, 'middle-right', true)}
+              {maze && cell(`ui_daily_lb_r${i}_depth`, colDepth, r.depth, r.depth === 'Finished' ? GOLD : WHITE, rowFont, 'middle-right', false)}
+              {cell(`ui_daily_lb_r${i}_time`, colTime - 6, formatTime(r.ms), WHITE, rowFont, 'middle-right', true)}
             </UiEntity>
           ))}
 
@@ -107,9 +113,14 @@ export function DailyLeaderboardPanel() {
             <UiEntity key="ui_daily_lb_empty" uiTransform={{ width: '100%', flexDirection: 'column', alignItems: 'center', padding: { top: 14, bottom: 10, left: 8, right: 8 } }}>
               <Label value={maze ? 'No times recorded yet' : 'No times recorded yet today'} fontSize={mobile ? 22 : 18} color={WHITE} {...UI_FONT_BOLD}
                 textAlign="middle-center" uiTransform={{ width: '100%', height: mobile ? 30 : 26 }} />
-              <Label value={maze ? 'Reach the white d20 to claim #1!' : 'Finish the daily puzzle to claim #1!'} fontSize={mobile ? 19 : 15} color={DIM} {...UI_FONT_BODY}
+              <Label value={maze ? 'Put an orb in its bowl to claim #1!' : 'Finish the daily puzzle to claim #1!'} fontSize={mobile ? 19 : 15} color={DIM} {...UI_FONT_BODY}
                 textAlign="middle-center" uiTransform={{ width: '100%', height: mobile ? 28 : 22, margin: { top: 4 } }} />
             </UiEntity>
+          )}
+
+          {board && !board.saved && (
+            <Label key="ui_daily_lb_offline" value="Connecting… only your own runs are shown" fontSize={mobile ? 17 : 14} color={DIM} {...UI_FONT_BODY}
+              textAlign="middle-center" uiTransform={{ width: '100%', height: mobile ? 26 : 22, margin: { top: 8 } }} />
           )}
 
           {/* Close: small X in the top-right corner (Cryocene) */}

@@ -8,6 +8,8 @@ const code = esbuild.buildSync({
     export * as ecs from '@dcl/sdk/ecs'
     export { setupSeedMaze } from './src/seedMaze/client'
     export { startSeedMazeServer } from './src/seedMaze/net'
+    export { startBoardServer } from './src/seedMaze/boardServer'
+    export * as board from './src/seedMaze/board'
     export { mazeState } from './src/seedMaze/state'
     export * as layout from './src/seedMaze/layout'
     export * as daily from './src/level/daily'
@@ -28,6 +30,9 @@ const code = esbuild.buildSync({
   bundle: true, write: false, platform: 'node', format: 'cjs', logLevel: 'error', external: ['~system/*', '@dcl/sdk/network', '@dcl/sdk/players'],
 }).outputFiles[0].text
 
+// The server's clock can be put forward: this test walks a maze in no time, which the leaderboard would not believe.
+let ahead = 0
+class ServerDate extends Date { static now() { return Date.now() + ahead } }
 const SERVER = 'server', handlers = {}
 function peer(id) {
   const moves = [], emotes = []
@@ -42,18 +47,20 @@ function peer(id) {
     },
   }
   const mod = { exports: {} }
-  new Function('module', 'exports', 'require', 'console', code)(mod, mod.exports, n => {
+  new Function('module', 'exports', 'require', 'console', 'Date', code)(mod, mod.exports, n => {
     if (n === '@dcl/sdk/network') return { registerMessages: () => room }
-    if (n === '@dcl/sdk/players') return { getPlayer: () => ({ userId: id.toUpperCase() }) }
+    if (n === '@dcl/sdk/players') return { getPlayer: () => ({ userId: id.toUpperCase(), name: 'P' + id }) }
     if (n === '~system/RestrictedActions') return { movePlayerTo: async r => { moves.push(r.newRelativePosition); return {} }, triggerSceneEmote: async r => { emotes.push(r.src); return {} }, stopEmote: async () => { emotes.push('stop'); return {} }, triggerEmote: async () => ({}) }
     if (n.startsWith('~system/')) return new Proxy({}, { get: () => async () => ({}) })
     return require(n)
-  }, { ...console, log() {} })
+  }, { ...console, log() {} }, id === SERVER ? ServerDate : Date)
   return { ...mod.exports, moves, emotes, id }
 }
 
 async function main() {
-  peer(SERVER).startSeedMazeServer()
+  const boss = peer(SERVER), disk = new Map(), storage = { get: async k => disk.get(k) ?? null, set: async (k, v) => { disk.set(k, JSON.parse(JSON.stringify(v))); return true } }
+  boss.startSeedMazeServer()
+  const openBoard = async () => { boss.startBoardServer({ ...storage, getPlayer: (a, k) => storage.get(a + k), setPlayer: (a, k, v) => storage.set(a + k, v) }); for (let i = 0; i < 3; i++) { await boss.ecs.engine.update(1); await new Promise(r => setImmediate(r)) } }
   const a = peer('0xaa'), b = peer('0xbb'), L = a.layout
   const step = async (c, n = 1, dt = 0.05) => { for (let i = 0; i < n; i++) await c.ecs.engine.update(dt) }
   const put = (c, x, y, z) => c.ecs.Transform.createOrReplace(c.ecs.engine.PlayerEntity, { position: { x, y, z } })
@@ -102,12 +109,17 @@ async function main() {
   const pressF = async (c = a) => { const o = c.interact.getInteract(); assert(o, 'F has something to do'); assert.equal(o.label, 'Drop'); o.action(); o.onRelease(); await step(c, 2) }
   const until = async (c, ok, what, n = 400) => { for (let i = 0; i < n; i++) { if (ok()) return; await step(c, 1) } assert.fail('waited for: ' + what) }
   const take = async (c, i) => { const o = L.ORBS[i]; put(c, o.x + 1, o.y, o.z); await step(c, 20); assert(c.mazeState.carrying, 'walking over orb ' + (i + 1) + ' picks it up') }
-  const seat = async (c, i) => { const w = L.BOWLS[i]; put(c, w.x + 6, w.y - 1, w.z); await step(c, 4); const was = c.water.getWaterLevel(); await pressF(c); assert(!c.mazeState.carrying); await until(c, () => c.water.isWaterDraining() || c.water.getWaterLevel() !== was, 'orb ' + (i + 1) + ' in its bowl'); await step(c, 6) }
+  const seat = async (c, i) => { const w = L.BOWLS[i]; put(c, w.x + 6, w.y - 1, w.z); await step(c, 4); ahead += 60000; const was = c.water.getWaterLevel(); await pressF(c); assert(!c.mazeState.carrying); await until(c, () => c.water.isWaterDraining() || c.water.getWaterLevel() !== was, 'orb ' + (i + 1) + ' in its bowl'); await step(c, 6) }
   const drained = async (c, i) => { await step(c, 400); assert(Math.abs(c.water.getWaterLevel() - L.WATERS[i]) < 0.01, 'water level ' + i) }
   for (const c of [a, b]) assert.equal(c.water.getWaterLevel(), L.WATERS[0], 'the water starts high')
   assert.deepEqual(beams(), spot(L.ORBS[0]), 'only the orb has a beam')
+  // No leaderboard server yet: the panel says so. Then it wakes up, in the middle of the run.
+  const words = () => [...a.ecs.engine.getEntitiesWith(a.ecs.UiText)].map(([, t]) => t.value)
+  a.daily.toggleDailyLeaderboard(); await step(a, 2); assert(words().some(t => t.startsWith('Connecting')) && words().includes('No times recorded yet')); a.daily.closeDailyLeaderboard()
+  await openBoard(); await step(a, 80)
   await take(a, 0); assert.equal(a.key.getHeldKeyColor(), 'magenta'); assert.deepEqual(beams(), [])
   await seat(a, 0); assert(a.water.isWaterDraining(), 'the water goes down')
+  assert.match(a.board.boardNote(), /^Depth 1  ·  \d+:\d\d  ·  you are 1st$/); assert(words().includes(a.board.boardNote()), 'the message is on screen')
   await drained(a, 1); assert(Math.abs(where(a, orbs[0]).x - L.BOWLS[0].x) < 0.01 && Math.abs(where(a, orbs[0]).y - L.BOWLS[0].y + 1.2) < 0.01, 'orb 1 stays in its bowl')
   await take(b, 0); await seat(b, 0); await drained(b, 1)
   // Lesson 2: bowl 2 is there, its orb is not.
@@ -226,7 +238,7 @@ async function main() {
   assert(!a.mask.isScreenMaskActive(), 'the loading mask has lifted')
   assert(texts().some(t => t.startsWith('Seed 1')), 'seed label'); assert(texts().length > 2, 'hotbar is drawn')
   a.daily.toggleDailyLeaderboard(); await step(a, 2)
-  for (const t of ['LEADERBOARD', 'MAZE 1', 'Reach the white d20 to claim #1!']) assert(texts().includes(t), t)
+  for (const t of ['LEADERBOARD', 'MAZE 1', 'Depth', '1 of 5', 'P0xaa']) assert(texts().includes(t), t)
   assert(!texts().some(t => t.startsWith('Seed 1')), 'label makes room'); a.daily.closeDailyLeaderboard()
   // Every seed has its own water, plants and lily pads; what hangs in a seed moves with it.
   const shownSrc = re => [...a.ecs.engine.getEntitiesWith(a.ecs.GltfContainer, a.ecs.Transform)].filter(([e, g, t]) => re.test(g.src) && worldY(a, e) > 0 && t.scale.x > 0).map(([, g]) => g.src)
@@ -291,7 +303,9 @@ async function main() {
   // Drowned: back on the last deck, same seed.
   a.moves.length = 0; await step(a, 30); a.session.teleportPlayerToSpawn(); assert.equal(a.moves.length, 1); assert(a.moves[0].y > L.fallY(1))
   // The white light ends the run; the time goes to this maze's board.
-  put(a, L.LIGHT.x, L.LIGHT.y + L.PAD_TOP, L.LIGHT.z); await step(a, 2)
+  assert.equal(a.board.boardRows().rows[0].depth, '5 of 5'); ahead += 60000
+  put(a, L.LIGHT.x, L.LIGHT.y + L.PAD_TOP, L.LIGHT.z); await step(a, 3)
+  assert(texts().includes('You are 1st')); { const [top] = a.board.boardRows().rows; assert(top.mine && top.depth === 'Finished'); assert.equal(top.ms, a.daily.getLastRunMs(), 'the win screen shows the time of the board'); assert.equal(a.daily.getBestMs(), top.ms) }
   assert(a.win.isWinModalOpen()); assert(texts().includes('MAZE 1 COMPLETE!')); assert(texts().includes('Retry Maze 1?'))
   assert.equal(a.daily.getTimerState(), 'finished'); assert.equal(a.daily.getDailyLeaderboardEntries().length, 1)
   await jump(a, '1-3'); assert.equal(a.mazeState.seed, 3)
@@ -304,7 +318,13 @@ async function main() {
   // A retry fills the water again and puts every orb back.
   assert.equal(level(), L.WATERS[0], 'the water is high again'); assert.deepEqual(beams(), spot(L.ORBS[0]))
   L.ORBS.forEach((o, i) => { const s = T.get(orbs[i]); assert(Math.abs(s.position.x - o.x) < 0.01 && Math.abs(s.position.y - o.y - 0.4) < 0.01, 'orb ' + (i + 1) + ' is back') })
-  await take(a, 0); await seat(a, 0); await drained(a, 1)
+  await take(a, 0); await seat(a, 0); assert.match(a.board.boardNote(), /^Depth 1 .* you are still 1st$/); await drained(a, 1)
+  assert.equal(a.board.boardNote(), null, 'the message goes away'); assert.equal(a.board.boardRows().rows[0].depth, 'Finished', 'a worse run changes nothing')
+  // Another player sees the same board, without having played.
+  b.daily.toggleDailyLeaderboard(); await step(b, 2); { const { rows, saved } = b.board.boardRows(), top = rows[0]; assert(saved); assert.deepEqual([top.name, top.depth, top.mine], ['P0xaa', 'Finished', false]) } b.daily.closeDailyLeaderboard()
+  // The server restarts during a run: the player is told that this run is not saved.
+  await openBoard(); await go([['1-2', 2]]); await take(a, 1); await go([['1-2', 1]]); await seat(a, 1)
+  assert.match(a.board.boardNote(), /^Depth 2 .* this run is not saved$/)
 
   // Someone who leaves is forgotten.
   const real = Date.now; Date.now = () => real() + 60000

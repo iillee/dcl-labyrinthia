@@ -2,8 +2,8 @@
  * index.ts — Labyrinthia entry point.
  *
  * This SDK build (7.32.1 auth-server) always sets scene.json authoritativeMultiplayer = true on build,
- * so the same bundle also runs in the headless authoritative server. The server does nothing except
- * relay the synced seed (SeedHolder).
+ * so the same bundle also runs in the headless authoritative server. The server
+ * relays the synced seed (SeedHolder), and for the seed maze who is in which seed and the leaderboard.
  *
  * IMPORTANT: main() runs AFTER the engine is sealed, and anything that defines a component at import
  * time (@dcl/sdk/react-ecs does, via ui.tsx) throws "Engine is already sealed" if it is imported
@@ -29,7 +29,10 @@ export async function main() {
   if (isServer()) {
     console.log('[Labyrinthia] server: relaying seed only')
     syncEntity(seedHolder, [SeedHolder.componentId], 3000)
-    if (CONFIG.seedMaze.enabled) startSeedMazeServer()
+    if (CONFIG.seedMaze.enabled) {
+      startSeedMazeServer()
+      try { await (await import('./seedMaze/boardServer')).startSavedBoard() } catch (e) { console.error('[SERVER] leaderboard failed to start:', e) }
+    }
     return
   }
   console.log('[Boot] main() start')
