@@ -208,7 +208,7 @@ async function main() {
     const near = (e, r) => { const p = where(a, e); return Math.hypot(p.x - L.LIGHT.x, p.z - L.LIGHT.z) < r && p.y > 0 && p.k > 0 }
     const d20 = find(a, a.ecs.GltfContainer, a.ecs.GltfNodeModifiers).filter(([e, g]) => g.src.includes('/d20-') && near(e, 1)).map(([, , m]) => m.modifiers[0].material.material.pbr.albedoColor)
     const light = find(a, a.ecs.Billboard, a.ecs.Material).filter(([e]) => near(e, 1)).map(([, , m]) => m.material.pbr.albedoColor)
-    assert.equal(d20.length, 2); assert.equal(light.length, 2); for (const c of d20.concat(light)) assert(c.r === 1 && c.g === 1 && c.b === 1, 'white') }
+    assert.equal(d20.length, 1); assert.equal(light.length, 2); for (const c of d20.concat(light)) assert(c.r === 1 && c.g === 1 && c.b === 1, 'white') }
 
   // Fall rescue: back onto the pad, low enough not to fire the gate.
   await stand(a, '1-2'); await step(a, 30); await go([['1-2', 2], ['1-2', 1]])
@@ -275,7 +275,16 @@ async function main() {
     await stand(a, '1-2'); await step(a, 20); same(); assert.equal(a.mazeState.seed, 1); assert(!a.ecs.InputModifier.has(a.ecs.engine.PlayerEntity), 'no limit after a swim') }
   // Every d20 in use has one colour per destination and a glow low enough to keep it.
   const glows = [...a.ecs.engine.getEntitiesWith(a.ecs.GltfNodeModifiers, a.ecs.GltfContainer)].filter(([, , g]) => g.src.includes('/d20-')).map(([, m]) => m.modifiers[0].material.material.pbr)
-  assert(glows.length >= 6); assert(glows.every(m => m.emissiveIntensity <= 1 && m.emissiveColor.r === m.albedoColor.r))
+  { // The black lines of a podium stand out of its steps on every side; flush faces flicker.
+    const boxes = find(a, a.ecs.MeshRenderer, a.ecs.Material, T).map(([e, , m, t]) => ({ ...where(a, e), s: t.scale, dark: m.material?.$case === 'pbr' && Math.abs((m.material.pbr.albedoColor?.r ?? 1) - 0.026) < 1e-3 })), steps = boxes.filter(b => !b.dark && b.s.x === b.s.z && [16, 12, 8].includes(b.s.x) && Math.abs(b.s.y - 0.3) < 1e-6)
+    let n = 0
+    for (const b of boxes.filter(b => b.dark)) for (const p of steps) {
+      if (Math.abs(b.x - p.x) > 9 || Math.abs(b.z - p.z) > 9 || Math.abs(b.y - p.y) > 0.2) continue
+      n++; for (const k of ['x', 'y', 'z']) for (const u of [-1, 1]) if (k !== 'y' || u > 0) { const gap = Math.abs(b[k] + u * b.s[k] / 2 - p[k] - u * p.s[k] / 2); assert(gap > 0.015, 'a podium line is flush with its step: ' + k + ' ' + gap) }
+    }
+    assert(n >= 12, 'podium lines: ' + n) }
+  const lines = [...a.ecs.engine.getEntitiesWith(a.ecs.GltfContainer)].filter(([, g]) => g.src.endsWith('/d20-outline.glb')).length
+  assert(glows.length >= 4); assert.equal(lines, glows.length, 'every d20 has black edges'); assert(glows.every(m => m.emissiveIntensity <= 1 && m.emissiveColor.r === m.albedoColor.r))
   // Drowned: back on the last deck, same seed.
   a.moves.length = 0; await step(a, 30); a.session.teleportPlayerToSpawn(); assert.equal(a.moves.length, 1); assert(a.moves[0].y > L.fallY(1))
   // The white light ends the run; the time goes to this maze's board.

@@ -41,7 +41,7 @@ const LOAD_MAX_S = 20
 const PULSE_S = 0.7
 const D20_SCALE = 0.85
 
-interface GateView { gate: Gate; root: Entity; orb: Entity; wire: Entity; x: number; y: number; z: number; pulse: number; phase: number; look: string }
+interface GateView { gate: Gate; root: Entity; orb: Entity; x: number; y: number; z: number; pulse: number; phase: number; look: string }
 
 const roots = {} as Record<SeedId, Entity>
 const gates: GateView[] = []
@@ -146,26 +146,24 @@ function buildLandmark(): void {
   treasure({ layer: 0, x: LIGHT.x, z: LIGHT.z, top: LIGHT.y, reward: null, approachM: 0 }, Color4.create(0.86, 0.45, 0.3, 1), roots[1])
   landmark = engine.addEntity()
   Transform.create(landmark, { parent: roots[1], position: Vector3.create(LIGHT.x, LIGHT.y + PAD_TOP, LIGHT.z), scale: Vector3.Zero() })
-  const d20 = makeD20(landmark, 0, D20_HOVER, 0)
-  exitOrb = d20.orb
-  paintD20(d20, [1, 1, 1], CONFIG.seedMaze.exitGlow, CONFIG.seedMaze.exitEdgeGlow)
+  exitOrb = makeD20(landmark, 0, D20_HOVER, 0)
+  paintD20(exitOrb, [1, 1, 1], CONFIG.seedMaze.exitGlow)
   exitBeam = beam(landmark, CONFIG.key.beacon.topY - LIGHT.y - PAD_TOP, [1, 1, 1])
 }
 
-function makeD20(parent: Entity, x: number, y: number, z: number): { orb: Entity; wire: Entity } {
-  const orb = engine.addEntity(), wire = engine.addEntity()
+/** A d20 with black edges, like the tiles (Luke). */
+function makeD20(parent: Entity, x: number, y: number, z: number): Entity {
+  const orb = engine.addEntity(), outline = engine.addEntity()
   Transform.create(orb, { parent, position: Vector3.create(x, y, z), scale: Vector3.create(D20_SCALE, D20_SCALE, D20_SCALE) })
   GltfContainer.create(orb, { src: 'assets/models/d20-gold.glb', visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
-  Transform.create(wire, { parent: orb, scale: Vector3.create(1.02, 1.02, 1.02) })
-  GltfContainer.create(wire, { src: 'assets/models/d20-wire-gold.glb', visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
-  return { orb, wire }
+  Transform.create(outline, { parent: orb })
+  GltfContainer.create(outline, { src: 'assets/models/d20-outline.glb', visibleMeshesCollisionMask: 0, invisibleMeshesCollisionMask: 0 })
+  return orb
 }
-function paintD20(d20: { orb: Entity; wire: Entity }, [r, g, b]: readonly number[], body: number, edges: number): void {
-  for (const [e, glow] of [[d20.orb, body], [d20.wire, edges]] as const) {
-    GltfNodeModifiers.createOrReplace(e, { modifiers: [{ path: '', material: { material: { $case: 'pbr', pbr: {
-      albedoColor: Color4.create(r, g, b, 1), emissiveColor: Color3.create(r, g, b), emissiveIntensity: glow, roughness: 0.6, metallic: 0, specularIntensity: 0.3, castShadows: false,
-    } } } }] })
-  }
+function paintD20(orb: Entity, [r, g, b]: readonly number[], glow: number): void {
+  GltfNodeModifiers.createOrReplace(orb, { modifiers: [{ path: '', material: { material: { $case: 'pbr', pbr: {
+    albedoColor: Color4.create(r, g, b, 1), emissiveColor: Color3.create(r, g, b), emissiveIntensity: glow, roughness: 0.6, metallic: 0, specularIntensity: 0.3, castShadows: false,
+  } } } }] })
 }
 
 function buildGate(gate: Gate, i: number): void {
@@ -175,8 +173,8 @@ function buildGate(gate: Gate, i: number): void {
   // The daily game's podium. It takes the gradient of the level you are in, at its own height. Its colliders reach below
   // the roof, so the podium alone still holds a player while the buildings swap.
   treasure({ layer: 0, x, z, top: y, reward: null, approachM: 0 }, Color4.create(0.86, 0.45, 0.3, 1), root)
-  const { orb, wire } = makeD20(root, x, y + PAD_TOP + D20_HOVER, z)
-  gates.push({ gate, root, orb, wire, x, y, z, pulse: 0, phase: i * 1.3, look: '' })
+  const orb = makeD20(root, x, y + PAD_TOP + D20_HOVER, z)
+  gates.push({ gate, root, orb, x, y, z, pulse: 0, phase: i * 1.3, look: '' })
 }
 
 /** Show the gates of the current seed, coloured by where they lead. Gates that stay put get no Transform write. */
@@ -188,7 +186,7 @@ function showGates(): void {
     const to = otherSeed(g.gate, active), look = String(to)
     if (g.look === look) continue
     g.look = look
-    paintD20(g, COLORS[to], CONFIG.seedMaze.d20Glow, CONFIG.seedMaze.d20EdgeGlow)
+    paintD20(g.orb, COLORS[to], CONFIG.seedMaze.d20Glow)
   }
 }
 

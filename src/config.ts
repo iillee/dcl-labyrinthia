@@ -891,12 +891,10 @@ export const CONFIG = {
     enabled: true,
     /** Which maze of src/data/seedMazes.json, 1 to 12. Each is made of the upper parts of four finished daily levels. */
     maze: 1,
-    /** Glow of a gate's d20 and of its edges. Above about 1 the colour washes out to white and no longer shows which seed it is. */
+    /** Glow of a gate's d20; its edges are black lines (scripts/make-d20-outline.cjs). Above about 1 the colour washes out to white and no longer shows which seed it is. */
     d20Glow: 0.25,
-    d20EdgeGlow: 0.8,
     /** The exit: a white d20 with a white beacon. */
     exitGlow: 0.35,
-    exitEdgeGlow: 1,
     /** Gliding cannot skip a lesson: what is not open yet is under water, or in another seed. */
     doubleJump: true,
     gliding: true,

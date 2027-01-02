@@ -38,19 +38,23 @@ onThemeChange(() => {
 })
 
 /** Four butt-jointed strips. Keep the dark joint independent of the
- * GLB back faces, with no overlapping top faces or extra colliders. */
-export function outlineSquare(x: number, y: number, z: number, width: number, stroke = .26, parent?: Entity): () => void {
+ * GLB back faces, with no overlapping top faces or extra colliders.
+ * They stand OUTLINE_PROUD out of the block, above it and beside it: a face flush with the block's flickers (Luke, Jan 2). */
+const OUTLINE_PROUD = .02, OUTLINE_DOWN = .06
+/** width: of the block. stroke: how far the line reaches in over its top. */
+export function outlineSquare(x: number, y: number, z: number, width: number, stroke = .1, parent?: Entity): () => void {
   const edges: Entity[] = []
   const edge = (dx: number, dz: number, w: number, d: number) => {
     const e = engine.addEntity()
-    Transform.create(e, { parent, position:v(x+dx,y-.01,z+dz), scale:v(w,.04,d) })
+    Transform.create(e, { parent, position:v(x+dx,y+(OUTLINE_PROUD-OUTLINE_DOWN)/2,z+dz), scale:v(w,OUTLINE_PROUD+OUTLINE_DOWN,d) })
     MeshRenderer.setBox(e)
     Material.setPbrMaterial(e,{albedoColor:Color4.create(.026,.02,.036,1),roughness:1,metallic:0})
     edges.push(e)
   }
+  const thick = stroke + OUTLINE_PROUD, mid = width/2 + OUTLINE_PROUD - thick/2
   for (const side of [-1,1]) {
-    edge(0,side*width/2,width+stroke,stroke)
-    edge(side*width/2,0,stroke,width-stroke)
+    edge(0,side*mid,width+2*OUTLINE_PROUD,thick)
+    edge(side*mid,0,thick,width-2*stroke)
   }
   return () => { for (const e of edges) engine.removeEntity(e) }
 }
@@ -85,7 +89,7 @@ export function treasure(c: Court, stone: Color4, rootParent?: Entity): () => vo
     if (gradientOn()) paintStone(e,stone,y)
     stoneBlocks.push({ e, stone, y })
   }
-  const borders = steps.map(s => outlineSquare(c.x,c.top+s.bottom+s.height,c.z,s.width-.12,.12,rootParent))
+  const borders = steps.map(s => outlineSquare(c.x,c.top+s.bottom+s.height,c.z,s.width,.1,rootParent))
   const clear = () => {
     for (const remove of borders) remove()
     for (let i = stoneBlocks.length - 1; i >= 0; i--) {
