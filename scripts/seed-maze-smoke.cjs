@@ -264,6 +264,12 @@ async function main() {
     { // Cistern water has the colour of its level from the start.
       const q = L.poolsFor(a.mazeState.seed)[0], top = find(a, a.ecs.MeshRenderer, a.ecs.Material, T).find(([e, , , t]) => { const p = where(a, e); return t.parent && t.scale.x === q.sx && Math.abs(p.x - q.x) + Math.abs(p.z - q.z) + Math.abs(p.y - q.y) < 0.01 }), want = a.theme.themeWater(), got = top[2].material.pbr.albedoColor
       if (want) for (const k of ['r', 'g', 'b']) assert(Math.abs(want[k] - got[k]) < 0.01, 'cistern water of ' + theme) }
+    { // Short walls: the model ends where its name says, which is under the lowest sea.
+      let short = 0
+      for (const [e, g] of tiles(a)) { const cut = /-cut(\d+)\.glb$/.exec(g.src); if (!cut) continue; short++
+        const glb = require('fs').readFileSync(path.join(root, g.src)), doc = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12))), low = doc.accessors[doc.meshes[doc.nodes.find(n => n.name === 'body').mesh].primitives[0].attributes.POSITION].min[1]
+        assert(Math.abs(low + +cut[1]) < 0.01); if (worldY(a, e) > 0) assert(worldY(a, e) + low * T.get(e).scale.y < Math.min(...L.WATERS) - 5, 'a wall ends above the lowest sea') }
+      assert(short > 50, 'short walls: ' + short) }
     // Nothing of a level is hidden by making it tiny.
     for (const [e] of tiles(a).concat(podiums)) assert(T.get(e).scale.x > 0.5)
     assert(shownSrc(/koi/i).length > 0, 'koi in S' + a.mazeState.seed); assert(shownSrc(/gull/i).length > 0, 'gulls in S' + a.mazeState.seed)

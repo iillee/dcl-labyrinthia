@@ -71,6 +71,17 @@ export function partsFor(seed: SeedId): Part[] {
   for (let i = 0; i < p.length; i += 8) out.push({ src: data.strings[p[i]], x: p[i + 1], y: p[i + 2], z: p[i + 3], yaw: p[i + 4], scale: p[i + 5], solid: p[i + 6] === 1, boxes: p[i + 7] < 0 ? [] : data.boxSets[p[i + 7]] })
   return out
 }
+const WALL = 'assets/models/archinfill/arch-infill.glb'
+/** Model metres that the short walls of scripts/cut-walls.cjs keep below their origin. */
+export const WALL_CUTS: readonly number[] = [12, 32, 54, 80, 100]
+/** The sea is solid 3.1 m under its surface (LAYERED_WATER in client/water.ts), so nothing below this is ever seen or touched. */
+export const NEVER_SEEN_Y = Math.min(...WATERS) - 6
+/** The shortest copy of a carved wall that still reaches below the lowest sea. Other models stay as they are. */
+export function wallSrc(p: Part): string {
+  if (p.src !== WALL) return p.src
+  const cut = WALL_CUTS.find(c => p.y - c * p.scale < NEVER_SEEN_Y)
+  return cut === undefined ? WALL : WALL.replace('.glb', '-cut' + cut + '.glb')
+}
 export interface Pool { x: number; z: number; sx: number; sz: number; y: number }
 /** Cistern water of a seed; its walls are among the parts. */
 export function poolsFor(seed: SeedId): Pool[] {

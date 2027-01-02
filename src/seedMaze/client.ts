@@ -31,7 +31,7 @@ import { describeLife, enterSeed, LIFE_MODELS, plantingSteps, SEED_THEMES, setup
 import { beam, holdAgain, orbsSeated, orbSystem, pulseBeam, resetOrbs, setupOrbs, show } from './orb'
 import {
   BOWL_SRC, BOWLS, clearOfGate, D20_HOVER, fallY, floorUnder, Gate, GATES, jumpsIntoGate, liftsFor, LIGHT, ORBS, otherSeed, PAD_STEPS, PAD_TOP,
-  Part, partsFor, poolsFor, SEED_IDS, SeedId, SPAWN, touchesLight, WATERS,
+  Part, partsFor, poolsFor, SEED_IDS, SeedId, SPAWN, touchesLight, wallSrc, WATERS,
 } from './layout'
 import { boardDrain, boardFinish, boardSystem, setupBoard } from './board'
 import { EXPIRE_MS, HEARTBEAT_S, room } from './net'
@@ -103,7 +103,7 @@ function prepareSeed(seed: SeedId): void {
 /** Its tiles, buildings and podiums. The podium of a gate is in both seeds, each time in that seed's own gradient. */
 function piecesFor(seed: SeedId): Part[] {
   const podiums = [...GATES.filter(g => g.seeds.includes(seed)), ...(seed === 1 ? [LIGHT] : [])]
-  return [...partsFor(seed), ...podiums.map(({ x, y, z }) => ({ src: PODIUM_SRC, x, y, z, yaw: 0, scale: 1, solid: false, boxes: [] }))]
+  return [...partsFor(seed).map(p => ({ ...p, src: wallSrc(p) })), ...podiums.map(({ x, y, z }) => ({ src: PODIUM_SRC, x, y, z, yaw: 0, scale: 1, solid: false, boxes: [] }))]
 }
 /** Begin to build a seed; streamSystem takes the steps. */
 function startSeed(seed: SeedId): void {

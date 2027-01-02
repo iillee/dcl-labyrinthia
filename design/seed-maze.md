@@ -200,7 +200,12 @@ Luke: over 5 million triangles, and the frame rate drops at a level switch. Coun
 - Podiums are one model per level (`scripts/make-maze-podium.cjs`), coloured like the buildings. Their colliders still belong to the gate. Cistern water is made in its level's colour.
 - Ripple pictures are loaded first and the pieces made ahead, since a new surface is white until its picture is in.
 
-Not measured: frame rate in Decentraland. Next if needed: walls are still half of the level; the carving on the side that faces into a building is never seen.
+- Walls reached 320 m down, mostly below the lowest sea. `scripts/cut-walls.cjs` makes shorter copies and `wallSrc` in `layout.ts` picks the shortest that still ends under the lowest water. The full-depth wall is kept (Luke: needed when we go deeper) and is used again by itself if `waters` go lower.
+- With that, level 1 has 0.82 million triangles and its walls 0.29 million.
+
+Not measured: frame rate in Decentraland. Luke does not want flat drawn ornament or carving on one side only.
+
+Rule (Luke, Jan 2): no wall or pillar comes down on an infill. `openUnderWalls` in `scripts/seedArchitecture.ts` leaves such a hole open. Infills under a gate or a bowl stay: 20 in 12 mazes, one in maze 1 (gate 2-3, in S2).
 
 ## Full version: 9 seeds on the diagram [agent-decided]
 

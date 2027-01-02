@@ -8,7 +8,7 @@ import { CELL, MAZE_ORIGIN } from '../src/level/generator'
 import { meshFloorBelow, solidMesh, sphereContact } from '../src/level/orbSolids'
 import { LIFT } from '../src/level/updraftLift'
 import { hutLifts } from '../src/seedMaze/layout'
-import { highestNear, placedOf, ROOF_OVER, roofOver } from './seedArchitecture'
+import { cutsInfill, highestNear, placedOf, ROOF_OVER, roofOver } from './seedArchitecture'
 import { tileWalkBoxes } from '../src/level/walkBoxes'
 import { auditPathWalls } from '../src/level/pathDoors'
 import { PrebuiltDay } from '../src/level/prebuiltTypes'
@@ -84,6 +84,7 @@ function pillarsOnWalkways(net: DeckNetwork, parts: number[]): string[] {
   })
   return out
 }
+let cutInfills = 0
 const count = { towers: 0, huts: 0, roofs: 0 }, heights = new Set<string>()
 let hutCount = 0
 const overs: number[] = [], rises: number[] = [], liftSeeds: number[] = []
@@ -137,6 +138,15 @@ data.mazes.forEach((maze, mi) => {
       const hosts = net.nodes.filter(n => Math.abs(n.y - p[k + 2]) < 1.5 && Math.abs(n.cx - p[k + 1]) <= 33 && Math.abs(n.cz - p[k + 3]) <= 33)
       assert(hosts.length >= 2, `maze ${mi + 1} S${i + 1}: loose ${data.strings[p[k]]}`)
       props++
+    }
+    // Nor does a wall or the pillar of a higher tile, except where a gate, a bowl or the exit needs the hole filled (Luke, Jan 2).
+    const needed = [...maze.gates.filter(g => g.id.split('-').includes(String(i + 1))).map(g => g.at), ...(i ? [] : [...maze.bowls, maze.light])]
+    for (let k = 0; k < p.length; k += 8) if (data.strings[p[k]].includes('/pinkzone/')) {
+      const f = { x: p[k + 1], z: p[k + 3], top: p[k + 2] + 0.5 }; let hit = ''
+      for (let q = 0; q < p.length && !hit; q += 8) if (q !== k && cutsInfill(f, data.strings[p[q]], p[q + 1], p[q + 2], p[q + 3], p[q + 4], p[q + 5])) hit = data.strings[p[q]]
+      if (!hit) continue
+      cutInfills++
+      assert(needed.some(n => [[0, 1, 2], [0, 2, 1]].some(([x, y, z]) => Math.abs(n[x] - f.x) < 2 && Math.abs(n[y] - f.top) < 2 && Math.abs(n[z] - f.z) < 2)), `maze ${mi + 1} S${i + 1}: ${hit} comes down on the infill at ${[f.x, f.top, f.z]}`)
     }
     // A roof never comes down on a filled hole.
     const flats = Array.from({ length: p.length / 8 }, (_, k) => p.slice(k * 8, k * 8 + 4)).filter(([src]) => /\/(pinkzone-tile-|tower04-cap)/.test(data.strings[src])).map(([, x, y, z]) => ({ x, z, top: y + 0.5 }))
@@ -254,6 +264,7 @@ console.log(`${data.mazes.length} mazes, ${tiles} tiles, ${joins} joins, ${props
 console.log(`${walls} walls of which ${doors} with a doorway, each on a path; ${pools} cistern pools, all closed in`)
 assert.equal(heights.size, 5, 'all five tower heights')
 console.log(`buildings: ${count.towers} towers in ${heights.size} heights, ${count.huts} huts, ${count.roofs} filled holes; ${fewest} to ${most} per seed; every tower and hut can be walked through (real collision meshes)`)
+console.log(`infills with a wall or pillar through them: ${cutInfills}, each under a gate, a bowl or the exit`)
 console.log('pillars: none comes down on a tile or ramp (real meshes)')
 console.log(`puzzles: in every maze each orb and bowl can be reached at its own water level and not before; first gate at most ${Math.round(farGate)} m from bowl 1 and ${Math.round(farBowl)} m from bowl 2`)
 console.log(`reachable tiles per stage: ${sizes.map(s => s.join(' > ')).join(', ')}`)

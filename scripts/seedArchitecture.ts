@@ -3,6 +3,7 @@
  * really has: fitWall (cityPlan.ts) decides full wall, shortened wall or doorway, carvedPool / pickCisterns
  * (cisternPick.ts) decide where water may go, finishArchitecture does the final repairs. Used by make-seed-mazes.ts.
  */
+import { archInstance } from '../src/level/architectureMesh'
 import { CONFIG } from '../src/config'
 import { auditCisterns } from '../src/level/cisternEnclosure'
 import { carvedPool, CisternPick, pickCisterns } from '../src/level/cisternPick'
@@ -267,6 +268,44 @@ function openUnderRoofs(day: PrebuiltDay, strings: string[], boxSets: number[][]
   return { day: { ...day, bw }, fills: fills.filter(f => !gone.has(f)) }
 }
 
+/**
+ * Does this piece stand on an infill or come down through it? Cut with a plane just above the infill's top, with the real
+ * mesh: pillars of higher tiles and walls of higher buildings reach all the way down.
+ */
+export function cutsInfill(f: Building, src: string, x: number, y: number, z: number, yaw: number, s: number): boolean {
+  const a = archInstance(src, x, y, z, yaw, s), Y = f.top + 0.4, half = 21.6
+  if (!a || y < f.top + 3 || a.lo[1] > Y || a.hi[1] < Y || a.lo[0] > f.x + half || a.hi[0] < f.x - half || a.lo[2] > f.z + half || a.hi[2] < f.z - half) return false
+  const t = a.mesh.tri
+  for (let k = 0; k < t.length; k += 9) for (let j = 0; j < 3; j++) {
+    const p = k + j * 3, q = k + (j + 1) % 3 * 3, h0 = t[p + 1] * s + y - Y, h1 = t[q + 1] * s + y - Y
+    if (h0 > 0 === h1 > 0) continue
+    const m = h0 / (h0 - h1), [u, w] = quarterRotate((t[p] + (t[q] - t[p]) * m) * s, (t[p + 2] + (t[q + 2] - t[p + 2]) * m) * s, a.r)
+    if (Math.abs(u + x - f.x) < half && Math.abs(w + z - f.z) < half) return true
+  }
+  return false
+}
+/** The same rule for walls and pillars (Luke, Jan 2): an infill that one of them runs through is left open. Gates, bowls, the exit and walkway ends keep theirs. */
+function openUnderWalls(day: PrebuiltDay, strings: string[], boxSets: number[][], fills: Building[], fixed: Building[], wallsFor: (day: PrebuiltDay, fills: Building[]) => number[][]): { day: PrebuiltDay; fills: Building[] } {
+  const same = (a: Building, b: Building) => Math.hypot(a.x - b.x, a.z - b.z) < 4 && Math.abs(a.top - b.top) < 1, stays = new Set<string>()
+  for (;;) {
+    const pieces = [...Array.from({ length: day.lt.length / 10 }, (_, i) => [strings[day.lt[i * 10]], ...day.lt.slice(i * 10 + 1, i * 10 + 6)]),
+      ...wallsFor(day, fills).map(w => [srcOf.get(w)!, ...w.slice(2, 7)])] as [string, number, number, number, number, number][]
+    const cut = (f: Building) => !fixed.some(p => same(p, f)) && pieces.some(p => cutsInfill(f, ...p))
+    const open = fills.filter(f => !cut(f))
+    let bw = day.bw
+    for (let i = bw.length - 10; i >= 0; i -= 10) {
+      const f = { x: bw[i + 1], z: bw[i + 3], top: bw[i + 2] + 0.5 }, key = [f.x, f.z, f.top].join()
+      if (stays.has(key) || !cut(f)) continue
+      const rest = [...bw.slice(0, i), ...bw.slice(i + 10)]
+      if (new DeckNetwork({ ...day, bw: rest }, strings, boxSets).openEnds().length) stays.add(key)
+      else bw = rest
+    }
+    // Walls of an opened infill are gone as well, and with them their own overlaps.
+    if (open.length === fills.length && bw.length === day.bw.length) return { day, fills }
+    fills = open; day = { ...day, bw }
+  }
+}
+
 export interface FinishedSeed { day: PrebuiltDay; net: DeckNetwork; cisterns: number; filled: number; raised: number }
 /** Walls, doors and cisterns for a seed, or null when something would be left open. day.cb: roofs and ruins only. must: holes that get a platform in any case (gates stand there). */
 export function finishSeed(day: PrebuiltDay, hadWalls: WallSpot[], never: Set<string>, hadPools: number[][],
@@ -282,7 +321,9 @@ export function finishSeed(day: PrebuiltDay, hadWalls: WallSpot[], never: Set<st
   if (raise) {
     const open = openUnderRoofs(day, strings, boxSets, more, filled, [...must, ...raise.avoid])
     if (!open) return null
-    day = open.day; filled = open.fills; buildings = buildingsOf(day, nodes)
+    day = open.day; filled = open.fills
+    const clear = openUnderWalls(day, strings, boxSets, filled, [...must, ...raise.avoid], (d, f) => planWalls([...buildingsOf(d, nodes), ...more, ...f], tiles, hadWalls, never))
+    day = clear.day; filled = clear.fills; buildings = buildingsOf(day, nodes)
   }
   const fills = [...more, ...filled], roof = intern(CONFIG.pinkzone.flatTileSrc)
   const walls = planWalls([...buildings, ...fills], tiles, hadWalls, never)
