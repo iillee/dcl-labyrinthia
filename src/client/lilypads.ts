@@ -360,11 +360,11 @@ let fallSpeed = 0
 
 // Octagonal collider of LilyPad_01.glb in native metres. Rotate the
 // footpoint back to pad space, including the longer tip along positive Z.
-function onPad(p: ContactPad, x: number, z: number): boolean {
+function onPad(p: ContactPad, x: number, z: number, rim = 0): boolean {
   const dx = x-p.x, dz = z-p.z
   const u = Math.abs(dx*p.cos-dz*p.sin)/p.scale
   const v = (dx*p.sin+dz*p.cos)/p.scale
-  const margin = .12/p.scale
+  const margin = (.12+rim)/p.scale
   const side = v > 0 ? .304 : .249
   const tip = v > 0 ? .436 : .352
   const width = Math.abs(v) <= side ? .352-.104*Math.abs(v)/side : .248*(tip-Math.abs(v))/(tip-side)
@@ -427,12 +427,23 @@ function updateLandings(dt: number): void {
   fallSpeed = speed
   // Wait for downward motion to arrest. A pass through the pad's XZ
   // footprint while jumping over it or swimming underneath is not a hit.
-  if (incoming < 1.35 || speed > .85 || speed < -.85 || incoming > 65) return
-  updateDriftLandings(feet, incoming, dt)
+  if (incoming < 1.35 || speed < -.85 || incoming > 65) return
+  // In the middle first. Otherwise on a rim (Luke): the avatar is round below, so there it stands with its feet beside the pad and
+  // a little lower, and may still be slipping off.
+  if (speed <= .85 && landAt(feet, incoming, 0)) return
+  if (speed < incoming * .6) landAt(feet, incoming, RIM)
+}
+/** For the test: where pads can be landed on now. */
+export function landingPads(): { x: number; z: number; r: number; y: number }[] { return driftContacts.filter(p => !p.hidden).map(p => ({ x: p.x, z: p.z, r: p.r, y: Math.max(getWaterLevel(), p.poolY ?? -Infinity) + p.top })) }
+/** How far beside a pad the avatar still stands on its rim, and how far its feet then hang below the top (m). */
+const RIM = .45, RIM_DROP = .35
+const atTop = (y: number, top: number, rim: number): boolean => y - top < .145 && y - top > -(rim ? RIM_DROP : .145)
+function landAt(feet: Vector3, incoming: number, rim: number): boolean {
+  if (updateDriftLandings(feet, incoming, rim)) return true
   for (const p of contacts) {
     if (p.vis?.hidden) continue
     const top = Math.max(getWaterLevel(),p.poolY ?? -Infinity) + p.height
-    if (Math.abs(feet.y-top) > .145 || !onPad(p,feet.x,feet.z) || dips.some(d => d.pad === p)) continue
+    if (!atTop(feet.y,top,rim) || !onPad(p,feet.x,feet.z,rim) || dips.some(d => d.pad === p)) continue
     const power = Math.min(1,incoming/9)
     landingRipples(p.x,p.z,.36*p.scale,power)
     playHopSound(power)
@@ -443,8 +454,9 @@ function updateLandings(dt: number): void {
       Transform.getMutable(p.e).parent = pivot
       dips.push({pad:p,pivot,age:0,depth})
     }
-    break
+    return true
   }
+  return false
 }
 
 function clear(): void {
@@ -771,19 +783,20 @@ function driftContactsOf(c: LilyCluster): DriftContact[] {
 }
 
 /** Same landing test as single pads, per pad inside a drift: ripple centred on that pad, no dip (a drift is one mesh). */
-function updateDriftLandings(feet: Vector3, incoming: number, dt: number): void {
+function updateDriftLandings(feet: Vector3, incoming: number, rim: number): boolean {
   for (const list of [driftContacts, poolContacts]) for (const p of list) {
     if (p.hidden) continue
     if (Math.abs(feet.x - p.cx) > p.bound + 1 || Math.abs(feet.z - p.cz) > p.bound + 1) continue
     const top = Math.max(getWaterLevel(), p.poolY ?? -Infinity) + p.top
-    if (Math.abs(feet.y - top) > .145) continue
-    if (Math.hypot(feet.x - p.x, feet.z - p.z) > p.r) continue
-    if (p.cool > 0) continue
+    if (!atTop(feet.y, top, rim) || Math.hypot(feet.x - p.x, feet.z - p.z) > p.r + rim) continue
+    if (p.cool > 0) return true
     const power = Math.min(1, incoming / 9)
     landingRipples(p.x, p.z, .36 * p.scale, power)
     playHopSound(power)
     p.cool = .85
+    return true
   }
+  return false
 }
 
 const CLUSTER_DIR = 'assets/models/LilyPad_01/'

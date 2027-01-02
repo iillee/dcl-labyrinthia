@@ -207,6 +207,14 @@ Not measured: frame rate in Decentraland. Luke does not want flat drawn ornament
 
 Rule (Luke, Jan 2): no wall or pillar comes down on an infill. `openUnderWalls` in `scripts/seedArchitecture.ts` leaves such a hole open. Infills under a gate or a bowl stay: 20 in 12 mazes, one in maze 1 (gate 2-3, in S2).
 
+## Movement and triggers (Jan 2)
+
+- Luke: ball, fish and dragonflies move by tweens, like the far gulls. `src/client/tweenTrack.ts`: each thinks up to 0.4 s ahead and the client draws the way there. A koi now takes about 4 writes a second instead of one per frame. They go by shorter lines while fleeing, rising, darting or while the water moves.
+- The thrown orb: `BallPath` in `ball.ts` works its way out 0.25 s ahead; each tween stays within 5 cm of it and ends at a bounce. Only the 0.3 s jump into a walking player's hands is still written every frame, as that player may turn.
+- The d20 sound cuts off the last one and starts anew (two players in turn).
+- d20s felt hard to trigger (Luke): a hit before the next level stood was lost. It is now kept and the gate opens when it can. The next level is built from 90 m away instead of 60, the trigger reaches 2.6 m instead of 1.9, and a fast pass between two frames counts.
+- Landing on the rim of a lily pad makes ripples too: up to 0.45 m beside it, where the avatar still stands on the edge.
+
 ## Full version: 9 seeds on the diagram [agent-decided]
 
 Older idea, from before the one-orb puzzle. It still uses water as the lock.

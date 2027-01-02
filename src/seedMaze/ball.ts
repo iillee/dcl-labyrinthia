@@ -68,6 +68,26 @@ function near(seed: SeedId, x: number, y: number, z: number, reach: number): Sol
   }
   return out
 }
+/** Where the ball is at a moment of its path. y0 = the ground under it. */
+export interface Moment { x: number; y: number; z: number; rolling: boolean; y0: number; speed: number }
+const TICK = 0.02
+/** A ball's way worked out a little ahead of time, so that a tween can carry it there (orb.ts). */
+export class BallPath {
+  /** One every TICK seconds from the throw on. */
+  private way: Moment[] = []
+  end: BallEnd = null
+  constructor(readonly ball: Ball) { this.note() }
+  private note(): void { const b = this.ball; this.way.push({ x: b.x, y: b.y, z: b.z, rolling: b.rolling, y0: b.floor.y, speed: Math.hypot(b.vx, b.vy, b.vz) }) }
+  /** Seconds known. Once `end` is set this is all there is. */
+  get known(): number { return (this.way.length - 1) * TICK }
+  reach(t: number, water: number, target: number): void {
+    while (!this.end && this.known < t) { this.end = stepBall(this.ball, TICK, water, target); this.note() }
+  }
+  at(t: number): Moment {
+    const u = Math.max(0, Math.min(this.way.length - 1, t / TICK)), i = Math.min(this.way.length - 2, Math.floor(u)), a = this.way[Math.max(0, i)], b = this.way[Math.max(0, i) + 1] ?? a, k = u - Math.max(0, i), m = (p: number, q: number) => p + (q - p) * k
+    return { x: m(a.x, b.x), y: m(a.y, b.y), z: m(a.z, b.z), y0: m(a.y0, b.y0), rolling: k < 0.5 ? a.rolling : b.rolling, speed: m(a.speed, b.speed) }
+  }
+}
 type Floor = { y: number; nx: number; ny: number; nz: number }
 function floorOf(list: SolidMesh[], x: number, z: number, maxY: number): Floor | null {
   let best: Floor | null = null

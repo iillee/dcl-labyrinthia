@@ -30,7 +30,7 @@ import { setGullCrowd } from '../client/seagulls'
 import { describeLife, enterSeed, LIFE_MODELS, plantingSteps, SEED_THEMES, setupLife, unplant } from './life'
 import { beam, holdAgain, orbsSeated, orbSystem, pulseBeam, resetOrbs, setupOrbs, show } from './orb'
 import {
-  BOWL_SRC, BOWLS, clearOfGate, D20_HOVER, fallY, floorUnder, Gate, GATES, jumpsIntoGate, liftsFor, LIGHT, ORBS, otherSeed, PAD_STEPS, PAD_TOP,
+  BOWL_SRC, BOWLS, clearOfGate, D20_HOVER, fallY, floorUnder, Gate, GATES, passesGate, liftsFor, LIGHT, ORBS, otherSeed, PAD_STEPS, PAD_TOP,
   Part, partsFor, poolsFor, SEED_IDS, SeedId, SPAWN, touchesLight, wallSrc, WATERS,
 } from './layout'
 import { boardDrain, boardFinish, boardSystem, setupBoard } from './board'
@@ -56,8 +56,11 @@ const gates: GateView[] = []
 let active: SeedId = 1
 /** A gate that just fired waits for the player to land before it can fire again. */
 let waitFor: GateView | null = null
+/** A gate that was hit before its level stood: it fires once that is there, if the player is still at it. */
+let pending: GateView | null = null
+let lastPos: { x: number; y: number; z: number } | null = null
 let clock = 0
-let chime: Entity
+let chimes: Entity[] = []
 let safe = { ...SPAWN }
 /** False until the player has been brought to the start: after loading, and again on a restart. */
 let arrived = false
@@ -176,8 +179,8 @@ function streamSystem(): void {
   if (!p || !arrived || !seedReady(active)) return
   const others = SEED_IDS.filter(s => s !== active).map(s => ({ s, st: standing[s], d: gateAway(s, p) })).sort((a, b) => a.d - b.d)
   for (const { s, st, d } of others) {
-    if ((st.state === 'here' || st.state === 'coming') && d > cfg.dropM) dropSeed(s)
-    if (st.state === 'gone' && d < cfg.buildM) startSeed(s)
+    if ((st.state === 'here' || st.state === 'coming') && d > (s === others[0].s ? cfg.dropM : cfg.otherM)) dropSeed(s)
+    if (st.state === 'gone' && d < cfg.buildM && s === others[0].s) startSeed(s)
     if (st.state === 'going') { takeOut(st, cfg.piecesPerFrame); return }
     if (st.state === 'coming') { build(st, cfg.piecesPerFrame); return }
   }
@@ -307,13 +310,19 @@ function swapTo(next: SeedId, via: GateView): void {
   const from = active
   showSeed(next)
   waitFor = via
+  pending = null
   via.pulse = PULSE_S
   safe = { x: via.x, y: via.y, z: via.z }
   playChime()
   console.log('[SeedMaze] S' + from + ' -> S' + next + ' through gate ' + via.gate.id)
 }
 
-function playChime(): void { AudioSource.createOrReplace(chime, { audioClipUrl: 'assets/sounds/d20-trigger.wav', playing: true, loop: false, volume: 0.8, global: true, currentTime: 0 }) }
+/** Two players in turn: the old sound is cut off and the new one starts at its beginning (Luke). */
+function playChime(): void {
+  AudioSource.getMutable(chimes[0]).playing = false
+  chimes.reverse()
+  AudioSource.createOrReplace(chimes[0], { audioClipUrl: 'assets/sounds/d20-trigger.wav', playing: true, loop: false, volume: 0.8, global: true, currentTime: 0 })
+}
 /** An orb lies in its bowl: the water goes down one step, in every seed. */
 function lowerWater(count: number): void {
   setWaterDrainStage(count)
@@ -346,15 +355,27 @@ function gateSystem(dt: number): void {
   }
   const p = Transform.getOrNull(engine.PlayerEntity)?.position
   // On a restart the player is still at the old spot for a moment, perhaps in the air at a gate.
-  if (!p || !arrived) return
+  if (!p || !arrived) { lastPos = null; pending = null; return }
+  // Farther than this in one frame is a teleport.
+  const q = lastPos && Math.hypot(p.x - lastPos.x, p.y - lastPos.y, p.z - lastPos.z) < 8 ? lastPos : p
+  lastPos = { x: p.x, y: p.y, z: p.z }
   if (waitFor) {
     if (!clearOfGate(p.x - waitFor.x, p.z - waitFor.z, p.y - waitFor.y - PAD_TOP)) return
+    // Coming down went through the trigger once more; that does not count.
     waitFor = null
+    return
   }
   for (const g of gates) {
     if (!g.gate.seeds.includes(active)) continue
-    if (jumpsIntoGate(p.x - g.x, p.z - g.z, p.y - g.y - PAD_TOP) && seedReady(otherSeed(g.gate, active))) { swapTo(otherSeed(g.gate, active), g); return }
+    const rise = (v: { y: number }) => v.y - g.y - PAD_TOP
+    if (!passesGate([q.x - g.x, q.z - g.z, rise(q)], [p.x - g.x, p.z - g.z, rise(p)])) continue
+    if (seedReady(otherSeed(g.gate, active))) { swapTo(otherSeed(g.gate, active), g); return }
+    // It answers at once, and opens as soon as it can.
+    if (pending !== g) { pending = g; g.pulse = PULSE_S }
   }
+  if (!pending) return
+  if (!pending.gate.seeds.includes(active) || Math.hypot(p.x - pending.x, p.z - pending.z) > 9 || Math.abs(p.y - pending.y) > 12) pending = null
+  else if (seedReady(otherSeed(pending.gate, active))) swapTo(otherSeed(pending.gate, active), pending)
 }
 
 /** Remember the last deck stood on (cell centre, so never an edge) and bring a falling player back to it. */
@@ -482,9 +503,9 @@ export function setupSeedMaze(): void {
   setupDaily()
   restartSeen = getRestartNonce()
   setOtherRespawn(rescue)
-  chime = engine.addEntity()
-  Transform.create(chime, { parent: engine.CameraEntity })
-  AudioSource.create(chime, { audioClipUrl: 'assets/sounds/d20-trigger.wav', playing: false, loop: false, volume: 0.8, global: true })
+  chimes = [engine.addEntity(), engine.addEntity()]
+  for (const e of chimes) Transform.create(e, { parent: engine.CameraEntity })
+  for (const e of chimes) AudioSource.create(e, { audioClipUrl: 'assets/sounds/d20-trigger.wav', playing: false, loop: false, volume: 0.8, global: true })
   room.onMessage('seedMazePlayer', d => {
     others.set(d.address.toLowerCase(), { seed: d.seed, at: Date.now() })
     updateHiddenPlayers()

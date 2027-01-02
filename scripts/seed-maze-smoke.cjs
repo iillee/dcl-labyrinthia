@@ -63,13 +63,32 @@ async function main() {
   boss.startSeedMazeServer()
   const openBoard = async () => { boss.startBoardServer({ ...storage, getPlayer: (a, k) => storage.get(a + k), setPlayer: (a, k, v) => storage.set(a + k, v) }); for (let i = 0; i < 3; i++) { await boss.ecs.engine.update(1); await new Promise(r => setImmediate(r)) } }
   const a = peer('0xaa'), b = peer('0xbb'), L = a.layout
-  const step = async (c, n = 1, dt = 0.05) => { for (let i = 0; i < n; i++) { await c.ecs.engine.update(dt); if (c.loads) loaded(c, () => true) } }
+  const step = async (c, n = 1, dt = 0.05) => { for (let i = 0; i < n; i++) { await c.ecs.engine.update(dt); play(c, dt); if (c.loads) loaded(c, () => true) } }
+  // The client's part: it moves what has a tween. gaps = how far a new tween starts from where the last one had got to.
+  const play = (c, dt) => {
+    const on = c.playing ??= new Map(), g = c.gaps ??= { koi: [], dragonfly: [], orb: [] }; c.frames = (c.frames ?? 0) + 1
+    if (c.inSeed !== c.mazeState.seed) { c.inSeed = c.mazeState.seed; c.since = c.frames }
+    for (const [e, tw] of c.ecs.engine.getEntitiesWith(c.ecs.Tween, c.ecs.Transform)) {
+      const m = tw.mode.moveRotateScale ?? tw.mode.move; if (!m) continue
+      const src = c.ecs.GltfContainer.getOrNull(e)?.src ?? '', kind = /koi|dragonfly/.exec(src)?.[0] ?? (tw.mode.move && c.ecs.MeshRenderer.has(e) ? 'orb' : ''); if (!kind) continue
+      const p0 = m.positionStart ?? m.start, p1 = m.positionEnd ?? m.end, old = on.get(e); let now = old
+      const key = JSON.stringify(tw)
+      if (old?.key !== key || c.frames - old.seen !== 1) { now = { key, age: 0 }; on.set(e, now); if (old && c.frames - old.seen === 1) { const u = Math.min(1, (old.age + dt) / old.total), d = Math.hypot(...['x', 'y', 'z'].map(k => old.p0[k] + (old.p1[k] - old.p0[k]) * u - p0[k])); if (kind === 'orb' || d < 12) { g[kind].push(d) } } }
+      else now.age += dt
+      Object.assign(now, { p0, p1, total: tw.duration / 1000, seen: c.frames }); assert(now.total > 0 && [p0, p1].every(p => ['x', 'y', 'z'].every(k => Number.isFinite(p[k]))), kind + ' tween')
+      const u = Math.min(1, now.age / now.total), t = c.ecs.Transform.getMutable(e); t.position = { x: p0.x + (p1.x - p0.x) * u, y: p0.y + (p1.y - p0.y) * u, z: p0.z + (p1.z - p0.z) * u }; if (m.scaleEnd) t.scale = { ...m.scaleEnd }
+      if (kind === 'koi' && c.fishOver !== undefined && c.frames - c.since > 60) c.fishOver = Math.max(c.fishOver, t.position.y - Math.max(c.water.getWaterLevel(), ...L.poolsFor(c.mazeState.seed).filter(q => Math.abs(q.x - t.position.x) < q.sx / 2 && Math.abs(q.z - t.position.z) < q.sz / 2).map(q => q.y)))
+    }
+  }
   const put = (c, x, y, z) => c.ecs.Transform.createOrReplace(c.ecs.engine.PlayerEntity, { position: { x, y, z } })
   const gate = id => L.GATES.find(g => g.id === id)
   const at = id => { const g = gate(id); return [g.x, g.y + L.PAD_TOP, g.z] }
   const start = c => put(c, L.SPAWN.x, L.SPAWN.y, L.SPAWN.z)
   const stand = async (c, id) => { const [x, y, z] = at(id); put(c, x, y, z); await step(c, 2) }
   const jump = async (c, id) => { await stand(c, id); const g = gate(id), s = c.mazeState.seed; if (c.loads && g.seeds.includes(s)) await until(c, () => c.seedReady(L.otherSeed(g, s)), 'the level behind ' + id); const [x, y, z] = at(id); put(c, x, y + 0.9, z); await step(c, 4) }
+  const until = async (c, ok, what, n = 400) => { for (let i = 0; i < n; i++) { if (ok()) return; await step(c, 1) } assert.fail('waited for: ' + what) }
+  const where = (c, e) => { let p = { x: 0, y: 0, z: 0 }, k = 1; for (let t = c.ecs.Transform.getOrNull(e); t; t = t.parent ? c.ecs.Transform.getOrNull(t.parent) : null) { p = { x: p.x + t.position.x, y: p.y + t.position.y, z: p.z + t.position.z }; k *= t.scale.x } return { ...p, k } }
+  const T = a.ecs.Transform, find = (c, ...parts) => [...c.ecs.engine.getEntitiesWith(...parts)]
   const visible = c => [...c.ecs.engine.getEntitiesWith(c.ecs.AvatarModifierArea)].map(([, v]) => v.excludeIds)[0]
   const tiles = c => [...c.ecs.engine.getEntitiesWith(c.ecs.GltfContainer, c.ecs.Transform)].filter(([, g]) => !/\/d20-|key-orb|maze-podium|\/water-|\/Lily|\/props\//.test(g.src))
   const worldY = (c, e) => { let y = 0; for (let t = c.ecs.Transform.getOrNull(e); t; t = t.parent ? c.ecs.Transform.getOrNull(t.parent) : null) y += t.position.y; return y }
@@ -88,11 +107,25 @@ async function main() {
   loaded(a, e => worldY(a, e) > 0); await step(a, 40)
   await step(a, 20); assert(tiles(a).length < L.partsFor(1).length + 5, 'far from a gate only S1 is there (and at most four models being preloaded)')
   await jump(a, '1-2'); assert.equal(a.mazeState.seed, 1, 'S2 is not built yet'); await step(a, 120); assert(tiles(a).length > L.partsFor(1).length + 50, 'S2 is being built'); assert.equal(a.mazeState.seed, 1, 'S2 is not loaded yet')
-  a.loads = b.loads = true
+  a.loads = b.loads = true; a.fishOver = -9
   // Away from every gate the other levels are taken out again.
   const quiet = (() => { let best = null; for (const s of [1]) { const f = L.partsFor(s); for (const p of f) { const d = Math.min(...L.GATES.filter(g => g.seeds.includes(s)).map(g => Math.hypot(g.x - p.x, g.z - p.z))); if (!best || d > best.d) best = { ...p, d } } } return best })()
   put(a, quiet.x, quiet.y + 60, quiet.z); await step(a, 200); console.log('farthest from a gate in S1:', quiet.d.toFixed(0), 'm')
   if (quiet.d > 90) { assert(tiles(a).length < L.partsFor(1).length + 5, 'left behind: taken out'); assert.equal(find0(a), 0, 'nothing of another level is left') }
+  { // Hit before the level behind it stands: it opens by itself as soon as it can, also when the player has landed again.
+    const [x, y, z] = at('1-2'); put(a, x, y, z); await step(a, 2); put(a, x, y + 0.9, z); await step(a, 2); assert.equal(a.mazeState.seed, 1); put(a, x + 2, y, z); await until(a, () => a.mazeState.seed === 2, 'the gate to open late'); await step(a, 20); assert.equal(a.mazeState.seed, 2)
+    // A dash right through between two frames counts as well.
+    put(a, x - 5, y, z); await step(a, 2); put(a, x - 5, y + 1, z); await step(a, 2); assert.equal(a.mazeState.seed, 2); put(a, x + 2.8, y + 1, z); await step(a, 1); assert.equal(a.mazeState.seed, 1, 'a fast pass'); put(a, x + 5, y, z); await step(a, 2); assert.equal(a.mazeState.seed, 1) }
+  { // Ripples when landing in the middle of a lily pad, and on its rim; not in the water beside it.
+    // Its splash sound comes with the rings.
+    const rings = () => JSON.stringify(find(a, a.ecs.AudioSource).filter(([, v]) => v.audioClipUrl.includes('lilypad-land')).map(([, v]) => v))
+    const pads = a.pads.landingPads(), alone = pads.find(p => pads.every(o => o === p || Math.hypot(o.x - p.x, o.z - p.z) > o.r + p.r + 3)) ?? pads[0]
+    const edge = [0, 1, 2, 3, 4, 5, 6, 7].map(i => i * Math.PI / 4).find(w => pads.every(o => o === alone || Math.hypot(o.x - alone.x - Math.sin(w) * (alone.r + 1.5), o.z - alone.z - Math.cos(w) * (alone.r + 1.5)) > o.r + 1))
+    for (const [off, drop, want] of [[-alone.r, 0, true], [-0.2, 0, true], [0.3, 0.2, true], [1.5, 0.2, false]]) {
+      const x = alone.x + Math.sin(edge) * (alone.r + off), z = alone.z + Math.cos(edge) * (alone.r + off), y = alone.y - drop
+      put(a, x, y + 30, z); await step(a, 60); const before = rings()
+      for (let h = 1.5; h > 0; h -= 0.3) { put(a, x, y + h, z); await step(a, 1) } put(a, x, y, z); await step(a, 2); put(a, x, y, z); await step(a, 3)
+      assert.equal(rings() !== before, want, 'ripples ' + off + ' m from the rim of a pad') } }
   start(a)
   await step(a, 120); await step(b, 120); await step(a, 2)
   assert.deepEqual(visible(a), ['0xaa', '0xbb'], 'same seed: both visible')
@@ -104,8 +137,6 @@ async function main() {
   assert.equal(shown(a), floors(1), 'only S1 and its gates are in the world')
 
   // Lesson 1, in S1 alone: the orb ahead of the start, its bowl beyond it. Nothing else is above the water.
-  const T = a.ecs.Transform, find = (c, ...parts) => [...c.ecs.engine.getEntitiesWith(...parts)]
-  const where = (c, e) => { let p = { x: 0, y: 0, z: 0 }, k = 1; for (let t = c.ecs.Transform.getOrNull(e); t; t = t.parent ? c.ecs.Transform.getOrNull(t.parent) : null) { p = { x: p.x + t.position.x, y: p.y + t.position.y, z: p.z + t.position.z }; k *= t.scale.x } return { ...p, k } }
   const orbsOf = c => find(c, c.ecs.MeshRenderer, c.ecs.Transform).filter(([, m, t]) => m.mesh?.$case === 'sphere' && Math.abs(t.scale.x - 0.8) < 0.01).map(([e]) => e)
   const orbs = orbsOf(a); assert.equal(orbs.length, 5)
   const level = () => a.water.getWaterLevel()
@@ -114,7 +145,6 @@ async function main() {
   const beams = () => [...new Set(find(a, a.ecs.Billboard, T).filter(([, , t]) => !isLift(t)).map(([e]) => where(a, e)).filter(p => p.y > 0 && p.k > 0).map(p => [p.x, p.z].map(Math.round).join()))].sort()
   const spot = (...ps) => ps.map(p => [p.x, p.z].map(Math.round).join()).sort()
   const pressF = async (c = a) => { const o = c.interact.getInteract(); assert(o, 'F has something to do'); assert.equal(o.label, 'Drop'); o.action(); o.onRelease(); await step(c, 2) }
-  const until = async (c, ok, what, n = 400) => { for (let i = 0; i < n; i++) { if (ok()) return; await step(c, 1) } assert.fail('waited for: ' + what) }
   const take = async (c, i) => { const o = L.ORBS[i]; put(c, o.x + 1, o.y, o.z); await step(c, 20); assert(c.mazeState.carrying, 'walking over orb ' + (i + 1) + ' picks it up') }
   const seat = async (c, i) => { const w = L.BOWLS[i]; put(c, w.x + 6, w.y - 1, w.z); await step(c, 4); ahead += 60000; const was = c.water.getWaterLevel(); await pressF(c); assert(!c.mazeState.carrying); await until(c, () => c.water.isWaterDraining() || c.water.getWaterLevel() !== was, 'orb ' + (i + 1) + ' in its bowl'); await step(c, 6) }
   const drained = async (c, i) => { await step(c, 400); assert(Math.abs(c.water.getWaterLevel() - L.WATERS[i]) < 0.01, 'water level ' + i) }
@@ -165,6 +195,9 @@ async function main() {
   await go([['1-2', 1]]); assert(a.mazeState.carrying && T.get(orb).parent === hand, 'a swap does not touch the carried orb'); assert.deepEqual(beams(), [])
   { const [x, y, z] = at('1-2'); await step(a, 2); put(a, x + 12, y + 3, z); await step(a, 1); await pressF(); assert(!a.mazeState.carrying, 'let go in the air'); await step(a, 60); assert(Math.abs(where(a, orb).y - gate('1-2').y - 0.43) < 0.1, 'it falls to the deck'); const o = where(a, orb); put(a, o.x + 9, y, o.z); await step(a, 2)
     await go([['1-2', 2]]); assert(where(a, orb).y < 0, 'left in S1'); await go([['1-2', 1]]); put(a, o.x + 9, y, o.z); await step(a, 2); put(a, o.x, o.y - 0.4, o.z); await step(a, 20); assert(a.mazeState.carrying, 'picked up where it came to rest') }
+  { // A second hit cuts the first sound off and starts it anew.
+    const on = () => find(a, a.ecs.AudioSource).filter(([, s]) => s.audioClipUrl.includes('d20-trigger') && s.playing).map(([e]) => e)
+    await jump(a, '1-2'); const one = on(); assert.equal(one.length, 1); await jump(a, '1-2'); const two = on(); assert.equal(two.length, 1); assert.notEqual(one[0], two[0]) }
   await stand(a, '1-2'); await step(a, 30); a.session.teleportPlayerToSpawn(); await step(a, 40); assert(a.mazeState.carrying, 'kept after drowning'); assert(a.emotes.slice(-1)[0].includes('key_hold'), 'holds it up again'); a.moves.length = 0
   // Charging fills the bar and leaves movement alone; letting go throws; the sea gives the orb back.
   { const o = L.ORBS[1], lim = () => a.ecs.InputModifier.getOrNull(a.ecs.engine.PlayerEntity)?.mode.standard, now = Date.now
@@ -211,6 +244,8 @@ async function main() {
         last.set(e, { key, m, underway: i === 0, age: 0, total: tw.duration / 1000 })
       }
     }
+    { const sum = k => { const l = a.gaps[k]; return k + ' ' + l.length + ' (' + Math.max(0, ...l).toFixed(3) + ' m)' }; console.log('tweens so far, and the largest gap between two:', ['koi', 'dragonfly', 'orb'].map(sum).join(', '), 'in', a.frames, 'frames; koi above the water at most', a.fishOver.toFixed(2), 'm')
+      for (const k of ['koi', 'dragonfly']) { assert(a.gaps[k].length > 20, k + ' tweens'); assert(Math.max(...a.gaps[k]) < 0.2, k + ' jumps') } assert(a.gaps.orb.length > 5); assert(Math.max(...a.gaps.orb) < 0.15, 'orb jumps'); assert(a.fishOver < 0.1, 'koi out of the water') }
     console.log('gull tweens:', set, 'largest gap between two', worst.toFixed(3), 'm, started within 30 m:', near); assert(set > 50); assert(worst < 0.05); assert.equal(near, 0) }
   // Updrafts: one light in each dry tower of the seed that is showing, never above its roof, and it pushes you up.
   const force = () => a.ecs.PhysicsCombinedForce.getOrNull(a.ecs.engine.PlayerEntity)?.vector?.y ?? 0

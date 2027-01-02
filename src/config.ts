@@ -913,7 +913,7 @@ export const CONFIG = {
     updrafts: true,
     /** Only the level you are in stands in the world. The one behind a gate is built piecesPerFrame models and colliders a frame once you are within
      *  buildM metres of the gate, and taken out again as slowly when you are more than dropM from every gate to it (Luke, Jan 2). */
-    stream: { buildM: 60, dropM: 90, piecesPerFrame: 24 },
+    stream: { buildM: 90, dropM: 120, /** One behind another gate than the nearest goes sooner. */ otherM: 75, piecesPerFrame: 24 },
     /** Lily pads that change colour in one frame after a swap, nearest first. Each is a model that the Explorer swaps. */
     padsPerFrame: 6,
     /** true = charging a throw stops running and jumping, as in the daily game. */

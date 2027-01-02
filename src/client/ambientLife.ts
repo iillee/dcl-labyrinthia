@@ -1,7 +1,8 @@
 /**
  * ambientLife.ts — pooled stylized koi and dragonflies.
  *
- * 24 koi + 5 dragonflies (occasional visits, some passing close, wings flutter via the 'Flutter' clip), no colliders, no per-frame allocations.
+ * 24 koi + 5 dragonflies (occasional visits, some passing close, wings flutter via the 'Flutter' clip), no colliders.
+ * Decentraland's tweens move them (tweenTrack.ts); each one only thinks when its next line is due (AMBIENT.stepS).
  * Koi split between continuous cistern pools (closed figure-8 / ellipse loops inside the pool
  * rectangles, clear of piers) and the open sea around the player. Sea koi and dragonflies
  * recycle when the player walks away. Dragonflies hover, dart, and sometimes glide.
@@ -9,6 +10,7 @@
  * Tuning lives here so config.ts stays untouched.
  */
 import { engine, Entity, Transform, GltfContainer, Animator, AudioSource } from '@dcl/sdk/ecs'
+import { advance, glide, newTrack, Track, vanish } from './tweenTrack'
 import { CONFIG, BEVY_TEST_Y_OFFSET } from '../config'
 import { getWaterLevel, getWaterLevelVersion, landingRipples, LAYERED_WATER } from './water'
 import { tileWalkBoxes, cellCenter } from '../level/walkBoxes'
@@ -39,7 +41,8 @@ export const AMBIENT = {
   seaDepthMax: 0.76,
   /** Yaw sway amplitude, degrees. */
   yawSwayDeg: 6,
-  koiSwimHz: 1.15,
+  /** Seconds one tween covers. A cruising koi's is half a tail beat (1.15 Hz): its nose swings once each way. */
+  stepS: { cruise: 0.43, rise: 0.22, flee: 0.18, hover: 0.34, dart: 0.12, glide: 0.24, /** While the water level moves. */ drain: 0.18 },
   cisternLoopSecondsMin: 16,
   cisternLoopSecondsMax: 26,
   seaLoopSecondsMin: 18,
@@ -144,7 +147,9 @@ type Koi = {
   phase: number
   omega: number
   depth: number
-  sway: number
+  /** Which way the nose swings next. */
+  wag: number
+  track: Track
   scale: number
   /** Surface-rise: 0 cruising, 1 easing up, 2 easing back down. */
   rise: number
@@ -173,6 +178,10 @@ type Koi = {
 }
 
 type Fly = {
+  track: Track
+  /** Its own clock, and how far its hover bob lifts it. */
+  time: number
+  bob: number
   e: Entity
   state: number // 0 hover, 1 dart, 2 glide
   t: number
@@ -211,6 +220,11 @@ let obstacleSeaY = Number.NaN
 let planRef: VerticalPrototypePlan | null = null
 let cityRef: CityPlan | null = null
 let clock = 0
+/** Surface kisses whose ring is still to come: a koi thinks ahead of where it is drawn. */
+let kisses: { at: number; x: number; z: number; r: number }[] = []
+/** Seconds from now to the moment being thought about. */
+let ahead = 0
+let lastSea = Number.NaN
 let rngState = 1
 let sceneSize = 1600
 
@@ -568,6 +582,7 @@ function cruiseDepth(scale: number, min: number, max: number): number {
 }
 
 function placeSeaKoi(k: Koi, px: number, pz: number): void {
+  k.track.on = false
   k.cistern = false
   k.pool = -1
   k.depth = cruiseDepth(k.scale, AMBIENT.seaDepthMin, AMBIENT.seaDepthMax)
@@ -667,32 +682,6 @@ function spawnEntity(src: string, scale: number): Entity {
   return e
 }
 
-function writePose(e: Entity, x: number, y: number, z: number, yaw: number, pitch: number, scale: number): void {
-  const tr = Transform.getMutableOrNull(e)
-  if (!tr) return
-  tr.position.x = x
-  tr.position.y = y
-  tr.position.z = z
-  const hy = yaw * 0.5, hp = pitch * 0.5
-  const cy = Math.cos(hy), sy = Math.sin(hy)
-  const cp = Math.cos(hp), sp = Math.sin(hp)
-  tr.rotation.w = cy * cp
-  tr.rotation.x = cy * sp
-  tr.rotation.y = sy * cp
-  tr.rotation.z = -sy * sp
-  tr.scale.x = scale
-  tr.scale.y = scale
-  tr.scale.z = scale
-}
-
-function hide(e: Entity): void {
-  const tr = Transform.getMutableOrNull(e)
-  if (!tr) return
-  tr.scale.x = 0
-  tr.scale.y = 0
-  tr.scale.z = 0
-}
-
 const _pl = { x: 0, y: 0, z: 0 }
 let teleportPlayer: { x: number; y: number; z: number } | null = null
 function playerPos(): { x: number; y: number; z: number } {
@@ -744,8 +733,9 @@ function chooseNextFly(f: Fly, px: number, pz: number): void {
 }
 
 function respawnFly(f: Fly, px: number, pz: number): void {
-  if (!sampleFlySpot(px, pz, _spot)) { f.active = false; hide(f.e); return }
+  if (!sampleFlySpot(px, pz, _spot)) { f.active = false; vanish(f.e, f.track); return }
   f.active = true
+  f.track.on = false
   f.x = _spot.x
   f.z = _spot.z
   f.baseY = waterHeightAt(f.x, f.z, getWaterLevel())
@@ -1062,7 +1052,7 @@ function avoidDiveOffset(k: Koi, dt: number): { drop: number; pitch: number } {
   return { drop: k.avoidDrop * w, pitch: 0.18 * w }
 }
 
-function updateKoi(dt: number, px: number, pz: number, py: number, seaY: number): void {
+function updateKoi(dt: number, px: number, pz: number, py: number, seaY: number, seaV: number): void {
   const playerPool = poolIndexAt(px, pz)
   const localWater = playerPool >= 0 ? cisternSurface(pools[playerPool], seaY) : seaY
   const inWater = py <= localWater + AMBIENT.koiWaterEntryAbove && py >= localWater - 2.4
@@ -1087,19 +1077,41 @@ function updateKoi(dt: number, px: number, pz: number, py: number, seaY: number)
         k.riseCool = AMBIENT.koiRiseGapMin + rnd() * (AMBIENT.koiRiseGapMax - AMBIENT.koiRiseGapMin)
       }
     }
-    if (!k.active) { hide(k.e); continue }
-    const prevX = k.x
-    const prevZ = k.z
-    if (k.spookCool > 0) k.spookCool -= dt
+    if (!k.active) { vanish(k.e, k.track); continue }
+    let lead = advance(k.track, dt)
+    const s = k.track.shown, fresh = !k.track.on
     if (inWater && k.flee <= 0 && k.spookCool <= 0) {
       const sameBody = k.cistern ? playerPool === k.pool : playerPool < 0
       if (sameBody) {
-        const dist = Math.hypot(k.x - px, k.z - pz)
+        const dist = fresh ? Infinity : Math.hypot(s.x - px, s.z - pz)
         const splash = entered && dist <= AMBIENT.koiSpookEntryRadius
         const swimNear = playerMove >= AMBIENT.koiSpookSwimSpeed && dist <= AMBIENT.koiSpookSwimRadius
-        if (splash || swimNear) startFlee(k, px, pz)
+        if (splash || swimNear) {
+          // From where it is seen, not from where it was going.
+          k.x = s.x; k.y = s.y; k.z = s.z; k.yaw = s.yaw
+          lead = 0
+          startFlee(k, px, pz)
+        }
       }
     }
+    const S = AMBIENT.stepS, calm = k.flee > 0 || k.dip > 0 ? S.flee : k.rise ? S.rise : fresh ? S.cruise * (0.5 + rnd() * 0.5) : S.cruise
+    const step = Math.abs(seaV) > 0.01 ? Math.min(calm, S.drain) : calm
+    if (lead >= dt && !(step < calm && lead > step)) continue
+    // Catch up with the picture and go one step further.
+    const think = Math.max(0, step - lead), n = Math.max(1, Math.ceil(think / 0.07))
+    let pitch = 0
+    k.wag = -k.wag
+    for (let q = 1; q <= n; q++) { ahead = Math.max(0, lead) + think * q / n; pitch = thinkKoi(k, think / n, px, pz, seaY + seaV * step) }
+    const wag = k.flee > 0 ? 0 : k.wag * AMBIENT.yawSwayDeg * Math.PI / 180 * (step < S.cruise * 0.9 ? 0.5 : 1)
+    glide(k.e, k.track, { x: k.x, y: k.y, z: k.z, yaw: k.yaw + wag, pitch }, Math.max(step, lead), k.scale)
+  }
+}
+
+/** One step of a koi's own time. Returns its pitch. */
+function thinkKoi(k: Koi, dt: number, px: number, pz: number, seaY: number): number {
+    const prevX = k.x
+    const prevZ = k.z
+    if (k.spookCool > 0) k.spookCool -= dt
     if (k.flee > 0) {
       stepFlee(k, dt, px, pz)
     } else {
@@ -1108,10 +1120,9 @@ function updateKoi(dt: number, px: number, pz: number, py: number, seaY: number)
       loopPoint(k, k.phase + 0.08, _q)
       const vx = _q.x - _p.x, vz = _q.z - _p.z
       const heading = Math.atan2(vx, vz)
-      const sway = Math.sin(clock * Math.PI * 2 * AMBIENT.koiSwimHz + k.sway) * (AMBIENT.yawSwayDeg * Math.PI / 180)
       k.x = _p.x
       k.z = _p.z
-      k.yaw = heading + sway
+      k.yaw = heading
     }
     if (clampKoi(k, prevX, prevZ) && k.flee <= 0) reanchorLoop(k)
     if (k.cistern) {
@@ -1161,7 +1172,7 @@ function updateKoi(dt: number, px: number, pz: number, py: number, seaY: number)
               const rx = k.x + Math.sin(k.yaw) * nose
               const rz = k.z + Math.cos(k.yaw) * nose
               const rad = AMBIENT.koiRippleRadiusMin + rnd() * (AMBIENT.koiRippleRadiusMax - AMBIENT.koiRippleRadiusMin)
-              landingRipples(rx, rz, rad, 0.12)
+              kisses.push({ at: clock + ahead, x: rx, z: rz, r: rad })
             }
           }
           k.rise = 2
@@ -1187,8 +1198,7 @@ function updateKoi(dt: number, px: number, pz: number, py: number, seaY: number)
       k.y -= dive.drop
       pitch += dive.pitch
     }
-    writePose(k.e, k.x, k.y, k.z, k.yaw, pitch, k.scale)
-  }
+    return pitch
 }
 
 function followFlyWater(seaY: number): void {
@@ -1233,21 +1243,21 @@ function updateFlyAudio(f: Fly, px: number, py: number, pz: number): void {
   setFlyAudio(f, volume > 0.001, volume, pitch)
 }
 
-function updateFlies(dt: number, px: number, pz: number, py: number): void {
+function updateFlies(dt: number, px: number, pz: number, py: number, seaV: number): void {
   for (let i = 0; i < flies.length; i++) {
     const f = flies[i]
     f.visitT -= dt
     if (!f.visiting) {
-      if (f.visitT > 0) { hide(f.e); updateFlyAudio(f, px, py, pz); continue }
+      if (f.visitT > 0) { vanish(f.e, f.track); updateFlyAudio(f, px, py, pz); continue }
       // A visit begins: appear somewhere in the far ring.
       respawnFly(f, px, pz)
-      if (!f.active) { f.visitT = 2; hide(f.e); updateFlyAudio(f, px, py, pz); continue }
+      if (!f.active) { f.visitT = 2; vanish(f.e, f.track); updateFlyAudio(f, px, py, pz); continue }
       f.visiting = true
       f.visitT = AMBIENT.flyVisitSecondsMin + rnd() * (AMBIENT.flyVisitSecondsMax - AMBIENT.flyVisitSecondsMin)
     } else if (f.visitT <= 0) {
       f.visiting = false
       f.visitT = AMBIENT.flyGapSecondsMin + rnd() * (AMBIENT.flyGapSecondsMax - AMBIENT.flyGapSecondsMin)
-      hide(f.e)
+      vanish(f.e, f.track)
       updateFlyAudio(f, px, py, pz)
       continue
     }
@@ -1257,18 +1267,29 @@ function updateFlies(dt: number, px: number, pz: number, py: number): void {
     } else {
       respawnFly(f, px, pz)
     }
-    if (!f.active) { updateFlyAudio(f, px, py, pz); continue }
+    updateFlyAudio(f, px, py, pz)
+    if (!f.active) continue
+    const lead = advance(f.track, dt), S = AMBIENT.stepS, was = f.state
+    if (lead >= dt) continue
+    const want = Math.abs(seaV) > 0.01 ? Math.min(S.drain, S.dart) : was === 1 ? S.dart : was === 2 ? S.glide : S.hover
+    let pitch = 0, done = 0
+    // A new move starts a new line, so that it keeps its corner.
+    for (const think = Math.max(0.01, want - lead); done < think - 1e-6 && f.state === was;) { const h = Math.min(0.06, think - done); pitch = thinkFly(f, h, px, pz); done += h }
+    glide(f.e, f.track, { x: f.x, y: f.y + f.bob, z: f.z, yaw: f.yaw, pitch }, Math.max(0.03, lead + done), f.scale)
+  }
+}
+
+/** One step of a dragonfly's own time. Returns its pitch. */
+function thinkFly(f: Fly, dt: number, px: number, pz: number): number {
     f.t += dt
+    f.time += dt
+    f.bob = 0
     let pitch = 0
     if (f.state === 0) {
-      f.y = f.baseY + (f.y - f.baseY) // keep
-      const bob = Math.sin(clock * 3.1 + f.phase) * 0.12
-      pitch = Math.sin(clock * 2.2 + f.phase) * 0.08
-      const y = f.y + bob
+      f.bob = Math.sin(f.time * 3.1 + f.phase) * 0.12
+      pitch = Math.sin(f.time * 2.2 + f.phase) * 0.08
       if (f.t >= f.dur) chooseNextFly(f, px, pz)
-      writePose(f.e, f.x, y, f.z, f.yaw, pitch, f.scale)
-      updateFlyAudio(f, px, py, pz)
-      continue
+      return pitch
     }
     const u = Math.min(1, f.t / Math.max(0.05, f.dur))
     const omu = 1 - u
@@ -1287,9 +1308,7 @@ function updateFlies(dt: number, px: number, pz: number, py: number): void {
       f.dur = AMBIENT.hoverSecondsMin + rnd() * (AMBIENT.hoverSecondsMax - AMBIENT.hoverSecondsMin)
 
     }
-    writePose(f.e, f.x, f.y, f.z, f.yaw, pitch, f.scale)
-    updateFlyAudio(f, px, py, pz)
-  }
+    return pitch
 }
 
 /** Generation swap: spawn and place the incoming state's koi at the restored water height in the same frame. */
@@ -1355,9 +1374,14 @@ function ambientSystem(dt: number): void {
     const n = Math.min(3, ambientSpawnQueue.length)
     for (let i = 0; i < n; i++) ambientSpawnQueue.shift()!()
   }
-  followFlyWater(seaY)
-  updateKoi(dt, p.x, p.z, p.y, seaY)
-  updateFlies(dt, p.x, p.z, p.y)
+  // How fast the water moves, to be level with it at the end of a tween. A jump is no speed: then they start anew.
+  const moved = seaY - lastSea, jump = !(Math.abs(moved) < 3), seaV = jump || dt < 1e-4 ? 0 : moved / dt
+  if (jump) for (const a of [...koi, ...flies]) a.track.on = false
+  lastSea = seaY
+  followFlyWater(seaY + seaV * AMBIENT.stepS.dart)
+  updateKoi(dt, p.x, p.z, p.y, seaY, seaV)
+  updateFlies(dt, p.x, p.z, p.y, seaV)
+  for (let i = kisses.length - 1; i >= 0; i--) if (kisses[i].at <= clock) { const q = kisses.splice(i, 1)[0]; landingRipples(q.x, q.z, q.r, 0.12) }
 }
 
 let ambientSpawnQueue: Array<() => void> = []
@@ -1393,7 +1417,7 @@ export function buildAmbientLife(plan: VerticalPrototypePlan, city: CityPlan, se
   let cisPlanned = 0, seaPlanned = 0
   for (let i = 0; i < AMBIENT.koiCount; i++) {
     const scale = AMBIENT.koiScaleMin + rnd() * (AMBIENT.koiScaleMax - AMBIENT.koiScaleMin)
-    const sway = rnd() * Math.PI * 2
+    rnd()
     const riseCool = 3 + rnd() * (AMBIENT.koiRiseGapMax - 3) + i * 0.7
     const cruiseSpeed = AMBIENT.koiSwimSpeedMin + rnd() * (AMBIENT.koiSwimSpeedMax - AMBIENT.koiSwimSpeedMin)
     const isCisSlot = i < cisternSlots && pools.length > 0
@@ -1407,11 +1431,11 @@ export function buildAmbientLife(plan: VerticalPrototypePlan, city: CityPlan, se
       const k: Koi = {
         e, cistern: false, pool: -1,
         cx: 0, cz: 0, ax: 4, az: 3, rot: 0, figure8: false,
-        phase: 0, omega: 0.3, depth: 0.5, sway, scale,
+        phase: 0, omega: 0.3, depth: 0.5, scale,
         x: 0, y: -50, z: 0, yaw: 0, active: false,
         rise: 0, riseT: 0, riseDur: 1.6, downDur: 1.8, riseCool, risePitch: 0, kissed: false,
         cruiseSpeed, flee: 0, fleeDur: 2, fleeYaw: 0, fleeAnim: 2, spookCool: 0, dip: 0, dipFrom: 0,
-        avoid: 0, avoidT: 0, avoidDur: 3, avoidDrop: 1.6,
+        avoid: 0, avoidT: 0, avoidDur: 3, avoidDrop: 1.6, wag: 1, track: newTrack(),
       }
       Animator.createOrReplace(e, { states: [{ clip: 'Swim', playing: true, loop: true, speed: k.cruiseSpeed, weight: 1 }] })
       const curP = playerPos()
@@ -1452,11 +1476,11 @@ export function buildAmbientLife(plan: VerticalPrototypePlan, city: CityPlan, se
         x0: 0, y0: 0, z0: 0, x1: 0, y1: 0, z1: 0, cx: 0, cz: 0,
         baseY: 0, phase, yaw: 0, scale, active: false,
         visiting: false, visitT,
-        audioOn: false, audioVol: 0, audioPitch: 1,
+        audioOn: false, audioVol: 0, audioPitch: 1, bob: 0, time: 0, track: newTrack(),
       }
       const curP = playerPos()
       respawnFly(f, curP.x, curP.z)
-      hide(f.e)
+      vanish(f.e, f.track)
       flies.push(f)
     })
   }
@@ -1476,7 +1500,8 @@ export function clearAmbientLife(keep = false): void {
   ambientSpawnQueue = []
   deferredCisternKoi = []
   ambientWaitFrames = 0
-  for (const k of [...koi, ...flies]) if (GltfContainer.getOrNull(k.e)) spareAnimals.push(k.e)
+  kisses = []; lastSea = Number.NaN
+  for (const k of [...koi, ...flies]) if (GltfContainer.getOrNull(k.e)) { vanish(k.e, k.track); spareAnimals.push(k.e) }
   if (!keep) { for (const e of spareAnimals) engine.removeEntity(e); spareAnimals = [] }
   koi = []
   flies = []

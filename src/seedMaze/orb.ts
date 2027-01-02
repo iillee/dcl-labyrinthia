@@ -5,7 +5,7 @@
  * not touch it. Only this player sees it.
  *
  * F: a tap drops the orb, holding charges a throw, the throw leaves on release (CONFIG.key.throw). Then it flies and rolls by
- * itself (ball.ts). In the water it comes back to the last deck it passed over. Rolling into its own bowl counts.
+ * itself (ball.ts), carried by Decentraland's tweens: its way is known a moment ahead and cut where it bounces or bends. In the water it comes back to the last deck it passed over. Rolling into its own bowl counts.
  */
 import {
   engine, Entity, Transform, MeshRenderer, Material, GltfContainer, AvatarAttach, AvatarAnchorPointType, AvatarMask, AudioSource,
@@ -18,7 +18,8 @@ import { offerInteract } from '../client/interact'
 import { isOverviewActive } from '../client/overviewCamera'
 import { swimState } from '../client/swim'
 import { getWaterLevel, orbWaterSplash } from '../client/water'
-import { Ball, ballAt, BALL_R, groundUnder, stepBall } from './ball'
+import { followPath, stopTween } from '../client/tweenTrack'
+import { Ball, ballAt, BALL_R, BallPath, groundUnder, Moment } from './ball'
 import { BOWL_SEED, BOWLS, deckBelow, ORBS, SeedId } from './layout'
 import { mazeState } from './state'
 
@@ -43,7 +44,16 @@ let rest: Point = ORBS[0], restSeed: SeedId = ORBS[0].seed
 let armed = true
 let from: Point = ORBS[0], t = 0, emoteIn = 0, clock = 0
 /** The orb while it flies or rolls, and the last deck it was over. */
-let ball: Ball | null = null, back: Point = ORBS[0]
+let ball: BallPath | null = null, back: Point = ORBS[0]
+/** Seconds since it was let go, and when its tween ends. */
+let flown = 0, lineEnd = 0
+let seen: Moment | null = null
+/** A tween lasts at most this long, and strays at most this far (m) from the real way. */
+const LINE_S = 0.25, LINE_OFF = 0.05
+function carry(at: (t: number) => Point, time: number, end: number, dt: number): void {
+  if (time + dt < lineEnd) return
+  lineEnd = time + followPath(units[now].orb, t => { const p = at(t); return Vector3.create(p.x, p.y, p.z) }, time, end, Math.max(0.03, dt * 1.5), LINE_S, LINE_OFF)
+}
 
 /** Orbs in their bowls. */
 export function orbsSeated(): number { return now }
@@ -84,6 +94,7 @@ function carrying(on: boolean): void {
 /** Put an orb down in a seed. y = the ground it lies on. */
 function put(i: number, seed: SeedId, p: Point): void {
   const { orb, mark } = units[i]
+  stopTween(orb)
   Transform.createOrReplace(orb, { parent: roots[seed], position: Vector3.create(p.x, p.y + R, p.z), scale: Vector3.create(K.diameter, K.diameter, K.diameter) })
   Transform.createOrReplace(mark, { parent: roots[seed], position: Vector3.create(p.x, p.y, p.z) })
 }
@@ -175,7 +186,7 @@ function throwOrb(power: number): void {
 let seedNow: SeedId = ORBS[0].seed
 /** The orb leaves the hands and belongs to this seed from now on. */
 function letGo(b: Ball, feet: Point): void {
-  ball = b
+  ball = new BallPath(b); seen = ball.at(0); flown = 0; lineEnd = 0
   back = deckBelow(b.seed, feet.x, feet.y + 1, feet.z, getWaterLevel()) ?? (b.seed === ORBS[now].seed ? ORBS[now] : feet)
   if (AvatarAttach.has(hand)) AvatarAttach.deleteFrom(hand)
   carrying(false)
@@ -183,28 +194,25 @@ function letGo(b: Ball, feet: Point): void {
   phase = 'loose'
   Transform.createOrReplace(units[now].orb, { parent: roots[b.seed], position: Vector3.create(b.x, b.y, b.z), scale: Vector3.create(K.diameter, K.diameter, K.diameter) })
 }
-function looseSystem(b: Ball, dt: number): void {
-  const x = b.x, z = b.z, end = stepBall(b, dt, getWaterLevel(), now), o = Transform.getMutable(units[now].orb), d = Math.hypot(b.x - x, b.z - z)
-  o.position = Vector3.create(b.x, b.y, b.z)
-  if (d > 1e-4) o.rotation = Quaternion.multiply(Quaternion.fromAngleAxis(d / BALL_R * 180 / Math.PI, Vector3.create((b.z - z) / d, 0, -(b.x - x) / d)), o.rotation)
-  back = deckBelow(b.seed, b.x, b.y, b.z, getWaterLevel()) ?? back
-  if (!end) return
-  ball = null
+function looseSystem(path: BallPath, dt: number): void {
+  flown += dt
+  path.reach(flown + LINE_S + dt, getWaterLevel(), now)
+  const b = path.ball, p = seen = path.at(flown)
+  back = deckBelow(b.seed, p.x, p.y, p.z, getWaterLevel()) ?? back
+  if (!path.end || flown < path.known) { carry(t => path.at(t), flown, path.known, dt); return }
+  const end = path.end
+  ball = null; lineEnd = 0
   if (end === 'rest') lay(b.seed, { x: b.x, y: b.floor.y, z: b.z })
   else if (end === 'bowl') { phase = 'seating'; t = 0; from = { x: b.x, y: b.y, z: b.z } }
   else {
     phase = 'sunk'; t = 0; restSeed = b.seed
-    o.scale = Vector3.Zero()
+    stopTween(units[now].orb)
+    Transform.getMutable(units[now].orb).scale = Vector3.Zero()
     if (b.seed === seedNow) orbWaterSplash(b.x, b.z, Math.hypot(b.vx, b.vy, b.vz))
   }
 }
 
-/** Move the orb along an arc; true when it has arrived. */
-function fly(to: Point, seconds: number, arc: number, dt: number): boolean {
-  t = Math.min(1, t + dt / seconds)
-  Transform.getMutable(units[now].orb).position = Vector3.create(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t + 4 * arc * t * (1 - t), from.z + (to.z - from.z) * t)
-  return t >= 1
-}
+const arcTo = (to: Point, arc: number) => (u: number): Point => ({ x: from.x + (to.x - from.x) * u, y: from.y + (to.y - from.y) * u + 4 * arc * u * (1 - u), z: from.z + (to.z - from.z) * u })
 
 export function orbSystem(dt: number, active: SeedId): void {
   if (!roots) return
@@ -216,7 +224,11 @@ export function orbSystem(dt: number, active: SeedId): void {
   pulseBeam(beams, clock)
   if (phase === 'seating') {
     const bowl = BOWLS[now]
-    if (!fly({ x: bowl.x, y: bowl.y - 1.6 + R, z: bowl.z }, SEAT_S, 1, dt)) return
+    const seat = { x: bowl.x, y: bowl.y - 1.6 + R, z: bowl.z }, way = arcTo(seat, 1)
+    t += dt
+    if (t < SEAT_S) { carry(s => way(Math.min(1, s / SEAT_S)), t, SEAT_S, dt); return }
+    stopTween(orb); lineEnd = 0
+    Transform.getMutable(orb).position = Vector3.create(seat.x, seat.y, seat.z)
     now++
     console.log('[SeedMaze] orb ' + now + ' is in its bowl')
     phase = 'lying'; armed = true
@@ -229,20 +241,25 @@ export function orbSystem(dt: number, active: SeedId): void {
   const p = player()?.position
   if (!p) return
   // A rolling orb can be caught, a flying one cannot.
-  if (phase === 'lying' || (phase === 'loose' && ball?.rolling)) {
-    if (ball) { rest = { x: ball.x, y: ball.floor.y, z: ball.z }; restSeed = ball.seed }
+  if (phase === 'lying' || (phase === 'loose' && ball && seen?.rolling)) {
+    if (ball && seen) { rest = { x: seen.x, y: seen.y0, z: seen.z }; restSeed = ball.ball.seed }
     const away = active !== restSeed ? Infinity : Math.hypot(p.x - rest.x, p.z - rest.z)
     if (away > PK.proximity.rearmDistance) armed = true
     if (!armed || away > PK.proximity.radius || Math.abs(p.y - rest.y) > PK.proximity.verticalTolerance) return
     phase = 'rising'; t = 0; ball = null
     from = { x: rest.x, y: rest.y + R, z: rest.z }
+    stopTween(orb)
     Transform.getMutable(orb).parent = engine.RootEntity
     play(PK.sounds.pickupSrc, PK.sounds.pickupVolume)
     carrying(true)
     return
   }
   if (phase === 'rising') {
-    if (!fly({ x: p.x, y: p.y + PK.heldCenterY, z: p.z }, PK.jumpS, PK.jumpArc, dt)) return
+    // Towards a player who may be running: no way known ahead, so the scene moves it for these 0.3 s.
+    t = Math.min(1, t + dt / PK.jumpS)
+    const q = arcTo({ x: p.x, y: p.y + PK.heldCenterY, z: p.z }, PK.jumpArc)(t)
+    Transform.getMutable(orb).position = Vector3.create(q.x, q.y, q.z)
+    if (t < 1) return
     phase = 'held'
     AvatarAttach.createOrReplace(hand, { anchorPointId: AvatarAnchorPointType.AAPT_HEAD })
     Transform.createOrReplace(orb, { parent: hand, position: Vector3.create(0, PK.headDist, 0), scale: Vector3.create(K.diameter, K.diameter, K.diameter) })

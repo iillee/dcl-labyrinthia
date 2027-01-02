@@ -134,11 +134,18 @@ export function deckBelow(seed: SeedId, x: number, y: number, z: number, water: 
 export const PAD_STEPS = steps
 export const PAD_TOP = PORTAL_PEDESTAL_TOP
 export const D20_HOVER = 2.9
-/** In the air, close under the d20. */
+/** In the air, close to the d20. Wide enough that a run or a dash across the podium counts (Luke: it felt hard to trigger). */
+export const GATE_REACH = 2.6
 export function jumpsIntoGate(dx: number, dz: number, rise: number): boolean {
-  return Math.hypot(dx, dz) < 1.9 && rise >= 0.55 && rise < D20_HOVER + 1.5
+  return Math.hypot(dx, dz) < GATE_REACH && rise >= 0.4 && rise < D20_HOVER + 1.5
+}
+/** The same anywhere on the way from the last frame to this one (x, z, rise relative to the podium). */
+export function passesGate(a: readonly number[], b: readonly number[]): boolean {
+  const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / 0.5))
+  for (let i = 1; i <= n; i++) if (jumpsIntoGate(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n, a[2] + (b[2] - a[2]) * i / n)) return true
+  return false
 }
 /** Landed again, or moved away: the gate may fire again. */
 export function clearOfGate(dx: number, dz: number, rise: number): boolean {
-  return Math.hypot(dx, dz) > 2.6 || rise < 0.3
+  return Math.hypot(dx, dz) > GATE_REACH + 0.6 || rise < 0.25
 }
