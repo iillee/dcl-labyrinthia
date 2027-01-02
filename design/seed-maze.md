@@ -129,6 +129,13 @@ What was lost: the small seeds are cut from the top of the daily levels, and tho
 - `npm run seed-maze-test` checks these numbers, and walks through every tower and hut with the real collision meshes.
 - Knobs: CISTERNS and TOWERS in `scripts/make-seed-mazes.ts`, FILL in `scripts/seedArchitecture.ts`.
 
+### No pillar on a walkway (2027-01-01)
+
+Luke: a pillar goes through a ramp and the one next to it lands on another tile. This should never happen.
+
+- Cause: two tiles on the same grid, one right above the other. The daily levels have this in a few places (20 in 46 levels checked), and the mazes inherited them: 7 in the earlier set, 4 of them in S4 of maze 1.
+- Now a seed never keeps two stacked tiles (`stacked` in `scripts/make-seed-mazes.ts`), and `npm run seed-maze-test` checks every tile, wall and roof with the real meshes. The daily levels themselves are unchanged.
+
 ### What to watch in the playtest
 
 - Is the first orb and bowl obvious within a few seconds?

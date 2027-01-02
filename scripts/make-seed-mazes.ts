@@ -180,12 +180,15 @@ function path(s: Seed, a: DeckNode, b: DeckNode, stage: number): DeckNode[] {
   for (let n = b; n !== a;) { const p = [...s.near.get(n)!].find(m => d.get(m) === d.get(n)! - 1); if (!p) return []; out.push(n = p) }
   return out
 }
+/** One tile right above another: its pillar would come down through the lower one. The daily levels have a few of these, the maze none. */
+const stacked = (a: DeckNode, b: DeckNode) => a !== b && Math.abs(a.cx - b.cx) < 20 && Math.abs(a.cz - b.cz) < 20
 /** The seed again at its smaller size. need[stage]: tiles that stage cannot do without. */
 function trim(s: Seed, need: DeckNode[][], size: number[], gates: Site[], raise: Raise): Seed | null {
-  const keep = new Set<DeckNode>()
+  const keep = new Set<DeckNode>(), must = need.flat(), clash = (n: DeckNode) => [...keep, ...must].some(m => stacked(n, m))
+  if (must.some(n => must.some(m => stacked(n, m)))) return null
   ;[1, 2, 3].forEach(stage => {
     for (const n of need[stage]) keep.add(n)
-    if (stage === 3) { if (keep.size) for (const n of steps(s, [...keep], 3).keys()) if (!dry(n, 2)) keep.add(n); return }
+    if (stage === 3) { if (keep.size) for (const n of steps(s, [...keep], 3).keys()) if (!dry(n, 2) && !clash(n)) keep.add(n); return }
     // Nearest first, so what stays is one dense piece and not a few long arms. Walkways over and under each other and the
     // daily level's own cisterns come before that: they are what makes a level feel woven together.
     const far = steps(s, [...keep], stage), edge = new Set([...keep].flatMap(n => [...s.near.get(n)!]).filter(n => !keep.has(n) && far.has(n)))
@@ -198,7 +201,9 @@ function trim(s: Seed, need: DeckNode[][], size: number[], gates: Site[], raise:
         const score = far.get(n)! - Math.min(crossed, 2) * 1.5 - (s.pooled.has(spotKey(n)) ? 2 : 0) - (leadsDown.has(n) ? 2 : 0)
         if (score < least) { least = score; best = n }
       }
-      keep.add(best!); edge.delete(best!)
+      edge.delete(best!)
+      if (clash(best!)) { far.delete(best!); continue }
+      keep.add(best!)
       for (const m of s.near.get(best!)!) if (!keep.has(m) && far.has(m)) edge.add(m)
     }
   })
@@ -208,6 +213,8 @@ function trim(s: Seed, need: DeckNode[][], size: number[], gates: Site[], raise:
   // A tower or hut fills a hole: all tiles around that hole stay with it, or its walls would stand alone. Its own openings cannot be closed.
   for (const n of joined) if (n.kind === 'tower' || n.kind === 'hut') for (const m of [...rim(s, [n.hutX, n.hutZ, n.y + 0.5]), ...s.near.get(n)!]) joined.add(m)
   if ([...joined].filter(n => !dry(n, 2)).length < GROW) return null
+  const spots = new Set([...joined].map(n => Math.round(n.cx) + ',' + Math.round(n.cz)))
+  if (spots.size < joined.size) return null
   // Many puzzles share a seed with the same gates.
   const tiles = [...joined].map(spotKey).sort(), key = JSON.stringify([s.from.s, tiles, gates.map(g => g.key), raise])
   if (!trimmed.has(key)) trimmed.set(key, makeSeed(s.from, 3, new Set(tiles), gates.map(({ x, z, top }) => ({ x, z, top })), raise))

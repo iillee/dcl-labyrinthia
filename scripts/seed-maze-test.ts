@@ -6,6 +6,8 @@ import { auditCisterns } from '../src/level/cisternEnclosure'
 import { DeckNetwork, DeckNode } from '../src/level/deckEnds'
 import { CELL, MAZE_ORIGIN } from '../src/level/generator'
 import { meshFloorBelow, solidMesh, sphereContact } from '../src/level/orbSolids'
+import { placedOf } from './seedArchitecture'
+import { tileWalkBoxes } from '../src/level/walkBoxes'
 import { auditPathWalls } from '../src/level/pathDoors'
 import { PrebuiltDay } from '../src/level/prebuiltTypes'
 import { auditVegetation } from '../src/level/vegetationSupport'
@@ -48,6 +50,37 @@ function walkThrough(parts: number[], h: { x: number; z: number; top: number }, 
   const missed = goals.filter(g => !seen.has(g))
   shapesDone.set(key, missed)
   return missed
+}
+/** Pieces whose solid part stands on a walkway below them, by the real meshes. Doorways have their own check (auditPathWalls). */
+function pillarsOnWalkways(net: DeckNetwork, parts: number[]): string[] {
+  const out: string[] = [], placed = placedOf(net.nodes), pieces: NonNullable<ReturnType<typeof archInstance>>[] = []
+  for (let i = 0; i < parts.length; i += 8) {
+    const src = data.strings[parts[i]], a = src.includes('-door') ? null : archInstance(src, parts[i + 1], parts[i + 2], parts[i + 3], parts[i + 4], parts[i + 5])
+    if (a) pieces.push(a)
+  }
+  net.nodes.forEach((n, i) => {
+    const t = placed[i]
+    for (const a of pieces) {
+      if (a.y < n.y + 3 || a.hi[0] < n.cx - 32 || a.lo[0] > n.cx + 32 || a.hi[2] < n.cz - 32 || a.lo[2] > n.cz + 32 || a.lo[1] > n.y + 26) continue
+      const tri = a.mesh.tri
+      const hit = tileWalkBoxes(t).some(b => {
+        for (let x = b.x0 + 2; x < b.x1; x += 4) for (let z = b.z0 + 2; z < b.z1; z += 4) {
+          const up = t.type === 'ramp' ? 21.534 * Math.max(0, Math.min(1, ((x - n.cx) * DX[t.r] + (z - n.cz) * DZ[t.r] + 32) / 64)) : 0
+          const [p, q] = quarterRotate((x - a.x) / a.s, (z - a.z) / a.s, -a.r), u = p + 1e-4, w = q + 1.3e-4, v = (n.y + 2.5 + up - a.y) / a.s
+          let above = 0
+          for (let k = 0; k < tri.length; k += 9) {
+            const d = (tri[k + 5] - tri[k + 8]) * (tri[k] - tri[k + 6]) + (tri[k + 6] - tri[k + 3]) * (tri[k + 2] - tri[k + 8]); if (Math.abs(d) < 1e-9) continue
+            const e = ((tri[k + 5] - tri[k + 8]) * (u - tri[k + 6]) + (tri[k + 6] - tri[k + 3]) * (w - tri[k + 8])) / d, f = ((tri[k + 8] - tri[k + 2]) * (u - tri[k + 6]) + (tri[k] - tri[k + 6]) * (w - tri[k + 8])) / d
+            if (e >= 0 && f >= 0 && e + f <= 1 && e * tri[k + 1] + f * tri[k + 4] + (1 - e - f) * tri[k + 7] > v) above++
+          }
+          if (above % 2) return true
+        }
+        return false
+      })
+      if (hit) out.push(`${a.src.split('/').pop()} at ${[a.x, a.y, a.z].map(Math.round)} stands on ${n.kind} ${[n.cx, n.y, n.cz].map(Math.round)}`)
+    }
+  })
+  return out
 }
 const count = { towers: 0, huts: 0, roofs: 0 }, heights = new Set<string>()
 let fewest = Infinity, most = 0
@@ -113,6 +146,7 @@ data.mazes.forEach((maze, mi) => {
     assert(maze.seeds[i].pools.length / 5 >= 3, `maze ${mi + 1} S${i + 1}: fewer than three cisterns`)
     fewest = Math.min(fewest, raised.size + roofs); most = Math.max(most, raised.size + roofs)
     assert(raised.size + roofs >= 7, `maze ${mi + 1} S${i + 1}: hardly any buildings`)
+    assert.deepEqual(pillarsOnWalkways(net, p), [], `maze ${mi + 1} S${i + 1}: pillar on a walkway`)
     const open = net.openEnds()
     assert.equal(open.length, 0, `maze ${mi + 1} S${i + 1}: walkway ends in the air at ${open.map(e => [e.n.cx, e.n.y, e.n.cz].map(Math.round)).join(' / ')}`)
     tiles += net.nodes.length
@@ -190,6 +224,7 @@ console.log(`${data.mazes.length} mazes, ${tiles} tiles, ${joins} joins, ${props
 console.log(`${walls} walls of which ${doors} with a doorway, each on a path; ${pools} cistern pools, all closed in`)
 assert.equal(heights.size, 5, 'all five tower heights')
 console.log(`buildings: ${count.towers} towers in ${heights.size} heights, ${count.huts} huts, ${count.roofs} filled holes; ${fewest} to ${most} per seed; every tower and hut can be walked through (real collision meshes)`)
+console.log('pillars: none comes down on a tile or ramp (real meshes)')
 console.log(`puzzles: in every maze each orb and bowl can be reached at its own water level and not before; first gate at most ${Math.round(farGate)} m from bowl 1 and ${Math.round(farBowl)} m from bowl 2`)
 console.log(`reachable tiles per stage: ${sizes.map(s => s.join(' > ')).join(', ')}`)
 console.log(`${plants} hanging plants, all attached`)
