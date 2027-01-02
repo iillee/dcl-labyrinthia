@@ -95,7 +95,8 @@ Luke: go deeper; part of the magic of the game is revealing the scale of it.
 - A fourth ball (green) and a fifth water level, 53 m. Reachable tiles per stage: 8, about 60, about 225, about 360, 530 to 574. Every seed grows at both of the last two stages.
 - Low gate 1-4 between 98 and 119 m: after bowl 3 there is no need to climb back to the upper gates [agent-decided].
 - Updrafts: every tower lifts you up through its roof, with the daily game's own code (`src/client/towerUpdraft.ts`), once its floor is above the water. Every seed has at least two tall towers on a low deck. Only balls have beacons (Luke), so the light ends inside the tower [agent-decided]. Off: `CONFIG.seedMaze.updrafts`.
-- Cost: about 1,140 to 1,220 models per maze, was 780 to 860. One daily level has 413 to 522.
+- Cost: about 1,110 to 1,190 models per maze, was 780 to 860. One daily level has 413 to 522.
+- Rule (Luke): roof panels and infill panels do not overlap. A filled hole half a tile across from a roof 43 m above it is left open; where a gate, the exit, a bowl or the end of a walkway needs the lower one, the upper one goes. Checked by `npm run seed-maze-test`.
 - Next idea: chain mazes, so the white d20 leads to a fresh maze with high water instead of ending the run.
 
 ### Life and throwing (2027-01-01)

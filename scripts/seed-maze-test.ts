@@ -6,7 +6,7 @@ import { auditCisterns } from '../src/level/cisternEnclosure'
 import { DeckNetwork, DeckNode } from '../src/level/deckEnds'
 import { CELL, MAZE_ORIGIN } from '../src/level/generator'
 import { meshFloorBelow, solidMesh, sphereContact } from '../src/level/orbSolids'
-import { placedOf } from './seedArchitecture'
+import { placedOf, roofOver } from './seedArchitecture'
 import { tileWalkBoxes } from '../src/level/walkBoxes'
 import { auditPathWalls } from '../src/level/pathDoors'
 import { PrebuiltDay } from '../src/level/prebuiltTypes'
@@ -135,6 +135,9 @@ data.mazes.forEach((maze, mi) => {
       assert(hosts.length >= 2, `maze ${mi + 1} S${i + 1}: loose ${data.strings[p[k]]}`)
       props++
     }
+    // A roof never comes down on a filled hole.
+    const flats = Array.from({ length: p.length / 8 }, (_, k) => p.slice(k * 8, k * 8 + 4)).filter(([src]) => /\/(pinkzone-tile-|tower04-cap)/.test(data.strings[src])).map(([, x, y, z]) => ({ x, z, top: y + 0.5 }))
+    assert(flats.length); assert.deepEqual(flats.filter(a => flats.some(b => roofOver(a, b))), [], `maze ${mi + 1} S${i + 1}: filled hole under a roof`)
     // As varied as a daily level: cisterns, towers or huts, and roofs in every seed.
     const raised = new Map(net.nodes.filter(n => n.kind === 'tower' || n.kind === 'hut').map(n => [[n.kind, n.hutX, n.hutZ, n.y].map(v => typeof v === 'number' ? Math.round(v) : v).join(), { kind: n.kind, x: n.hutX, z: n.hutZ, top: n.y + 0.5 }])), roofs = p.filter((v, k) => k % 8 === 0 && data.strings[v].endsWith('/pinkzone-tile-flat.glb')).length
     for (const n of net.nodes) if (n.kind === 'tower') heights.add(/(?:-([cs]\d+))?\.glb$/.exec(n.src)![1] ?? 'full')

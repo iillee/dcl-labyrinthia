@@ -216,6 +216,37 @@ function raiseBuildings(day: PrebuiltDay, strings: string[], boxSets: number[][]
   return { day: { ...day, lt, cb, bw }, raised: out }
 }
 
+/** A roof or platform is 44 m wide. Roof b hangs over platform a when its walls come down on a. */
+export const roofOver = (a: Building, b: Building) => b.top - a.top > 30 && b.top - a.top < 50 && Math.abs(a.x - b.x) < 43 && Math.abs(a.z - b.z) < 43
+/**
+ * Roof panels and infill panels do not overlap (Luke): the filled hole below a roof is left open. Where the lower one has to
+ * stay (a gate, the exit, a bowl, or a walkway ends on it) the upper one goes. Null if neither can go.
+ */
+function openUnderRoofs(day: PrebuiltDay, strings: string[], boxSets: number[][], more: Building[], fills: Building[], fixed: Building[]): { day: PrebuiltDay; fills: Building[] } | null {
+  const same = (a: Building, b: Building) => Math.hypot(a.x - b.x, a.z - b.z) < 4 && Math.abs(a.top - b.top) < 1
+  let bw = day.bw
+  const without = (p: Building) => { const out: number[] = []; for (let i = 0; i < bw.length; i += 10) if (!same(p, { x: bw[i + 1], z: bw[i + 3], top: bw[i + 2] + 0.5 })) out.push(...bw.slice(i, i + 10)); return out }
+  const gone = new Set<Building>()
+  const remove = (p: Building): boolean => {
+    if (fixed.some(f => same(f, p))) return false
+    if (!fills.includes(p)) {
+      const rest = without(p)
+      if (rest.length === bw.length || new DeckNetwork({ ...day, bw: rest }, strings, boxSets).openEnds().length) return false
+      bw = rest
+    }
+    gone.add(p)
+    return true
+  }
+  const kept: Building[] = []
+  for (const p of [...buildingsOf(day, []), ...more, ...fills].sort((a, b) => b.top - a.top)) {
+    const above = kept.filter(q => !gone.has(q) && roofOver(p, q))
+    if (above.length && remove(p)) continue
+    if (!above.every(remove)) return null
+    kept.push(p)
+  }
+  return { day: { ...day, bw }, fills: fills.filter(f => !gone.has(f)) }
+}
+
 export interface FinishedSeed { day: PrebuiltDay; net: DeckNetwork; cisterns: number; filled: number; raised: number }
 /** Walls, doors and cisterns for a seed, or null when something would be left open. day.cb: roofs and ruins only. must: holes that get a platform in any case (gates stand there). */
 export function finishSeed(day: PrebuiltDay, hadWalls: WallSpot[], never: Set<string>, hadPools: number[][],
@@ -223,11 +254,18 @@ export function finishSeed(day: PrebuiltDay, hadWalls: WallSpot[], never: Set<st
   const intern = (s: string) => { const i = strings.indexOf(s); return i < 0 ? strings.push(s) - 1 : i }
   let raised: Building[] = []
   if (raise) ({ day, raised } = raiseBuildings(day, strings, boxSets, seed, raise))
-  const nodes = new DeckNetwork(day, strings, boxSets).nodes, tiles = placedOf(nodes), buildings = buildingsOf(day, nodes)
+  const nodes = new DeckNetwork(day, strings, boxSets).nodes, tiles = placedOf(nodes)
+  let buildings = buildingsOf(day, nodes)
   // A hut with a gate in it still needs its platform.
   const floors = buildingsOf(day, []), more = must.filter(m => !floors.some(b => Math.hypot(b.x - m.x, b.z - m.z) < 4 && Math.abs(b.top - m.top) < 1)), built = [...buildings, ...more.filter(m => !buildings.some(b => Math.hypot(b.x - m.x, b.z - m.z) < 4 && Math.abs(b.top - m.top) < 1))]
   const picks = planCisterns(hadPools, tiles, built, seed, cisterns)
-  const fills = [...more, ...planFills(tiles, built, picks, seed).filter(f => !raised.some(h => Math.abs(h.top - f.top) < 1 && Math.abs(h.x - f.x) + Math.abs(h.z - f.z) <= CELL + 1))], roof = intern(CONFIG.pinkzone.flatTileSrc)
+  let filled = planFills(tiles, built, picks, seed).filter(f => !raised.some(h => Math.abs(h.top - f.top) < 1 && Math.abs(h.x - f.x) + Math.abs(h.z - f.z) <= CELL + 1))
+  if (raise) {
+    const open = openUnderRoofs(day, strings, boxSets, more, filled, [...must, ...raise.avoid])
+    if (!open) return null
+    day = open.day; filled = open.fills; buildings = buildingsOf(day, nodes)
+  }
+  const fills = [...more, ...filled], roof = intern(CONFIG.pinkzone.flatTileSrc)
   const walls = planWalls([...buildings, ...fills], tiles, hadWalls, never)
   for (const w of walls) w[1] = intern(srcOf.get(w)!)
   const wet = new Set(picks.flatMap(p => p.walls.map(wallKey)))
